@@ -1,10 +1,11 @@
-import { Keymap, Notice } from "obsidian";
+import { Keymap, MarkdownRenderer, Notice } from "obsidian";
 import { GLIDE_EASE, LIVE_SEL } from "./constants.js";
 import { formatTutorPrompt, parseSrcRef } from "./card-meta.js";
 import { cardMd } from "./card-text.js";
 import { collapseCard, openAt, reducedMotion } from "./dom.js";
-import { mapInboxKey, mapTutorKey } from "./gamify.js";
+import { mapInboxKey, mapTutorKey, recordDayCount } from "./gamify.js";
 import { t } from "./i18n.js";
+import { shortErr } from "./utils.js";
 import { allCards } from "./pool.js";
 
 const UNDO_TTL_MS = 30 * 1000;
@@ -37,9 +38,10 @@ export function undoNotice(msg, undoFn) {
             used = true;
             const idx = undoStack.indexOf(entry);
             if (idx >= 0) undoStack.splice(idx, 1);
-            const ok = await undoFn();
+            let ok;
+            try { ok = !!(await undoFn()); } catch { ok = false; }
             new Notice(t(ok ? "undone" : "cantUndo"));
-            return !!ok;
+            return ok;
         },
     };
     pruneUndoStack(entry.at);
@@ -49,6 +51,26 @@ export function undoNotice(msg, undoFn) {
         f.appendText(msg);
         f.createEl("button", { text: t("undo") }).onclick = () => entry.run();
     }), 10000);
+}
+
+export function commitWithUndo(plugin, { field = "", delta = 1, msg, undo, mapEvent = null, onUndo = null }) {
+    if (field) {
+        plugin.recordDayPlay((dp) => recordDayCount(dp, field, delta));
+        for (const v of plugin.views()) v.updateGoal();
+    }
+    if (mapEvent) plugin.emitMap?.(mapEvent);
+    undoNotice(msg, async () => {
+        const ok = await undo();
+        if (ok) {
+            if (field) {
+                plugin.recordDayPlay((dp) => recordDayCount(dp, field, -delta));
+                for (const v of plugin.views()) v.updateGoal();
+            }
+            if (mapEvent) plugin.emitMap?.(mapEvent);
+        }
+        await onUndo?.(ok);
+        return ok;
+    });
 }
 
 export function exitTriageRow(view, rowEl, selector = ".cw-harvest-item, .cw-triage-card") {
@@ -220,6 +242,15 @@ export function buildCardTutorPrompt(it, reason) {
     });
 }
 
+export function renderCardMarkdown(view, parent, markdown, sourcePath, owner = view.renderOwner || view) {
+    const body = parent.createDiv({ cls: "cw-text cw-md markdown-rendered" });
+    bindInternalLinks(view.app, body, sourcePath);
+    MarkdownRenderer.render(view.app, markdown, body, sourcePath, owner).catch(e => {
+        if (body.isConnected) body.setText(shortErr(e));
+    });
+    return body;
+}
+
 export function bindInternalLinks(app, el, sourcePath) {
     el.addEventListener("click", (evt) => {
         const a = evt.target.closest("a.internal-link");
@@ -310,7 +341,7 @@ export function renderSubjectChips(view, sec, { subs, mode, paused, pool, since,
         const m = "s:" + name, k = count[name] || 0;
         if (k || m === mode) chips.push({ val: m, label: name, count: k, active: m === mode, paused: paused.has(name) });
     }
-    renderChipRow(sec, "cw-subjects", chips, (m) => { p.local.walkMode = m; p.saveLocal(); view.render(); });
+    renderChipRow(sec, "cw-subjects", chips, (m) => { view._mapScope = null; p.local.walkMode = m; p.saveLocal(); view.render(); });
 }
 
 export function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since, subj, canDraw }) {
@@ -324,4 +355,28 @@ export function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since,
         if (k || typeFilter === r.name) chips.push({ val: r.name, label: r.name, count: k, active: typeFilter === r.name, paused: false });
     }
     renderChipRow(sec, "cw-subjects cw-types", chips, (val) => { p.local.walkType = val; p.saveLocal(); view.render(); });
+}
+
+export function applyMapWalkPlan(order, { pinItem = null, scope = null, allItems = [] } = {}) {
+    const uid = it => `${it.file.path}#${it.line}`;
+    let out = [...(order || [])];
+    if (scope?.keys?.size) {
+        const matched = out.filter(it => scope.keys.has(uid(it)));
+        out = matched.length ? matched : (allItems || []).filter(it => scope.keys.has(uid(it)));
+    }
+    if (pinItem) {
+        const pinUid = uid(pinItem);
+        out = [pinItem, ...out.filter(it => uid(it) !== pinUid)];
+    }
+    return out;
+}
+
+export function renderMapScopeBanner(view, container) {
+    const scope = view._mapScope;
+    if (!scope) return null;
+    const bar = container.createDiv({ cls: "cw-map-scope-bar" });
+    bar.createSpan({ text: t("mapScopeBanner", { label: scope.label || t("mapTitle"), n: scope.keys?.size || 0 }) });
+    const clear = bar.createEl("button", { cls: "cw-btn-quiet", text: t("mapScopeClear") });
+    clear.onclick = () => { view._mapScope = null; view.render(); };
+    return bar;
 }

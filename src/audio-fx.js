@@ -282,4 +282,10 @@ export const AudioFX = {
         setTimeout(() => this.rescue(vol, pack), 1620);
         setTimeout(() => this.down(vol, pack), 2150);
     },
+    dispose() {
+        if (this.ctx) {
+            this.ctx.close?.().catch(() => {});
+            this.ctx = null;
+        }
+    },
 };

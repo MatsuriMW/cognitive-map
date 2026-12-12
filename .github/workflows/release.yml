@@ -44,7 +44,7 @@ jobs:
             echo
             git log --no-merges --format='- %s' $range | sed -E 's/ *#(minor|major)[[:space:]]*$//'
             echo
-            echo "Install: download \`main.js\`, \`manifest.json\` and \`styles.css\` into \`<vault>/.obsidian/plugins/card-walk/\`, or use BRAT (MatsuriMW/card-walk)."
+            echo "Install: download \`main.js\`, \`manifest.json\` and \`styles.css\` into \`<vault>/.obsidian/plugins/card-walk/\`, or use BRAT (MatsuriMW/cognitive-map)."
           } > notes.md
           cat notes.md
 

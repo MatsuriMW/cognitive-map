@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var obsidian = __toESM(require("obsidian"), 1);
-var import_obsidian18 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 
 // src/card-meta.js
 var CT_TAG_STRIP_RE = /[ \t]*#ct\/[a-z0-9-]+(?![\w-])/gi;
@@ -218,6 +218,10 @@ function fnv(str) {
 }
 var split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
 var escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function buildPrivateRe(privateLinks) {
+  const names = split(privateLinks);
+  return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
+}
 var trimSlash = (s) => String(s || "").replace(/\/+$/, "");
 var trimSlashes = (s) => String(s || "").replace(/^\/+|\/+$/g, "");
 var withTrailingSlash = (s) => String(s || "").replace(/\/?$/, "/");
@@ -299,6 +303,12 @@ function tokenize(text) {
   const cjk = s.replace(/[^\u4e00-\u9fff]/g, "");
   for (let i = 0; i + 1 < cjk.length; i++) out.add(cjk.slice(i, i + 2));
   return out;
+}
+function jaccard(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter++;
+  return inter / (a.size + b.size - inter);
 }
 function parseCustomRules(raw, { allowTag = false } = {}) {
   const rules = [], invalid = [];
@@ -400,6 +410,28 @@ function findExistingCardMatch(cand, candTokens, indexed) {
 }
 var ALPHA_TOPIC_BONUS = 12;
 var OBSOLETE_TOPIC_PENALTY = 10;
+var PRIVATE_LOG_HEADER = "---\nprivate: true\n---\n\n";
+function formatDeltaLogLine({ day, key, tag = "", topic = "", src = "" }) {
+  const cleanTopic = String(topic || "").trim();
+  const cleanSrc = String(src || "").replace(/[\r\n]+/g, " ").trim();
+  return `- ${day} \`${key}\`` + (tag ? ` [${tag}]` : "") + (cleanTopic ? ` [[${cleanTopic}]]` : "") + (cleanSrc ? ` · ${cleanSrc}` : "");
+}
+function parseBtwFeed(raw, { startDate = "", endDate = "" } = {}) {
+  const m = /```json\r?\n([\s\S]*?)\r?\n```(?:\s*$)/m.exec(String(raw || ""));
+  if (!m) return [];
+  let rows;
+  try {
+    rows = JSON.parse(m[1]);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((r) => {
+    if (!r || typeof r !== "object" || !String(r.ask || "").trim()) return false;
+    const d = String(r.date || "");
+    return !d || (!startDate || d >= startDate) && (!endDate || d <= endDate);
+  });
+}
 function parseDeltaLogEntries(raw) {
   const out = [];
   for (const line of String(raw || "").split(/\r?\n/)) {
@@ -1104,13 +1136,7 @@ function rankAndDedupeCandidates(rawItems, { dismissedKeys = /* @__PURE__ */ new
   filtered.sort(cmp);
   const deduped = [];
   for (const it of filtered) {
-    const dup = deduped.find((ex) => {
-      if (ex.key === it.key) return true;
-      if (it._tok.size < 2 || !ex._tok.size) return false;
-      let inter = 0;
-      for (const t2 of it._tok) if (ex._tok.has(t2)) inter++;
-      return inter / (it._tok.size + ex._tok.size - inter) >= 0.65;
-    });
+    const dup = deduped.find((ex) => ex.key === it.key || it._tok.size >= 2 && ex._tok.size > 0 && jaccard(it._tok, ex._tok) >= 0.65);
     if (!dup) {
       deduped.push(it);
       continue;
@@ -1155,6 +1181,14 @@ function rankAndDedupeCandidates(rawItems, { dismissedKeys = /* @__PURE__ */ new
 }
 
 // src/vault-edit.js
+function markInternalWrite(plugin) {
+  if (plugin) plugin._internalWriteAt = Date.now();
+}
+function invalidateVaultCaches(plugin, { pool = true, pulse = false } = {}) {
+  if (!plugin) return;
+  if (pool && plugin.poolService) plugin.poolService.cache = null;
+  if (pulse) plugin._deltaPulse = null;
+}
 function locateBlockLine(L, hintLine, expectedText) {
   const n = expectedText.split("\n").length;
   if (hintLine >= 0 && hintLine + n <= L.length && L.slice(hintLine, hintLine + n).join("\n") === expectedText) {
@@ -1282,54 +1316,79 @@ function entryLine(item, day, tag = "") {
   const linkM = clean.match(/\[\[([^\]|#\n]+)/);
   const topic = linkM ? linkM[1].trim() : "";
   const src = item?.file?.path ? `${item.file.path}#L${(item.line ?? 0) + 1}` : "";
-  return {
-    key,
-    line: `- ${day} \`${key}\`` + (tag ? ` [${tag}]` : "") + (topic ? ` [[${topic}]]` : "") + (src ? ` · ${src}` : "")
-  };
+  return { key, line: formatDeltaLogLine({ day, key, tag, topic, src }) };
 }
-async function readHelpedEntries(plugin) {
+async function readHelpedCacheEntry(plugin) {
   const inboxDir = trimSlashes(plugin.settings?.inboxFolder || "");
   const vault = plugin.app?.vault;
-  if (!inboxDir || !vault) return [];
+  if (!inboxDir || !vault) return null;
   const logPath = `${inboxDir}/_helped.md`;
   const cached = helpedCache.get(vault);
-  if (cached && cached.logPath === logPath && Date.now() - cached.at < HELPED_TTL_MS) return cached.entries;
+  if (cached && cached.logPath === logPath && Date.now() - cached.at < HELPED_TTL_MS) return cached;
   const f = vault.getAbstractFileByPath(logPath);
   const raw = f ? await vault.cachedRead(f) : "";
   const entries = raw ? parseDeltaLogEntries(raw) : [];
-  helpedCache.set(vault, { at: Date.now(), logPath, entries });
-  return entries;
+  const entry = { at: Date.now(), logPath, entries, lookup: buildHelpedLookup(entries) };
+  helpedCache.set(vault, entry);
+  return entry;
+}
+async function readHelpedEntries(plugin) {
+  return (await readHelpedCacheEntry(plugin))?.entries || [];
+}
+function buildHelpedLookup(entries) {
+  const byKey = /* @__PURE__ */ new Map(), bySrc = /* @__PURE__ */ new Map();
+  if (!Array.isArray(entries) || !entries.length) return { byKey, bySrc };
+  entries.forEach((e, idx) => {
+    if (e?.key) {
+      let s = byKey.get(e.key);
+      if (!s) byKey.set(e.key, s = /* @__PURE__ */ new Set());
+      s.add(idx);
+    }
+    if (e?.src) {
+      let s = bySrc.get(e.src);
+      if (!s) bySrc.set(e.src, s = /* @__PURE__ */ new Set());
+      s.add(idx);
+    }
+  });
+  return { byKey, bySrc };
+}
+function helpedCountInLookup(lookup, item) {
+  if (!item || !lookup || !lookup.byKey.size && !lookup.bySrc.size) return 0;
+  const keyHits = lookup.byKey.get(alphaKeyOf(item));
+  const src = item.file?.path ? `${item.file.path}#L${(item.line ?? 0) + 1}` : "";
+  const srcHits = src ? lookup.bySrc.get(src) : null;
+  if (!keyHits && !srcHits) return 0;
+  if (!keyHits) return srcHits.size;
+  if (!srcHits) return keyHits.size;
+  const union = new Set(keyHits);
+  for (const idx of srcHits) union.add(idx);
+  return union.size;
 }
 async function readHelpedCount(plugin, item) {
-  if (!item || !trimSlashes(plugin.settings?.inboxFolder || "")) return 0;
-  const entries = await readHelpedEntries(plugin);
-  if (!entries.length) return 0;
-  const k = alphaKeyOf(item);
-  const src = item.file?.path ? `${item.file.path}#L${(item.line ?? 0) + 1}` : "";
-  let count = 0;
-  for (const e of entries) if (e.key === k || src && e.src === src) count++;
-  return count;
+  if (!item) return 0;
+  const cached = await readHelpedCacheEntry(plugin);
+  return cached ? helpedCountInLookup(cached.lookup, item) : 0;
 }
 async function logHelpedCard(plugin, item, todayIso = "") {
   const inboxDir = trimSlashes(plugin.settings?.inboxFolder || ""), vault = plugin.app?.vault;
   if (!inboxDir || !vault || !item) return { ok: false, reason: "noTarget" };
   const day = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const { key, line } = entryLine(item, day);
-  plugin._internalWriteAt = Date.now();
-  const res = await appendLine(vault, `${inboxDir}/_helped.md`, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n");
+  markInternalWrite(plugin);
+  const res = await appendLine(vault, `${inboxDir}/_helped.md`, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
   invalidateAlphaCache(vault);
-  plugin._deltaPulse = null;
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
   const count = await readHelpedCount(plugin, item);
   return {
     ok: true,
     key,
     count,
     undo: async () => {
-      plugin._internalWriteAt = Date.now();
+      markInternalWrite(plugin);
       const ok = await res.undo();
       if (ok) {
         invalidateAlphaCache(vault);
-        plugin._deltaPulse = null;
+        invalidateVaultCaches(plugin, { pool: false, pulse: true });
       }
       return ok;
     }
@@ -1340,16 +1399,16 @@ async function logRetiredCard(plugin, item, { tag = "obsolete", todayIso = "" } 
   if (!inboxDir || !vault || !item) return { ok: true, key: "", undo: async () => true };
   const day = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const { key, line } = entryLine(item, day, tag);
-  plugin._internalWriteAt = Date.now();
-  const res = await appendLine(vault, `${inboxDir}/_retired.md`, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n");
-  plugin._deltaPulse = null;
+  markInternalWrite(plugin);
+  const res = await appendLine(vault, `${inboxDir}/_retired.md`, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
   return {
     ok: true,
     key,
     undo: async () => {
-      plugin._internalWriteAt = Date.now();
+      markInternalWrite(plugin);
       const ok = await res.undo();
-      if (ok) plugin._deltaPulse = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: false, pulse: true });
       return ok;
     }
   };
@@ -1369,6 +1428,53 @@ async function readAlphaSummary(plugin, todayIso = "") {
     readHelpedEntries(plugin)
   ]);
   return { weeklyPromoted, totalHelped: entries.length };
+}
+async function readRetiredCount(plugin) {
+  const inboxDir = trimSlashes(plugin?.settings?.inboxFolder || ""), vault = plugin?.app?.vault;
+  if (!inboxDir || !vault) return 0;
+  const f = vault.getAbstractFileByPath(`${inboxDir}/_retired.md`);
+  if (!f) return 0;
+  const raw = await vault.cachedRead(f);
+  return raw ? parseDeltaLogEntries(raw).length : 0;
+}
+function tutorKeyOf(plugin, item) {
+  if (!item) return "";
+  return plugin?.scheduler?.local?.noteKey?.(item) || (item?.file?.path ? `${item.file.path}#${item.line ?? 0}` : "");
+}
+function getTutorDepthMap(plugin) {
+  const out = /* @__PURE__ */ new Map();
+  const saved = plugin?.lsGet?.("tutor-depth") || {};
+  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
+  for (const src of [saved, localTutor]) {
+    if (!src || typeof src !== "object") continue;
+    for (const [k, n] of Object.entries(src)) {
+      const val = Math.max(0, Number(n) || 0);
+      if (k && val > (out.get(k) || 0)) out.set(k, val);
+    }
+  }
+  return out;
+}
+function bumpTutorDepth(plugin, item, delta = 1) {
+  var _a;
+  const key = tutorKeyOf(plugin, item);
+  if (!key) return 0;
+  const saved = { ...plugin?.lsGet?.("tutor-depth") };
+  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
+  const prev = Math.max(Number(saved[key]) || 0, Number(localTutor[key]) || 0);
+  const next = Math.max(0, prev + delta);
+  if (next > 0) saved[key] = next;
+  else delete saved[key];
+  plugin?.lsSet?.("tutor-depth", saved);
+  const loc = plugin?.scheduler?.local;
+  if (loc?.loaded && loc.state) {
+    (_a = loc.state).tutor || (_a.tutor = {});
+    if (next > 0) loc.state.tutor[key] = next;
+    else delete loc.state.tutor[key];
+    if (delta < 0) loc._tutorOverridden?.add(key);
+    (loc.markDirty || loc.scheduleSave)?.call(loc);
+  }
+  plugin?.emitMap?.({ type: "tutor", it: item, count: next, delta });
+  return next;
 }
 
 // src/constants.js
@@ -1492,10 +1598,91 @@ var DEFAULTS = {
 // src/i18n.js
 var STR = {
   zh: {
-    viewTitle: "刷卡",
-    open: "打开刷卡",
+    mapTitle: "认知地图",
+    mapOpen: "打开认知地图全景沙盘",
+    mapCount: "{n} 张卡",
+    mapScan: "正在读取卡片…",
+    mapRefresh: "重新扫描卡片库",
+    mapHelp: "拖动旋转 · 滚轮缩放 · 点击街区飞入",
+    mapTouch: "单指旋转 · 双指缩放 · 轻点街区飞入",
+    mapReset: "恢复全景",
+    mapCenter: "定位到当前卡并设为旋转轴",
+    mapActive: "正在复习",
+    mapReady: "待首次复习",
+    mapUnlinked: "缺少双链的知识卡",
+    mapTodo: "疑似待办或感慨",
+    mapShell: "仅有标题",
+    mapShort: "提问简略",
+    mapLong: "长卡或编号重复",
+    mapLegacy: "旧版 Anki 卡",
+    mapOther: "未归类的概念",
+    mapLoose: "日记散落",
+    mapRate: "已开始复习",
+    mapMissing: "缺少双链",
+    mapEmpty: "缺卡的重点主题",
+    mapUnsorted: "双链未归学科",
+    mapDuplicates: "编号重复",
+    mapDup: "编号重复 · {n} 处",
+    mapTypes: "全部体检分类",
+    mapAreas: "全部区域",
+    mapFind: "搜索卡片、概念或笔记",
+    mapClear: "清除筛选",
+    mapHeight: "柱高表示记忆稳定性",
+    mapDays: "稳定性 {n} 天",
+    mapLocal: "柱高仅显示本地复习记录",
+    mapWalkHere: "在侧栏刷这张",
+    mapWalkScope: "在侧栏漫步此范围",
+    mapScopeBanner: "🗺 {label}（{n} 张）",
+    mapScopeClear: "退出范围",
+    mapShowFull: "展开答案",
+    mapHideFull: "收起答案",
+    mapTrailCount: "足迹 {n}",
+    mapRecall: "回想率 {n}%",
+    mapBurned: "常青毕业",
+    mapAssignSubj: "归入学科…",
+    mapAssignedSubj: "已将 [[{link}]] 归入「{subject}」",
+    mapFixDup: "重排编号",
+    mapFixedDup: "已重排为 ^{id}",
+    mapImportAnki: "导入 Anki 进度",
+    mapImportedAnki: "已导入 {n} 条 Anki 本地进度",
+    mapImportingAnki: "正在导入 Anki 历史进度…",
+    mapClose: "关闭",
+    mapQueueTutor: "加入 Tutor",
+    mapFail: "操作失败，请重试 · {e}",
+    mapDraft: "待制卡 {n}",
+    mapZoomIn: "放大",
+    mapZoomOut: "缩小",
+    mapDue: "可复习",
+    mapDraftCat: "待审草稿",
+    mapDraftDetail: "查看详情",
+    mapXray: "透视地基",
+    mapTutorDepth: "地基 {n} 轮",
+    mapAlphaView: "活力照明视图",
+    mapRenewed: "更新 {n}",
+    mapCurated: "仅看已归类学科",
+    mapAlphaShort: "活力",
+    mapXrayShort: "透视",
+    mapFollow: "跟随当前卡特写",
+    mapFollowShort: "跟随",
+    mapXrayEmpty: "已开启透视：暂无苏格拉底地基，在右侧点「追问」即可向下挖桩",
+    mapEmptySlot: "待建重点主题",
+    mapGuide: "认知地图说明",
+    mapGuideTitle: "认知地图指南",
+    mapGuideBlocksH: "建筑体块含义",
+    mapGuideBlocksB: "地上柱高对应 FSRS-6 记忆稳定度（短期为半透冰蓝玻璃、长期固化为深蓝钢混、常青毕业戴冠）；到期上部虚框是遗忘风化预警，斜撑底座是高难或易忘荷载。地下桩基是苏格拉底追问深度，虚线脚手架是待审草稿，塔顶 ★ 与浅蓝院落代表现实派上用场的 Alpha 知识。",
+    mapGuideUseH: "基本用法",
+    mapGuideUseB: "拖动旋转、滚轮缩放、Shift + 拖动平移；点击街区名牌 ◇ 平滑飞入 1:200 近景，点击任意柱子就地体检修缮或推回右侧栏开刷。右下角可切「活力」熄灯凸显高价值区、「透视」看地下桩基、「跟随」随侧栏刷卡自动特写。",
+    mapGuideAlgoH: "调度算法",
+    mapGuideAlgoB: "内置与 Anki 主线一致的开源 FSRS-6 算法（21 参数与自适应遗忘曲线），将 DSR 三元组直接映射为建筑几何；多挖空子卡按中位稳定度定高、最薄弱遗忘项预警。离线即可本地刷卡，也可一键导入 Anki 历史进度点亮整城。",
+    mapGuidePalaceH: "演化成记忆宫殿",
+    mapGuidePalaceB: "学科按配置顺序固定空间方位，不随卡数漂移；随着日积月累的复习、追问与 ★ 实战命中，活知识会长成高耸地标并深扎根基，过时与噪声卡体面退场。久而久之，整座城市会沉淀为可按方位漫游的个人空间记忆宫殿。",
+    mapGuideRefsH: "参考思想",
+    mapGuideRefsB: "融合凯文·林奇《城市意象》（The Image of the City：街区、边界、地标、路径、节点）、爱德华·塔夫特（Edward Tufte）的真实标高基准与高信息密度原则，以及间隔重复（FSRS）、必要难度与苏格拉底深层编码理论。",
+    mapGuideWiki: "查看 GitHub Wiki 详细说明 ↗",
+    viewTitle: "认知地图",
+    open: "打开认知地图侧栏",
     syncNow: "立刻同步",
-    head: "🃏 刷卡 · {date}",
+    head: "🗺 认知地图 · {date}",
     focusTip: "聚焦：只看一张（⌥⌘→ 进，⌥⌘← 或 Esc 出）",
     againTip: "重新抽",
     noFocus: "没有可以聚焦的卡片",
@@ -1679,7 +1866,7 @@ var STR = {
     sPrivateD: "带这些双链的块不抽（逗号分隔）",
     sCount: "同时摆几张",
     sGoal: "每天的目标（张）",
-    sAutoOpen: "每天自动放一个刷卡标签",
+    sAutoOpen: "每天自动放一个认知地图标签",
     sAutoOpenD: "每天第一次打开 Obsidian 时在右侧栏加一个标签（不抢焦点）",
     sWeight: "抽卡权重",
     sRecent: "越新的卡越容易抽到",
@@ -2055,10 +2242,91 @@ var STR = {
     finishInboxBridge: "前往候诊室分诊 ({n}) →"
   },
   en: {
-    viewTitle: "Card Walk",
-    open: "Open Card Walk",
+    mapTitle: "Cognitive Map",
+    mapOpen: "Open Cognitive Map panorama",
+    mapCount: "{n} cards",
+    mapScan: "Reading cards…",
+    mapRefresh: "Rescan card pool",
+    mapHelp: "Drag rotate · Scroll zoom · Click district",
+    mapTouch: "Drag rotate · Pinch zoom · Tap district",
+    mapReset: "Reset view",
+    mapCenter: "Center and pivot on this card",
+    mapActive: "In review",
+    mapReady: "Ready to start",
+    mapUnlinked: "Knowledge without links",
+    mapTodo: "Possible tasks or thoughts",
+    mapShell: "Title only",
+    mapShort: "Brief prompts",
+    mapLong: "Long cards or duplicate IDs",
+    mapLegacy: "Legacy Anki cards",
+    mapOther: "Ungrouped links",
+    mapLoose: "Loose journal cards",
+    mapRate: "Started",
+    mapMissing: "Missing links",
+    mapEmpty: "Empty priority topics",
+    mapUnsorted: "No subject for links",
+    mapDuplicates: "Duplicate IDs",
+    mapDup: "Duplicate ID · {n} uses",
+    mapTypes: "All card checks",
+    mapAreas: "All districts",
+    mapFind: "Search cards, concepts or notes",
+    mapClear: "Clear filters",
+    mapHeight: "Height shows memory stability",
+    mapDays: "Stability {n} days",
+    mapLocal: "Heights reflect local reviews only",
+    mapWalkHere: "Review in sidebar",
+    mapWalkScope: "Walk this scope",
+    mapScopeBanner: "🗺 {label} ({n})",
+    mapScopeClear: "Clear",
+    mapShowFull: "Show answer",
+    mapHideFull: "Hide answer",
+    mapTrailCount: "Trail {n}",
+    mapRecall: "Recall {n}%",
+    mapBurned: "Burned",
+    mapAssignSubj: "Assign subject…",
+    mapAssignedSubj: "Added [[{link}]] to “{subject}”",
+    mapFixDup: "Fix duplicate ID",
+    mapFixedDup: "Reassigned to ^{id}",
+    mapImportAnki: "Import Anki progress",
+    mapImportedAnki: "Imported {n} Anki card states",
+    mapImportingAnki: "Importing Anki history…",
+    mapClose: "Close",
+    mapQueueTutor: "Queue Tutor",
+    mapFail: "Action failed. Try again · {e}",
+    mapDraft: "{n} drafts",
+    mapZoomIn: "Zoom in",
+    mapZoomOut: "Zoom out",
+    mapDue: "Reviewable",
+    mapDraftCat: "Pending draft",
+    mapDraftDetail: "View details",
+    mapXray: "X-Ray foundations",
+    mapTutorDepth: "Depth {n}",
+    mapAlphaView: "Alpha vitality view",
+    mapRenewed: "Renewed {n}",
+    mapCurated: "Curated subjects only",
+    mapAlphaShort: "Vitality",
+    mapXrayShort: "X-Ray",
+    mapFollow: "Follow active card close-up",
+    mapFollowShort: "Follow",
+    mapXrayEmpty: "X-Ray on: no Tutor foundations yet — click Tutor on a card to dig",
+    mapEmptySlot: "Empty priority topic",
+    mapGuide: "Cognitive map guide",
+    mapGuideTitle: "Cognitive Map Guide",
+    mapGuideBlocksH: "Reading the buildings",
+    mapGuideBlocksB: "Tower height encodes FSRS-6 memory stability (translucent glass while short-term, solid cobalt once consolidated, crowned when graduated); dashed upper frames warn of due decay, and X-braced footings mark high difficulty or lapses. Underground pilings measure Socratic Tutor depth, hollow scaffolds are pending drafts, and ★ beacons with lit courtyards mark real-world Alpha hits.",
+    mapGuideUseH: "How to explore",
+    mapGuideUseB: "Drag to rotate, scroll to zoom, and Shift-drag to pan; click a ◇ district label to fly into 1:200 detail, or click any pillar to inspect, repair, or review in the sidebar. Toggle Vitality to dim dormant noise, X-Ray to reveal underground pilings, or Follow for live close-ups.",
+    mapGuideAlgoH: "Scheduling engine",
+    mapGuideAlgoB: "Runs open-source FSRS-6 (21 parameters with an adaptive forgetting curve, aligned with mainline Anki), mapping its DSR triad directly to geometry; multi-cloze cards aggregate by median stability and weakest recall. Works offline locally or imports Anki history.",
+    mapGuidePalaceH: "Growing a memory palace",
+    mapGuidePalaceB: "Configured subjects hold fixed compass positions so spatial memory stays anchored. Over time, reviews, Tutor depth, and ★ real-world hits grow living knowledge into skyline landmarks with deep roots while stale cards retire—forming a navigable personal memory palace.",
+    mapGuideRefsH: "Design inspiration",
+    mapGuideRefsB: "Inspired by Kevin Lynch's The Image of the City (districts, edges, landmarks, paths, nodes), Edward Tufte's truthful elevation datum and high data-ink density, plus spaced repetition (FSRS), desirable difficulty, and Socratic deep encoding.",
+    mapGuideWiki: "Read full guide on GitHub Wiki ↗",
+    viewTitle: "Cognitive Map",
+    open: "Open Cognitive Map sidebar",
     syncNow: "Sync now",
-    head: "🃏 Card Walk · {date}",
+    head: "🗺 Cognitive Map · {date}",
     focusTip: "Focus on one card (⌥⌘→ in, ⌥⌘← or Esc out)",
     againTip: "Draw again",
     noFocus: "No card to focus",
@@ -2242,7 +2510,7 @@ var STR = {
     sPrivateD: "Blocks containing these links are never drawn (comma separated)",
     sCount: "Cards shown at once",
     sGoal: "Daily goal (cards)",
-    sAutoOpen: "Open a Card Walk tab every day",
+    sAutoOpen: "Open a Cognitive Map tab every day",
     sAutoOpenD: "The first time you open Obsidian each day, add a tab to the right sidebar without taking focus",
     sWeight: "Weighting",
     sRecent: "Favor newer cards",
@@ -2656,6 +2924,21 @@ var SELF_MARK = "";
 var isBlockIdLine = (l) => BLOCK_ID_LINE_RE.test(l);
 var stripBlockId = (l) => String(l).replace(BLOCK_ID_END_RE, "");
 var extractBlockId = (l) => String(l).match(BLOCK_ID_CAPTURE_RE)?.[1] || null;
+function rankedBlockIds(it, fileCache = null) {
+  const end = it.end ?? it.line, cand = [];
+  String(it.text || "").split("\n").forEach((l, i) => {
+    const id = extractBlockId(l);
+    if (id) cand.push({ id, line: it.line + i });
+  });
+  for (const [id, b] of Object.entries(fileCache?.blocks || {})) {
+    if (b.position.start.line >= it.line && b.position.start.line <= end + 1) {
+      cand.push({ id, line: b.position.start.line });
+    }
+  }
+  const rank = (x) => x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2;
+  cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
+  return cand;
+}
 var cardText = (s) => stripCognitiveMarks(String(s).replace(CARD_TAG_STRIP_RE, ""));
 function plain(s) {
   return stripCognitiveMarks(s).replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "").replace(/\s\^[\w-]+\s*$/gm, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/==|\*\*|__/g, "").replace(/\s+/g, " ").trim();
@@ -2888,18 +3171,7 @@ var AnkiClient = class {
     const fc = c?.frontmatter?.flashcards;
     let nid = null;
     if (fc && typeof fc === "object") {
-      const end = it.end ?? it.line;
-      const cand = [];
-      it.text.split("\n").forEach((l, i) => {
-        const id = extractBlockId(l);
-        if (id) cand.push({ id, line: it.line + i });
-      });
-      for (const [id, b] of Object.entries(c.blocks || {})) {
-        if (b.position.start.line >= it.line && b.position.start.line <= end + 1) cand.push({ id, line: b.position.start.line });
-      }
-      const rank = (x) => x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2;
-      cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
-      for (const x of cand) {
+      for (const x of rankedBlockIds(it, c)) {
         const e = fc[x.id] || fc[x.id.toLowerCase()];
         if (e?.nid) {
           nid = Number(e.nid);
@@ -3233,14 +3505,25 @@ var allCards = (pool) => [...pool?.card || [], ...pool?.cloze || []];
 var CardPool = class {
   constructor(plugin) {
     this.plugin = plugin;
-    this.cache = null;
+    this._cache = null;
+    this._walkPromise = null;
+    this._walkGen = 0;
+  }
+  get cache() {
+    return this._cache;
+  }
+  set cache(v) {
+    this._cache = v;
+    if (!v) {
+      this._walkGen++;
+      this._walkPromise = null;
+    }
   }
   excludeList() {
     return split(this.plugin.settings.excludeFolders);
   }
   privateRe() {
-    const names = split(this.plugin.settings.privateLinks);
-    return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
+    return buildPrivateRe(this.plugin.settings.privateLinks);
   }
   langOn() {
     return !!(String(this.plugin.settings.langPattern).trim() || this.plugin.settings.langGuess);
@@ -3263,8 +3546,20 @@ var CardPool = class {
     return allCards(await this.walk());
   }
   // 卡池：#card 卡片、==挖空== 所在的列表项（连同子项）。全库扫一遍要读文件，结果留 10 分钟
-  async walk() {
-    if (this.cache && Date.now() - this.cache.at < POOL_TTL_MS) return this.cache;
+  walk() {
+    if (this._cache && Date.now() - this._cache.at < POOL_TTL_MS) return Promise.resolve(this._cache);
+    if (this._walkPromise) return this._walkPromise;
+    const gen = this._walkGen;
+    const run = this._walkImpl().then((pool) => {
+      if (gen === this._walkGen) this._cache = pool;
+      return pool;
+    }).finally(() => {
+      if (this._walkPromise === run) this._walkPromise = null;
+    });
+    this._walkPromise = run;
+    return run;
+  }
+  async _walkImpl() {
     const p = this.plugin, mc = p.app.metadataCache;
     const ex = this.excludeList(), priv = this.privateRe();
     const inboxDir = trimSlashes(p.settings.inboxFolder || "");
@@ -3432,7 +3727,6 @@ var CardPool = class {
         }
       }
     }
-    this.cache = pool;
     return pool;
   }
   // 抽卡权重：几项相乘，全是 1 就是纯随机
@@ -3448,6 +3742,7 @@ var CardPool = class {
     const next = stripCardMarks(it.text, it.kind);
     if (next == null) return { ok: false, reason: "noMark" };
     const vault = this.plugin.app.vault;
+    markInternalWrite(this.plugin);
     const res = await swapExactBlock(vault, it.file, it.line, it.text, next);
     if (!res.ok) return { ok: false, reason: "changed" };
     this.cache = null;
@@ -3470,6 +3765,7 @@ var CardPool = class {
     return {
       ok: true,
       undo: async () => {
+        markInternalWrite(this.plugin);
         if (!await restoreExact(vault, it.file, res.after, res.before)) return false;
         if (schedRes?.undo) {
           try {
@@ -4067,6 +4363,10 @@ function normalizeWeights(raw) {
   if (nums.length === 19) return [...nums, 0, 0.5];
   return [...FSRS6_DEFAULTS];
 }
+function resolveReviewWeights(w) {
+  if (Array.isArray(w) && w.length === 21 && typeof w[0] === "number" && Number.isFinite(w[20])) return w;
+  return normalizeWeights(w);
+}
 function isValidWeightsInput(raw) {
   if (Array.isArray(raw)) return (raw.length === 19 || raw.length === 21) && raw.every(Number.isFinite);
   const s = String(raw ?? "").trim();
@@ -4153,7 +4453,7 @@ var hardDelay = (steps, step) => {
 };
 function reviewCard(card, rating, nowMs2, opts = {}) {
   const g = clamp(Number(rating) || 3, 1, 4);
-  const w = normalizeWeights(opts.w);
+  const w = resolveReviewWeights(opts.w);
   const ret = clamp(Number(opts.retention) || 0.9, 0.7, 0.97);
   const maxI = Math.max(1, Math.round(Number(opts.maxInterval) || 36500));
   const learn = opts.learnSteps ?? [6e4, 6e5];
@@ -4365,7 +4665,9 @@ function mergeState(disk, local) {
     if (Array.isArray(row) && row.length >= 4) seen.set(`${row[0]}:${row[1]}`, row);
   }
   const revlog = [...seen.values()].sort((x, y) => x[0] - y[0]).slice(-FSRS_REVLOG_CAP);
-  return { v: 1, updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0), cards, byDay, revlog };
+  const tutor = { ...a.tutor };
+  for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
+  return { v: 1, updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0), cards, byDay, revlog, ...Object.keys(tutor).length ? { tutor } : {} };
 }
 var LocalScheduler = class {
   constructor(plugin) {
@@ -4378,6 +4680,20 @@ var LocalScheduler = class {
     this.saveTimer = null;
     this.pacingCache = null;
     this._keyCache = /* @__PURE__ */ new WeakMap();
+    this._dirty = false;
+    this._flushChain = Promise.resolve();
+    this._tutorOverridden = /* @__PURE__ */ new Set();
+    this._cfgCache = {};
+  }
+  _cached(key, raw, parse) {
+    const hit = this._cfgCache[key];
+    if (hit && hit.raw === raw) return hit.val;
+    return (this._cfgCache[key] = { raw, val: parse(raw) }).val;
+  }
+  markDirty() {
+    this._dirty = true;
+    this.state.updatedAt = Date.now();
+    this.scheduleSave();
   }
   statePath() {
     const dir = trimSlash(this.plugin.manifest?.dir || "");
@@ -4401,44 +4717,56 @@ var LocalScheduler = class {
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flush().catch((e) => console.warn("[card-walk] 保存 FSRS 状态", e)), FSRS_SAVE_DEBOUNCE_MS);
   }
-  async flush() {
+  async flush({ force = false } = {}) {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    const ad = this.plugin.app?.vault?.adapter, p = this.statePath();
-    if (!ad?.write) return;
-    const dir = p.includes("/") ? p.split("/").slice(0, -1).join("/") : "";
-    if (dir && ad.exists && !await ad.exists(dir)) await ad.mkdir?.(dir);
-    if (ad.exists && ad.read && await ad.exists(p)) {
-      try {
-        this.state = mergeState(JSON.parse(await ad.read(p)), this.state);
-      } catch {
+    const run = async () => {
+      var _a;
+      if (!force && !this._dirty) return;
+      const ad = this.plugin.app?.vault?.adapter, p = this.statePath();
+      if (!ad?.write) return;
+      const dir = p.includes("/") ? p.split("/").slice(0, -1).join("/") : "";
+      if (dir && ad.exists && !await ad.exists(dir)) await ad.mkdir?.(dir);
+      const overrides = new Set(this._tutorOverridden), localTutor = this.state.tutor || {};
+      this._dirty = false;
+      if (ad.exists && ad.read && await ad.exists(p)) {
+        try {
+          this.state = mergeState(JSON.parse(await ad.read(p)), this.state);
+        } catch {
+        }
       }
-    }
-    this.state.updatedAt = Date.now();
-    await ad.write(p, JSON.stringify(this.state));
+      if (overrides.size) {
+        (_a = this.state).tutor || (_a.tutor = {});
+        for (const k of overrides) {
+          const n = Number(localTutor[k]) || 0;
+          if (n > 0) this.state.tutor[k] = n;
+          else delete this.state.tutor[k];
+          this._tutorOverridden.delete(k);
+        }
+        if (!Object.keys(this.state.tutor).length) delete this.state.tutor;
+      }
+      this.state.updatedAt = Date.now();
+      await ad.write(p, JSON.stringify(this.state));
+    };
+    return this._flushChain = this._flushChain.then(run, run);
   }
   resolveWeights(subject = "") {
     const s = this.plugin.settings;
     if (subject) {
-      const bySubj = parseSubjectWeights(s.fsrsSubjectWeights);
+      const bySubj = this._cached("subjW", s.fsrsSubjectWeights, parseSubjectWeights);
       if (bySubj.has(subject)) return bySubj.get(subject);
     }
-    return normalizeWeights(s.fsrsWeights);
+    return this._cached("w", s.fsrsWeights, normalizeWeights);
   }
   buildDayCost(todayBiz, day0, activeCardId) {
-    const s = this.plugin.settings;
     const counts = /* @__PURE__ */ new Map();
     for (const [cid, rec] of Object.entries(this.state.cards)) {
       if (cid === activeCardId || rec?.q !== 2 || rec.buriedDay === todayBiz) continue;
       const off = Math.round((rec.due - day0) / DAY_MS);
       counts.set(off, (counts.get(off) || 0) + 1);
     }
-    const todayNum = isoDayNum(todayBiz);
-    const easyDays = parseEasyDays(s.fsrsEasyDays);
-    return (d) => {
-      const dow = new Date((todayNum + d) * DAY_MS).getUTCDay();
-      return ((counts.get(d) || 0) + 1) / (easyDays.has(dow) ? 0.5 : 1);
-    };
+    const todayNum = isoDayNum(todayBiz), easyDays = this._cached("easyDays", this.plugin.settings.fsrsEasyDays, parseEasyDays);
+    return (d) => ((counts.get(d) || 0) + 1) / (easyDays.has(new Date((todayNum + d) * DAY_MS).getUTCDay()) ? 0.5 : 1);
   }
   fsrsOpts(nowMs2 = Date.now(), cardId = "", reps = 0, withFuzz = false, subject = "") {
     const s = this.plugin.settings, tr = this.plugin.tracker;
@@ -4449,8 +4777,8 @@ var LocalScheduler = class {
       w: this.resolveWeights(subject),
       retention: s.fsrsRetention ?? 0.9,
       maxInterval: s.fsrsMaxInterval ?? 36500,
-      learnSteps: parseSteps(s.fsrsLearnSteps, [6e4, 6e5]),
-      relearnSteps: parseSteps(s.fsrsRelearnSteps, [6e5]),
+      learnSteps: this._cached("learn", s.fsrsLearnSteps, (v) => parseSteps(v, [6e4, 6e5])),
+      relearnSteps: this._cached("relearn", s.fsrsRelearnSteps, (v) => parseSteps(v, [6e5])),
       nextDayDueMs: (days) => day0 + days * DAY_MS,
       dayDiff: (fromMs, toMs) => Math.max(0, isoDayNum(tr.businessDay(toMs)) - isoDayNum(tr.businessDay(fromMs))),
       fuzzRand: useFuzz ? rng(`${cardId}#${reps}#${biz}`) : null,
@@ -4461,16 +4789,7 @@ var LocalScheduler = class {
     const c = this.plugin.app?.metadataCache?.getFileCache(it.file) || null;
     const hit = this._keyCache.get(it);
     if (hit && hit.c === c) return hit.key;
-    const end = it.end ?? it.line, cand = [];
-    it.text.split("\n").forEach((l, i) => {
-      const id = extractBlockId(l);
-      if (id) cand.push({ id, line: it.line + i });
-    });
-    for (const [id, b] of Object.entries(c?.blocks || {})) {
-      if (b.position.start.line >= it.line && b.position.start.line <= end + 1) cand.push({ id, line: b.position.start.line });
-    }
-    const rank = (x) => x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2;
-    cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
+    const cand = rankedBlockIds(it, c);
     const key = cand[0]?.id ? `b:${it.file.path}#${cand[0].id.toLowerCase()}` : `h:${it.file.path}#${fnv(cardText(it.text))}`;
     this._keyCache.set(it, { c, key });
     return key;
@@ -4557,7 +4876,7 @@ var LocalScheduler = class {
     }
     this.state.byDay[biz] = (this.state.byDay[biz] || 0) + 1;
     this.state.revlog.push([now, card.cardId, ease, Math.round(durSec * 1e3), res.ivlDays, clean.q === 0 ? 1 : clamp(clean.q, 1, 3)]);
-    this.scheduleSave();
+    this.markDirty();
     return { label: res.isReview ? t("nextDays", { n: res.ivlDays }) : t("soon"), prevIvl: clean.ivl, nextIvl: res.isReview ? res.ivlDays : 0, prevLast: clean.last, prevQueue: clean.q };
   }
   async suspendNote(it) {
@@ -4572,19 +4891,19 @@ var LocalScheduler = class {
         rec.last = Date.now();
       }
     }
-    if (prevs.length) this.scheduleSave();
+    if (prevs.length) this.markDirty();
     return {
       suspendedIds: prevs.map((x) => x[0]),
       undo: async () => {
         for (const [cid, pq] of prevs) {
-          const rec = this.state.cards[cid];
-          if (rec && rec.q === -1) {
-            rec.q = rec.pq ?? pq;
-            delete rec.pq;
-            rec.last = Date.now();
+          const r = this.state.cards[cid];
+          if (r?.q === -1) {
+            r.q = r.pq ?? pq;
+            delete r.pq;
+            r.last = Date.now();
           }
         }
-        if (prevs.length) this.scheduleSave();
+        if (prevs.length) this.markDirty();
         return true;
       }
     };
@@ -4596,37 +4915,32 @@ var LocalScheduler = class {
     rec.pq = pq;
     rec.q = -1;
     rec.last = Date.now();
-    this.scheduleSave();
-    return {
-      undo: async () => {
-        const cur = this.state.cards[cardId];
-        if (cur && cur.q === -1) {
-          cur.q = cur.pq ?? pq;
-          delete cur.pq;
-          cur.last = Date.now();
-          this.scheduleSave();
-        }
-        return true;
+    this.markDirty();
+    return { undo: async () => {
+      const cur = this.state.cards[cardId];
+      if (cur?.q === -1) {
+        cur.q = cur.pq ?? pq;
+        delete cur.pq;
+        cur.last = Date.now();
+        this.markDirty();
       }
-    };
+      return true;
+    } };
   }
   async buryCard(cardId) {
     var _a;
-    const biz = this.plugin.tracker.businessDay(), rec = (_a = this.state.cards)[cardId] || (_a[cardId] = createNewCard(Date.now(), biz));
-    const prev = rec.buriedDay || "";
+    const biz = this.plugin.tracker.businessDay(), rec = (_a = this.state.cards)[cardId] || (_a[cardId] = createNewCard(Date.now(), biz)), prev = rec.buriedDay || "";
     rec.buriedDay = biz;
-    this.scheduleSave();
-    return {
-      undo: async () => {
-        const cur = this.state.cards[cardId];
-        if (cur) {
-          if (prev) cur.buriedDay = prev;
-          else delete cur.buriedDay;
-          this.scheduleSave();
-        }
-        return true;
+    this.markDirty();
+    return { undo: async () => {
+      const cur = this.state.cards[cardId];
+      if (cur) {
+        if (prev) cur.buriedDay = prev;
+        else delete cur.buriedDay;
+        this.markDirty();
       }
-    };
+      return true;
+    } };
   }
   async nudgeNoteDue(it) {
     const now = Date.now(), tr = this.plugin.tracker, biz = tr.businessDay(now);
@@ -4641,7 +4955,7 @@ var LocalScheduler = class {
       rec.last = now;
     }
     if (!snaps.length) return { ok: false, count: 0, undo: async () => true };
-    this.scheduleSave();
+    this.markDirty();
     return {
       ok: true,
       count: snaps.length,
@@ -4654,7 +4968,7 @@ var LocalScheduler = class {
           if (bDay) cur.buriedDay = bDay;
           else delete cur.buriedDay;
         }
-        this.scheduleSave();
+        this.markDirty();
         return true;
       }
     };
@@ -4808,7 +5122,8 @@ var LocalScheduler = class {
       for (const [day, cnt] of byDay || []) this.state.byDay[day] = Math.max(this.state.byDay[day] || 0, Number(cnt) || 0);
     } catch {
     }
-    await this.flush();
+    this._dirty = true;
+    await this.flush({ force: true });
     return { imported, skipped };
   }
 };
@@ -4957,8 +5272,8 @@ var SchedulerRouter = class {
   init() {
     return this.isLocal() ? this.local.init() : Promise.resolve();
   }
-  flush() {
-    return this.local.loaded ? this.local.flush() : Promise.resolve();
+  flush(opts) {
+    return this.local.loaded ? this.local.flush(opts) : Promise.resolve();
   }
   noteKey(it) {
     return this.active().noteKey(it);
@@ -5676,13 +5991,20 @@ var AudioFX = {
     setTimeout(() => this.easy(vol, 7, pack, 2), 1180);
     setTimeout(() => this.rescue(vol, pack), 1620);
     setTimeout(() => this.down(vol, pack), 2150);
+  },
+  dispose() {
+    if (this.ctx) {
+      this.ctx.close?.().catch(() => {
+      });
+      this.ctx = null;
+    }
   }
 };
 
 // src/dom.js
 var import_obsidian5 = require("obsidian");
 var import_view = require("@codemirror/view");
-var reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+var reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 function glide(el, dy, from = 28) {
   if (!el?.animate || reducedMotion()) return;
   if (dy == null) {
@@ -5809,6 +6131,7 @@ var PALETTES = {
   down: ["#8b97a6", "#6b7785", "#9a8074", "#7d6b6b"]
 };
 var STAGES2 = /* @__PURE__ */ new WeakMap();
+var ACTIVE_STAGES = /* @__PURE__ */ new Set();
 function drawStar(g, x, y, r, rot) {
   g.save();
   g.translate(x, y);
@@ -5831,9 +6154,10 @@ function ensureStage() {
     const cv = doc.createElement("canvas");
     cv.className = "cw-fx";
     doc.body.appendChild(cv);
-    st = { cv, g: cv.getContext("2d"), ps: [], rings: [], comets: [], raf: null, last: 0, W: 0, H: 0, dpr: 1 };
+    st = { doc, win, cv, g: cv.getContext("2d"), ps: [], rings: [], comets: [], raf: null, last: 0, W: 0, H: 0, dpr: 1 };
     STAGES2.set(doc, st);
   }
+  ACTIVE_STAGES.add(st);
   const dpr = win.devicePixelRatio || 1, W = win.innerWidth, H = win.innerHeight;
   if (st.W !== W || st.H !== H || st.dpr !== dpr) {
     st.W = W;
@@ -5949,13 +6273,14 @@ function ensureStage() {
         }
       }
       if (st.ps.length || st.rings.length || st.comets.length) {
-        st.raf = requestAnimationFrame(step);
+        st.raf = win.requestAnimationFrame(step);
       } else {
         st.raf = null;
+        ACTIVE_STAGES.delete(st);
         st.cv.remove();
       }
     };
-    st.raf = requestAnimationFrame(step);
+    st.raf = win.requestAnimationFrame(step);
   }
   return st;
 }
@@ -5976,6 +6301,17 @@ var FX = {
   halfway: (vol, pack = "marimba") => AudioFX.halfway(vol, pack),
   goal: (vol, pack = "classic") => AudioFX.goal(vol, pack),
   preview: (vol, pack = "marimba") => AudioFX.preview(vol, pack),
+  dispose() {
+    for (const st of ACTIVE_STAGES) {
+      if (st.raf != null) st.win.cancelAnimationFrame(st.raf);
+      st.raf = null;
+      st.ps.length = st.rings.length = st.comets.length = 0;
+      st.cv.remove();
+      STAGES2.delete(st.doc);
+    }
+    ACTIVE_STAGES.clear();
+    AudioFX.dispose();
+  },
   _lastFloatAt: 0,
   _lastFloatY: 0,
   _floatStack: 0,
@@ -6285,10 +6621,7 @@ async function callTutorLlm(settings, system, messages) {
 // src/harvest.js
 var PULSE_TTL_MS = 5 * 60 * 1e3;
 function invalidateDeltaPulse(plugin) {
-  if (plugin) plugin._deltaPulse = null;
-}
-function markSelfWrite(plugin) {
-  if (plugin) plugin._internalWriteAt = Date.now();
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
 }
 function getAgentDeckPlugin(plugin) {
   return !plugin?.mobile && plugin?.app?.plugins?.plugins?.["agent-deck"] || null;
@@ -6334,23 +6667,18 @@ function classifyDeltaVaultEvent(plugin, filePath) {
   if (todayJournal && fp === todayJournal) return "source";
   return "";
 }
-function parseBtwFeed(raw, { startDate = "", endDate = "" } = {}) {
-  const m = /```json\r?\n([\s\S]*?)\r?\n```(?:\s*$)/m.exec(String(raw || ""));
-  if (!m) return [];
-  let rows;
-  try {
-    rows = JSON.parse(m[1]);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(rows)) return [];
-  return rows.filter((r) => {
-    if (!r || typeof r !== "object" || !String(r.ask || "").trim()) return false;
-    const d = String(r.date || "");
-    return !d || (!startDate || d >= startDate) && (!endDate || d <= endDate);
-  });
-}
 var getCustomRuleSet = (settings) => buildCustomRuleSet(settings?.deltaCustomTriggers, settings?.deltaCustomIgnore);
+function buildManualInboxDraft(raw, { src = "", todayIso = "", key = "", reasonLabel = "", settings = null, langCode = "zh" } = {}) {
+  const isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(raw);
+  if (isCard) return normalizeLlmDraft(raw, { src, key, seen: 1 }, { coolIso: todayIso, reasonLabel });
+  const arrow = splitBeliefArrow(raw);
+  if (arrow) return buildBeliefTemplate(arrow.before, arrow.after, { coolIso: todayIso, src, key, reasonLabel, langCode });
+  const cls = classifyQuestion(raw, { mode: "journal", customRules: getCustomRuleSet(settings) });
+  return buildTemplateDraft(
+    { text: raw, src, key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" },
+    { coolIso: todayIso, style: "card", reasonLabel }
+  );
+}
 function pushTranscriptQuestion(rawItems, r, endDate, fallbackPrefix = "agent", customRules = null) {
   const cls = classifyQuestion(r?.ask, { mode: "transcript", isBtw: !!r?.isBtw, isSideQuestion: !!r?.isSideQuestion, customRules });
   if (!cls) return;
@@ -6514,20 +6842,16 @@ async function saveInboxDraft(plugin, blockText, { dateIso, key = "" } = {}) {
   }
   const line = existing && cur.trim() ? `
 ${clean}` : clean;
-  markSelfWrite(plugin);
+  markInternalWrite(plugin);
   const res = await appendLine(vault, targetPath, "", line, "");
-  plugin.poolService.cache = null;
-  invalidateDeltaPulse(plugin);
+  invalidateVaultCaches(plugin, { pool: true, pulse: true });
   return {
     ok: true,
     path: targetPath,
     undo: async () => {
-      markSelfWrite(plugin);
+      markInternalWrite(plugin);
       const ok = await res.undo();
-      if (ok) {
-        plugin.poolService.cache = null;
-        invalidateDeltaPulse(plugin);
-      }
+      if (ok) invalidateVaultCaches(plugin, { pool: true, pulse: true });
       return ok;
     }
   };
@@ -6543,19 +6867,15 @@ async function saveTutorCandidate(plugin, cand, todayIso, reasonLabel = "") {
     if (cand?.key && cur.includes(`key=${cand.key}`)) return { ok: false, reason: "harvestDupKey" };
     if (cur.includes(line)) return { ok: false, reason: "dupTarget" };
   }
-  markSelfWrite(plugin);
+  markInternalWrite(plugin);
   const res = await appendLine(vault, targetPath, "", line, "");
-  plugin.poolService.cache = null;
-  invalidateDeltaPulse(plugin);
+  invalidateVaultCaches(plugin, { pool: true, pulse: true });
   return {
     ok: true,
     undo: async () => {
-      markSelfWrite(plugin);
+      markInternalWrite(plugin);
       const ok = await res.undo();
-      if (ok) {
-        plugin.poolService.cache = null;
-        invalidateDeltaPulse(plugin);
-      }
+      if (ok) invalidateVaultCaches(plugin, { pool: true, pulse: true });
       return ok;
     }
   };
@@ -6570,16 +6890,16 @@ async function dismissCandidate(plugin, cand, todayIso) {
   }
   const linkM = stripCognitiveMarks(cand.text || "").match(/\[\[([^\]|#\n]+)/);
   const topic = linkM ? linkM[1].trim() : cand.projects?.[0] || "";
-  const line = `- ${todayIso} \`${cand.key}\`` + (topic ? ` [[${topic}]]` : "");
-  markSelfWrite(plugin);
-  const res = await appendLine(vault, targetPath, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n");
-  invalidateDeltaPulse(plugin);
+  const line = formatDeltaLogLine({ day: todayIso, key: cand.key, topic });
+  markInternalWrite(plugin);
+  const res = await appendLine(vault, targetPath, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
   return {
     ok: true,
     undo: async () => {
-      markSelfWrite(plugin);
+      markInternalWrite(plugin);
       const ok = await res.undo();
-      if (ok) invalidateDeltaPulse(plugin);
+      if (ok) invalidateVaultCaches(plugin, { pool: false, pulse: true });
       return ok;
     }
   };
@@ -6606,9 +6926,6 @@ ${(blocks || []).join("\n").slice(0, 400)}`) }, { coolIso, reasonLabel: langCode
 }
 
 // src/inbox.js
-function markSelf(plugin) {
-  if (plugin) plugin._internalWriteAt = Date.now();
-}
 function insertIntoTarget(data, cleaned, beforeRe) {
   const L = data.split("\n");
   if (beforeRe) {
@@ -6647,9 +6964,8 @@ async function logPromotedKey(vault, inboxDir, key, text, src, day) {
   const existingLog = vault.getAbstractFileByPath(logPath);
   if (existingLog && parseDismissedKeys(await vault.cachedRead(existingLog)).has(key)) return null;
   const linkM = stripCognitiveMarks(text).match(/\[\[([^\]|#\n]+)/);
-  const cleanSrc = String(src || "").replace(/[\r\n]+/g, " ").trim();
-  const line = `- ${day} \`${key}\`` + (linkM ? ` [[${linkM[1].trim()}]]` : "") + (cleanSrc ? ` · ${cleanSrc}` : "");
-  return (await appendLine(vault, logPath, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n")).undo;
+  const line = formatDeltaLogLine({ day, key, topic: linkM?.[1] || "", src });
+  return (await appendLine(vault, logPath, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER)).undo;
 }
 async function promoteDraft(plugin, draft, todayIso = "") {
   const vault = plugin.app.vault;
@@ -6662,7 +6978,7 @@ async function promoteDraft(plugin, draft, todayIso = "") {
   if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
   const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
   let beforeTarget = "", afterTarget = "";
-  markSelf(plugin);
+  markInternalWrite(plugin);
   await vault.process(targetFile, (data) => {
     beforeTarget = data;
     afterTarget = insertIntoTarget(data, cleaned, beforeRe);
@@ -6676,21 +6992,19 @@ async function promoteDraft(plugin, draft, todayIso = "") {
   const meta = { ...parseCwMeta(draft.text), ...draft.meta };
   const day = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const logUndo = await logPromotedKey(vault, trimSlashes(plugin.settings.inboxFolder || ""), meta.key, draft.text, meta.src, day);
-  plugin.poolService.cache = null;
-  plugin._deltaPulse = null;
+  invalidateVaultCaches(plugin, { pool: true, pulse: true });
   return {
     ok: true,
     targetPath,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       if (!await restoreExact(vault, draft.file, srcDel.after, srcDel.before)) return false;
       if (!await restoreExact(vault, targetFile, afterTarget, beforeTarget)) {
         await restoreExact(vault, draft.file, srcDel.before, srcDel.after);
         return false;
       }
       if (logUndo) await logUndo();
-      plugin.poolService.cache = null;
-      plugin._deltaPulse = null;
+      invalidateVaultCaches(plugin, { pool: true, pulse: true });
       return true;
     }
   };
@@ -6705,7 +7019,7 @@ async function promoteBlockDirect(plugin, blockText, { key = "", src = "", today
   if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
   const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
   let beforeTarget = "", afterTarget = "";
-  markSelf(plugin);
+  markInternalWrite(plugin);
   await vault.process(targetFile, (data) => {
     beforeTarget = data;
     afterTarget = insertIntoTarget(data, cleaned, beforeRe);
@@ -6713,17 +7027,15 @@ async function promoteBlockDirect(plugin, blockText, { key = "", src = "", today
   });
   const day = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const logUndo = await logPromotedKey(vault, trimSlashes(plugin.settings.inboxFolder || ""), key || meta.key, raw, src || meta.src, day);
-  plugin.poolService.cache = null;
-  plugin._deltaPulse = null;
+  invalidateVaultCaches(plugin, { pool: true, pulse: true });
   return {
     ok: true,
     targetPath,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       if (!await restoreExact(vault, targetFile, afterTarget, beforeTarget)) return false;
       if (logUndo) await logUndo();
-      plugin.poolService.cache = null;
-      plugin._deltaPulse = null;
+      invalidateVaultCaches(plugin, { pool: true, pulse: true });
       return true;
     }
   };
@@ -6732,44 +7044,42 @@ async function editDraft(plugin, draft, nextText) {
   const clean = String(nextText || "").trimEnd();
   if (!clean.trim()) return { ok: false, reason: "changed" };
   if (clean === draft.text) return { ok: true, text: clean, unchanged: true, undo: async () => true };
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, clean);
   if (!res.ok) return { ok: false, reason: "changed" };
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     text: clean,
     unchanged: false,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
 }
 async function dismissDraft(plugin, draft, todayIso) {
   const vault = plugin.app.vault;
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const srcDel = await removeExactBlock(vault, draft.file, draft.line, draft.text);
   if (!srcDel.ok) return { ok: false, reason: "changed" };
   let logUndo = null;
   const key = draft.meta?.key, inboxDir = trimSlashes(plugin.settings.inboxFolder || "");
   if (key && inboxDir) {
     const linkM = stripCognitiveMarks(draft.text).match(/\[\[([^\]|#\n]+)/);
-    const line = `- ${todayIso} \`${key}\`` + (linkM ? ` [[${linkM[1].trim()}]]` : "");
-    logUndo = (await appendLine(vault, `${inboxDir}/_dismissed.md`, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n")).undo;
+    const line = formatDeltaLogLine({ day: todayIso, key, topic: linkM?.[1] || "" });
+    logUndo = (await appendLine(vault, `${inboxDir}/_dismissed.md`, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER)).undo;
   }
-  plugin.poolService.cache = null;
-  plugin._deltaPulse = null;
+  invalidateVaultCaches(plugin, { pool: true, pulse: true });
   return {
     ok: true,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       if (!await restoreExact(vault, draft.file, srcDel.after, srcDel.before)) return false;
       if (logUndo) await logUndo();
-      plugin.poolService.cache = null;
-      plugin._deltaPulse = null;
+      invalidateVaultCaches(plugin, { pool: true, pulse: true });
       return true;
     }
   };
@@ -6796,17 +7106,17 @@ async function deferDraft(plugin, draft, todayIso) {
   const nextCool = shiftIsoDay(base, 1), lines = draft.text.split("\n");
   const idx = Math.max(0, lines.findIndex((l) => /<!--\s*cw:/.test(l)));
   lines[idx] = setCwCool(lines[idx], nextCool);
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, lines.join("\n"));
   if (!res.ok) return { ok: false, reason: "changed" };
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     cool: nextCool,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
@@ -6819,37 +7129,37 @@ async function moveDraftToTutor(plugin, draft) {
   let summary = plain(firstRaw.replace(CARD_TAG_STRIP_RE, "")) || plain(draft.text);
   if (summary.length > 120) summary = summary.slice(0, 119) + "…";
   const meta = Object.keys(draft.meta || {}).length ? draft.meta : parseCwMeta(draft.text);
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const tgt = await appendLine(vault, `${inboxDir}/Tutor Queue.md`, "", `- [ ] ${summary} #ct/tutor${fmtCw(meta)}`);
   const srcDel = await removeExactBlock(vault, draft.file, draft.line, draft.text);
   if (!srcDel.ok) {
     await tgt.undo();
     return { ok: false, reason: "changed" };
   }
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       if (!await restoreExact(vault, draft.file, srcDel.after, srcDel.before)) return false;
       await tgt.undo();
-      plugin.poolService.cache = null;
+      invalidateVaultCaches(plugin, { pool: true });
       return true;
     }
   };
 }
 async function keepPlainDraft(plugin, draft) {
   const next = stripCognitiveMarks(unCloze(draft.text.replace(CARD_TAG_STRIP_RE, "")));
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, next);
   if (!res.ok) return { ok: false, reason: "changed" };
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
@@ -6857,16 +7167,16 @@ async function keepPlainDraft(plugin, draft) {
 async function toggleTutorDone(plugin, item) {
   const next = item.text.replace(/^(\s*-\s+\[)\s(\])/, "$1x$2");
   if (next === item.text) return { ok: false, reason: "changed" };
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, item.file, item.line, item.text, next);
   if (!res.ok) return { ok: false, reason: "changed" };
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await restoreExact(plugin.app.vault, item.file, res.after, res.before);
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
@@ -6887,18 +7197,18 @@ async function queueTutorItem(plugin, { text = "", src = "", reason = "", key = 
     if (key && cur.includes(`key=${key}`)) return { ok: false, reason: "harvestDupKey", targetPath, summary };
     if (cur.includes(`- [ ] ${summary} #ct/tutor`)) return { ok: false, reason: "dupTarget", targetPath, summary };
   }
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await appendLine(vault, targetPath, "", line, "");
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     path: targetPath,
     line,
     summary,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await res.undo();
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
@@ -6917,25 +7227,25 @@ async function replaceCardBlock(plugin, item, nextRaw) {
   }
   cleaned = nextLines.join("\n");
   if (cleaned === item.text) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
-  markSelf(plugin);
+  markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, item.file, item.line, item.text, cleaned);
   if (!res.ok) return { ok: false, reason: "changed" };
-  plugin.poolService.cache = null;
+  invalidateVaultCaches(plugin, { pool: true });
   return {
     ok: true,
     text: cleaned,
     unchanged: false,
     undo: async () => {
-      markSelf(plugin);
+      markInternalWrite(plugin);
       const ok = await restoreExact(plugin.app.vault, item.file, res.after, res.before);
-      if (ok) plugin.poolService.cache = null;
+      if (ok) invalidateVaultCaches(plugin, { pool: true });
       return ok;
     }
   };
 }
 
-// src/view.js
-var import_obsidian16 = require("obsidian");
+// src/pool-map-view.js
+var import_obsidian10 = require("obsidian");
 
 // src/gamify-ui.js
 var import_obsidian7 = require("obsidian");
@@ -7241,7 +7551,7 @@ function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, recap, day
   const r = hasSession ? recap : fallback || recap || { answered: 0, ms: 0, rescued: 0, milestones: 0, burned: 0, helped: 0, leeches: 0, subjects: {}, oldest: null };
   const card = box.createDiv({ cls: "cw-recap" + (met ? " is-met" : "") });
   const head = card.createDiv({ cls: "cw-recap-head" });
-  head.createSpan({ cls: "cw-recap-stamp", text: `Card Walk · ${today}` });
+  head.createSpan({ cls: "cw-recap-stamp", text: `${t("viewTitle")} · ${today}` });
   const steps = r.answered || done, mins = r.ms > 0 ? Math.max(1, Math.round(r.ms / 6e4)) : 0;
   const statsText = mins ? t("recapStats", { n: steps, m: mins }) : t("recapStepsOnly", { n: steps });
   head.createSpan({ cls: "cw-recap-stats", text: statsText });
@@ -7280,7 +7590,7 @@ function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, recap, day
   btns.createEl("button", { text: t("more10") }).onclick = () => onMore(10);
   if (wrappedUp && !met && onResumeGoal) btns.createEl("button", { text: t("resumeGoal") }).onclick = onResumeGoal;
   btns.createEl("button", { text: t("recapCopy"), cls: "cw-btn-quiet" }).onclick = async () => {
-    const text = formatRecapCopy({ header: `Card Walk · ${today} (${title})`, stats: statsText, highlights: hiTexts, oldest: oldestText });
+    const text = formatRecapCopy({ header: `${t("viewTitle")} · ${today} (${title})`, stats: statsText, highlights: hiTexts, oldest: oldestText });
     try {
       await window.navigator?.clipboard?.writeText(text);
       new import_obsidian7.Notice(t("recapCopied"));
@@ -7290,8 +7600,2552 @@ function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, recap, day
   };
 }
 
-// src/focus.js
+// src/pool-audit.js
+var PILLAR_BASE_HEIGHT = 3.4;
+var categories = {
+  active_fsrs: "mapActive",
+  outline_ready: "mapReady",
+  inbox_draft: "mapDraftCat",
+  unanchored_knowledge: "mapUnlinked",
+  fleeting_pseudo: "mapTodo",
+  empty_shell: "mapShell",
+  elliptical_stem: "mapShort",
+  overgrown_or_dupid: "mapLong",
+  anki_legacy: "mapLegacy"
+};
+function mapFace(it, info, revealed) {
+  const md = cardMd(it.text).replace(/<!--\s*nid:.*?-->/gi, "");
+  if (revealed) return clozeReveal(md);
+  if (it.kind === "cloze") return clozeMask(md, info.targetCloze ?? null);
+  const [head, ...rest] = md.split("\n");
+  if (info.reverse && rest.length) return cardMd(rest.join("\n"));
+  return clozeMask(head, null);
+}
+function pillarHeight(rec) {
+  if (!(rec?.s > 0 && rec.reps > 0)) return PILLAR_BASE_HEIGHT;
+  return Math.min(74, 6 + 66 * Math.log2(1 + rec.s) / Math.log2(366));
+}
+function median(nums) {
+  if (!nums.length) return 0;
+  const s = nums.slice().sort((a, b) => a - b), m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function aggregateSubRecords(records, now = Date.now(), weights = void 0) {
+  const active = (records || []).filter((r) => r?.reps > 0 && r?.s > 0);
+  if (!active.length) return null;
+  const recallOf = (r) => r.last && r.due <= now && r.s > 0 ? forgettingCurve((now - r.last) / DAY_MS, r.s, weights) : 1;
+  if (active.length === 1) return { ...active[0], recall: recallOf(active[0]), subCount: 1 };
+  return {
+    s: median(active.map((r) => r.s)),
+    ivl: median(active.map((r) => r.ivl || r.s)),
+    reps: Math.max(...active.map((r) => r.reps || 0)),
+    d: Math.max(...active.map((r) => r.d || 0)),
+    lapses: active.reduce((acc, r) => acc + (r.lapses || 0), 0),
+    q: active.every((r) => r.q === -1) ? -1 : 2,
+    last: Math.max(...active.map((r) => r.last || 0)),
+    due: Math.min(...active.map((r) => r.due || Infinity)),
+    recall: Math.min(...active.map(recallOf)),
+    subCount: active.length
+  };
+}
+function tutorFoundationDepth(count) {
+  const n = Math.max(0, Number(count) || 0);
+  return n ? Math.min(46, 5 + 11 * Math.log2(1 + n)) : 0;
+}
+function classify(c) {
+  if (c.draft) return "inbox_draft";
+  if (c.height > PILLAR_BASE_HEIGHT) return "active_fsrs";
+  const md = cardMd(c.it.text), stem = md.split("\n")[0];
+  const multi = md.includes("\n"), cloze = /==.+?==|\{(?:\{c)?\d+:/.test(md);
+  if (c.duplicate || !cloze && plain(md).length > 240) return "overgrown_or_dupid";
+  if (c.legacy || /<!--\s*nid:\s*\d+/i.test(md)) return "anki_legacy";
+  if (c.links.length && !multi && !cloze && plain(stem.replace(/\[\[.*?\]\]/g, "")).length < 4) return "empty_shell";
+  if (multi && !stem.includes("[[") && plain(stem).length < 7 && c.links.length) return "elliptical_stem";
+  if (c.links.length) return "outline_ready";
+  const task = /\[ \]|\b(?:todo|remember to|need to)\b|待办|记得|明早|明天要|下周一定|一定要|加油|感慨/i.test(md);
+  return task && !multi && !cloze && !/[?？]|::/.test(md) ? "fleeting_pseudo" : "unanchored_knowledge";
+}
+function group(items, key) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const item of items) {
+    const k = key(item);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(item);
+  }
+  return groups;
+}
+function treemap(cards, key, box, comparator = null) {
+  const groups = [...group(cards, key)].map(([name, members]) => ({
+    name,
+    cards: members,
+    count: members.length,
+    area: box.w * box.h * members.length / cards.length
+  })).sort(comparator || ((a, b) => b.count - a.count || a.name.localeCompare(b.name)));
+  let { x, y, w, h } = box;
+  for (let i = 0; i < groups.length; ) {
+    const vertical = w >= h, side = Math.min(w, h);
+    let area = 0, worst = Infinity, minA = Infinity, maxA = 0, j = i;
+    for (; j < groups.length; j++) {
+      const a = groups[j].area;
+      const next = area + a, width2 = next / side;
+      const lo = Math.min(minA, a), hi = Math.max(maxA, a);
+      const ratio = Math.max(hi / (width2 * width2), width2 * width2 / lo);
+      if (ratio > worst) break;
+      worst = ratio;
+      area = next;
+      minA = lo;
+      maxA = hi;
+    }
+    const width = area / side;
+    let offset = 0;
+    for (; i < j; i++) {
+      const g = groups[i], length = g.area / width;
+      Object.assign(g, vertical ? { x, y: y + offset, w: width, h: length } : { x: x + offset, y, w: length, h: width });
+      offset += length;
+    }
+    if (vertical) {
+      x += width;
+      w -= width;
+    } else {
+      y += width;
+      h -= width;
+    }
+  }
+  return groups;
+}
+function inset({ x, y, w, h }, gap) {
+  const g = Math.min(gap, w / 10, h / 10);
+  return { x: x + g, y: y + g, w: w - 2 * g, h: h - 2 * g };
+}
+function districtSort(subjectOrder = []) {
+  const orderMap = new Map(subjectOrder.map((s, i) => [s, i]));
+  const otherName = t("mapOther"), looseName = t("mapLoose");
+  const rank = (name) => orderMap.has(name) ? [0, orderMap.get(name)] : name === otherName ? [2, 0] : name === looseName ? [3, 0] : [1, 0];
+  return (a, b) => {
+    const ra = rank(a.name), rb = rank(b.name);
+    return ra[0] - rb[0] || ra[1] - rb[1] || a.name.localeCompare(b.name);
+  };
+}
+function applyCardMetrics(c, rawRecords, now = Date.now()) {
+  const active = (rawRecords || []).filter((r) => r?.reps > 0 && r?.s > 0);
+  c.records = active;
+  const rec = aggregateSubRecords(active, now, c.weights);
+  c.record = rec;
+  c.height = pillarHeight(rec);
+  c.burned = Boolean(rec?.q === -1 && (rec.ivl >= BURN_MIN_DAYS || rec.s >= BURN_MIN_DAYS));
+  c.shortTerm = c.height > PILLAR_BASE_HEIGHT && !c.burned && ((rec?.s || 0) < 7 || (rec?.reps || 0) <= 2);
+  c.stage = c.burned ? 4 : rec?.reps > 0 && rec.s > 0 ? stageOf(rec.ivl || rec.s, rec.q ?? 2).id : 0;
+  c.recall = rec ? rec.recall : 1;
+  c.solid = c.recall < 0.9 ? c.height * c.recall : c.height;
+  c.braced = rec?.lapses >= 1 || rec?.d >= 7.1;
+  c.category = classify(c);
+  return c;
+}
+function recomputeMapStats(map) {
+  if (!map) return map;
+  const alphaTopics = /* @__PURE__ */ new Set();
+  let active = 0, legacyCount = 0, draftCount = 0, helpedTotal = 0, tutoredCount = 0;
+  for (const c of map.cards) {
+    if (c.draft) {
+      draftCount++;
+      continue;
+    }
+    if (c.height > PILLAR_BASE_HEIGHT) active++;
+    if (c.category === "anki_legacy") legacyCount++;
+    if (c.helped > 0) {
+      helpedTotal += c.helped;
+      for (const k of c.links) alphaTopics.add(k);
+    }
+    if (c.tutorCount > 0) tutoredCount++;
+  }
+  for (const c of map.cards) if (c.draft) c.alphaBoost = c.links.some((k) => alphaTopics.has(k));
+  Object.assign(map, { active, legacyCount, draftCount, helpedTotal, tutoredCount });
+  for (const d of map.districts || []) {
+    d.active = 0;
+    d.mature = 0;
+    d.helped = 0;
+    d.helpedHits = 0;
+    d.tutored = 0;
+    d.drafts = 0;
+    d.landmark = null;
+    for (const c of d.cards) {
+      c.districtObj = d;
+      if (c.draft) {
+        d.drafts++;
+        continue;
+      }
+      if (c.height > PILLAR_BASE_HEIGHT) {
+        d.active++;
+        if (!d.landmark || c.height > d.landmark.height || c.height === d.landmark.height && (c.record?.s || 0) > (d.landmark.record?.s || 0)) {
+          d.landmark = c;
+        }
+      }
+      if (c.stage >= 2) d.mature++;
+      if (c.helped > 0) {
+        d.helped++;
+        d.helpedHits += c.helped;
+      }
+      if (c.tutorCount > 0) d.tutored++;
+    }
+    for (const court of d.courts || []) {
+      court.alphaHits = court.cards.reduce((s, c) => s + (c.helped || 0), 0);
+      court.active = court.cards.filter((c) => !c.draft && (c.height > PILLAR_BASE_HEIGHT || c.tutorCount > 0)).length;
+      for (const c of court.cards) c.courtObj = court;
+    }
+  }
+  return map;
+}
+function layout(cards, subjectOrder = []) {
+  const w = Math.min(700, Math.max(160, Math.sqrt(cards.length * 1.45) * 32)), h = w / 1.45;
+  const districts = treemap(cards, (c) => c.district, { x: -w / 2, y: -h / 2, w, h }, districtSort(subjectOrder));
+  for (const d of districts) {
+    d.courts = treemap(d.cards, (c) => c.court, inset(d, 4));
+    for (const court of d.courts) {
+      const r = inset(court, 1.7), n = court.count;
+      const cols = Math.min(n, Math.max(1, Math.round(Math.sqrt(n * r.w / r.h))));
+      const rows = Math.ceil(n / cols), dx = r.w / cols, dy = r.h / rows;
+      court.cards.forEach((c, i) => {
+        c.x = r.x + (i % cols + 0.5) * dx;
+        c.y = r.y + (Math.floor(i / cols) + 0.5) * dy;
+        c.size = Math.min(dx, dy, 30) * 0.76;
+      });
+    }
+  }
+  return { w, h, districts };
+}
+function appendLinkToSubjectRules(subjectsText, subjectName, linkName) {
+  const cleanLink = String(linkName || "").trim(), target = String(subjectName || "").trim();
+  if (!cleanLink || !target) return { text: String(subjectsText || ""), changed: false };
+  const lines = String(subjectsText || "").split("\n");
+  let changed = false;
+  const out = lines.map((line) => {
+    const m = line.match(/^(\s*)([^：:]+)([：:])(.*)$/);
+    if (!m || m[2].trim() !== target) return line;
+    const [linksPart = "", foldersPart] = m[4].split("|");
+    const existing = linksPart.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    if (existing.some((s) => s.toLowerCase() === cleanLink.toLowerCase())) return line;
+    existing.push(cleanLink);
+    changed = true;
+    const left = existing.join(", ");
+    return `${m[1]}${m[2]}${m[3]} ${foldersPart != null ? `${left} | ${foldersPart.trim()}` : left}`;
+  });
+  return { text: out.join("\n"), changed };
+}
+function generateUniqueBlockId(existingIds, rand = Math.random) {
+  const used = existingIds instanceof Set ? existingIds : new Set([...existingIds || []].map((s) => String(s).toLowerCase()));
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  for (let attempt = 0; attempt < 1e3; attempt++) {
+    let s = "q-";
+    for (let i = 0; i < 4; i++) s += chars[Math.floor(rand() * chars.length)];
+    if (!used.has(s)) {
+      used.add(s);
+      return s;
+    }
+  }
+  return "q-" + Date.now().toString(36).slice(-4);
+}
+function auditPool(entries, boosts = [], now = Date.now(), subjectOrder = []) {
+  const links = /* @__PURE__ */ new Map(), names = /* @__PURE__ */ new Map(), linkIndex = /* @__PURE__ */ new Map();
+  const cards = entries.map((entry) => {
+    const { it, blockId } = entry;
+    const id = blockId || it.text.split("\n").map(extractBlockId).find(Boolean);
+    for (const match of it.text.matchAll(/\[\[([^\]|#]+)/g)) {
+      const name = match[1].split("/").pop().trim();
+      names.set(name.toLowerCase(), name);
+    }
+    const keys = [...new Set((it.links || []).filter(Boolean).map((l) => l.toLowerCase()))];
+    for (const k of keys) links.set(k, (links.get(k) || 0) + 1);
+    return { ...entry, uid: `${it.file.path}#${it.line}`, noteKey: entry.noteKey || "", id: id?.toLowerCase(), links: keys };
+  });
+  const duplicates = [...group(cards.filter((c) => !c.draft && c.id), (c) => c.id).values()].filter((g) => g.length > 1);
+  for (const g of duplicates) for (const c of g) c.duplicate = g.length;
+  let missing = 0, uncategorized = 0;
+  for (const c of cards) {
+    for (const k of c.links) {
+      if (!linkIndex.has(k)) linkIndex.set(k, []);
+      linkIndex.get(k).push(c);
+    }
+    const { it, journal, subject } = c;
+    const path = it.file.path.replace(/\.md$/i, "").split("/");
+    const key = c.links.reduce((a, b) => (links.get(a) || 0) >= links.get(b) ? a : b, "");
+    const topic = names.get(key) || key;
+    c.district = subject || (journal ? key ? t("mapOther") : t("mapLoose") : path[0]);
+    c.court = topic || (journal ? t("mapLoose") : path.at(-1));
+    if (c.draft) {
+      c.height = 11;
+      c.solid = 0;
+      c.burned = false;
+      c.shortTerm = false;
+      c.stage = 0;
+      c.recall = 1;
+      c.helped = 0;
+      c.braced = false;
+      c.tutorCount = 0;
+      c.depth = 0;
+      c.category = "inbox_draft";
+      continue;
+    }
+    applyCardMetrics(c, c.records?.length ? c.records : c.record ? [c.record] : [], now);
+    c.helped = Math.max(0, Number(c.helped) || 0);
+    c.tutorCount = Math.max(0, Number(c.tutorCount) || 0);
+    c.depth = tutorFoundationDepth(c.tutorCount);
+    if (!key) missing++;
+    else if (!subject) uncategorized++;
+  }
+  const empty = /* @__PURE__ */ new Map();
+  for (const name of boosts) {
+    const k = name.toLowerCase();
+    if (!links.has(k) && !empty.has(k)) empty.set(k, name);
+  }
+  const map = { cards, missing, uncategorized, empty: [...empty.values()], duplicates, linkIndex, ...layout(cards, subjectOrder) };
+  return recomputeMapStats(map);
+}
+
+// src/pool-map-shapes.js
+function drawStarMark(ctx, x, y, r, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 - Math.PI / 2;
+    const rad = i % 2 === 0 ? r : r * 0.36;
+    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+function drawPrism(cv, cx, cy, w, d, z0, z1, colors, opts = {}) {
+  const a = cv.rect(cx, cy, w, d, z0), b = cv.rect(cx, cy, w, d, z1);
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    if ((b[j].x - b[i].x) * (a[i].y - b[i].y) >= (b[j].y - b[i].y) * (a[i].x - b[i].x)) continue;
+    cv.path([a[i], a[j], b[j], b[i]], colors[b[i].y < b[j].y ? 1 : 2]);
+    if (opts.braced) {
+      cv.path([a[i], b[j]], null, cv.ink, false);
+      cv.path([a[j], b[i]], null, cv.ink, false);
+    }
+  }
+  cv.path(b, opts.roofFill || colors[0], opts.roofStroke || null);
+  return b;
+}
+function drawFoundations(cv, time) {
+  if (!cv.map.tutoredCount && !cv.pulses.length) return;
+  const ctx = cv.ctx;
+  for (const c of cv.order) {
+    if (!(c.depth > 0)) continue;
+    const d = cv.foundationDepthAt(c, time);
+    if (!(d > 0)) continue;
+    const topCenter = cv.project(c.x, c.y, 0), botCenter = cv.project(c.x, c.y, -d);
+    const r = c.size * topCenter.k * 0.55;
+    if (topCenter.x < -r || topCenter.x > cv.width + r || botCenter.y < -r || topCenter.y > cv.height + r) continue;
+    const inFilter = !cv.filter || cv.filter.has(c);
+    const muted = (c !== cv.selected || c === cv.activeWalk && !inFilter) && c !== cv.hovered && !inFilter;
+    const top = cv.rect(c.x, c.y, c.size * 0.86, c.size * 0.86, 0);
+    const bot = cv.rect(c.x, c.y, c.size * 0.68, c.size * 0.68, -d);
+    ctx.save();
+    ctx.globalAlpha = muted ? 0.14 : cv.xray ? 0.92 : cv.alphaMode ? 0.9 : 0.85;
+    cv.path(bot, cv.root[2], cv.accent + "66");
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      if ((top[j].x - top[i].x) * (bot[i].y - top[i].y) >= (top[j].y - top[i].y) * (bot[i].x - top[i].x)) continue;
+      cv.path([top[i], top[j], bot[j], bot[i]], cv.root[top[i].y < top[j].y ? 1 : 2]);
+    }
+    for (let z = 10; z < d - 1; z += 10) {
+      const wRib = c.size * (0.86 - 0.18 * (z / d));
+      cv.path(cv.rect(c.x, c.y, wRib, wRib, -z), null, cv.accent + "55");
+    }
+    ctx.restore();
+  }
+}
+function drawPillar(cv, c, time) {
+  const { x, y, size, height } = c, ctx = cv.ctx;
+  const inFilter = !cv.filter || cv.filter.has(c);
+  const selected = c === cv.selected && (inFilter || c !== cv.activeWalk) || c === cv.activeWalk && inFilter;
+  const hovered = c === cv.hovered;
+  const muted = !selected && !hovered && !inFilter;
+  const h = c.draft ? height : cv.pillarHeightAt(c, time);
+  const top = cv.project(x, y, h), bottom = cv.project(x, y);
+  const r = size * top.k * 0.52;
+  if (top.x < -r || top.x > cv.width + r || top.y > cv.height + r || bottom.y < -r) return;
+  if (inFilter) cv.hits.push({ c, top, bottom, r });
+  if (c.draft) {
+    const a = cv.rect(x, y, size, size, 0), b = cv.rect(x, y, size, size, h);
+    const stroke = selected || hovered ? cv.hot[0] : cv.accent;
+    ctx.save();
+    if (muted) ctx.globalAlpha = 0.2;
+    ctx.setLineDash([3, 3]);
+    cv.path(a, cv.accent + "1c", stroke);
+    for (let i = 0; i < 4; i++) cv.path([a[i], b[i]], null, stroke, false);
+    cv.path(b, null, stroke);
+    cv.path([b[0], b[2]], null, stroke + "66", false);
+    ctx.restore();
+    if (c.alphaBoost) drawStarMark(ctx, top.x, top.y - 6, Math.max(3.8, Math.min(5.5, r * 0.42)), cv.hot[0]);
+    return;
+  }
+  const active = height > PILLAR_BASE_HEIGHT, ready = c.category === "outline_ready";
+  const hollow = c.category === "fleeting_pseudo" || c.category === "empty_shell";
+  const isDormant = height === PILLAR_BASE_HEIGHT && !c.helped && !c.tutorCount && !selected && !hovered;
+  const shortGlass = active && !c.burned && c.shortTerm && !selected && !hovered;
+  const colors = c.burned ? cv.monument : selected || hovered ? cv.hot : shortGlass ? cv.glass || cv.blue : active ? cv.blue : ready ? cv.fresh : c.category === "anki_legacy" ? cv.legacy : cv.rock;
+  ctx.save();
+  if (muted) ctx.globalAlpha = 0.13;
+  else if (cv.alphaMode && isDormant) ctx.globalAlpha = 0.11;
+  else if (shortGlass) ctx.globalAlpha = 0.8;
+  if (c === cv.activeWalk && inFilter) {
+    ctx.strokeStyle = cv.accent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.45), Math.max(4, r * 0.78), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (c.helped > 0) {
+    ctx.strokeStyle = cv.hot[0] + "99";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(7, r * 1.48), Math.max(3.8, r * 0.8), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (c.depth > 0) cv.path(cv.rect(x, y, size * 1.16, size * 1.16, 0.4), cv.root[2], cv.accent + "88");
+  if ((active || c.braced || c.burned) && !(cv.alphaMode && isDormant)) {
+    cv.path(cv.rect(x + size / 6, y + size / 8, size * 1.25, size * 1.18, 0), cv.shadow);
+  }
+  if (c.braced || c.category === "overgrown_or_dupid") drawPrism(cv, x, y, size * 1.24, size * 1.24, 0, 2.4, cv.rock, { roofStroke: cv.ink + "66" });
+  const roofStroke = selected || hovered || hollow || ready && r > 6 || c.stage >= 2 ? c.stage >= 3 ? cv.hot[0] : colors[2] : shortGlass ? cv.accent + "aa" : null;
+  const tag = String(c.it?.typeTag || "").toLowerCase();
+  let roofQuad;
+  if (!hollow && tag === "#ct/contrast" && (active || r > 4.5)) {
+    const dirs = cv.sa >= 0 ? [-1, 1] : [1, -1];
+    for (const dir of dirs) {
+      roofQuad = drawPrism(cv, x + dir * size * 0.24, y, size * 0.42, size * 0.86, 0, h, colors, { braced: c.braced, roofStroke });
+    }
+    roofQuad = cv.rect(x, y, size, size, h);
+  } else if (!hollow && tag === "#ct/correction" && h > 8) {
+    const splitZ = h * 0.52;
+    drawPrism(cv, x, y, size, size, 0, splitZ, colors, { braced: c.braced, roofStroke: cv.ink + "55" });
+    roofQuad = drawPrism(cv, x, y, size * 0.78, size * 0.78, splitZ, h, colors, { braced: c.braced, roofStroke });
+  } else {
+    roofQuad = drawPrism(cv, x, y, size, size, 0, h, colors, {
+      braced: c.braced,
+      roofFill: hollow ? cv.slab : colors[0],
+      roofStroke
+    });
+  }
+  if (shortGlass && h > 9) {
+    for (let z = 8; z < h - 2; z += 8) cv.path(cv.rect(x, y, size, size, z), null, cv.accent + "44");
+  }
+  if (c.burned || c.stage >= 3) {
+    const cap = cv.rect(x, y, size * 0.62, size * 0.62, h + (c.burned ? 2.6 : 1.6));
+    cv.path(cap, c.burned ? cv.monument[0] : cv.hot[0], cv.accent);
+  }
+  if (c.helped > 0) drawStarMark(ctx, top.x, top.y - 7, clamp(r * 0.45, 4.5, 6.5), cv.hot[0]);
+  const predObj = c === cv.activeWalk && inFilter && cv.predictions?.[cv.hint];
+  const pred = typeof predObj === "number" ? predObj : predObj?.h;
+  if (height - h > 0.5 && h === c.solid || pred) {
+    const z = pred || height, golden = !pred && c.recall >= 0.7;
+    const wColor = pred ? cv.accent : golden ? cv.hot[0] : cv.edge;
+    const roof = cv.rect(x, y, size, size, z);
+    ctx.save();
+    ctx.lineWidth = pred || golden ? 1.25 : 0.9;
+    ctx.setLineDash([2, 2]);
+    cv.path(roof, null, wColor);
+    roof.forEach((p, i) => cv.path([p, roofQuad[i]], null, wColor, false));
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// src/pool-map-overlays.js
+function drawPulses(cv, time) {
+  if (!cv.pulses.length) return false;
+  const ctx = cv.ctx, keep = [];
+  for (const p of cv.pulses) {
+    const dur = p.kind === "milestone" || p.kind === "burn" ? 1100 : 750;
+    const f = clamp((time - p.start) / dur, 0, 1);
+    if (f >= 1) continue;
+    keep.push(p);
+    const c = p.card;
+    if (!c) continue;
+    const bottom = cv.project(c.x, c.y, 0), top = cv.project(c.x, c.y, c.height);
+    ctx.save();
+    ctx.globalAlpha = 1 - f * 0.85;
+    if (p.kind === "milestone") {
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.6;
+      for (const delay of [0, 0.25]) {
+        const g = clamp((f - delay) / (1 - delay), 0, 1);
+        if (g > 0) {
+          ctx.globalAlpha = (1 - g) * 0.9;
+          ctx.beginPath();
+          ctx.ellipse(bottom.x, bottom.y, 44 * g, 23 * g, 0, 0, 7);
+          ctx.stroke();
+        }
+      }
+      const grad = ctx.createLinearGradient(top.x, top.y, top.x, top.y - 46);
+      grad.addColorStop(0, cv.accent + "cc");
+      grad.addColorStop(1, cv.accent + "00");
+      ctx.globalAlpha = (1 - f) * 0.85;
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(top.x, top.y - 46 * (0.4 + 0.6 * f));
+      ctx.stroke();
+    } else if (p.kind === "rescue") {
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.5;
+      for (const s of [1, 0.68]) {
+        ctx.beginPath();
+        ctx.ellipse(bottom.x, bottom.y, 38 * f * s, 20 * f * s, 0, 0, 7);
+        ctx.stroke();
+      }
+    } else if (p.kind === "burn") {
+      ctx.strokeStyle = cv.monument[0];
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 42 * f, 22 * f, 0, 0, 7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(top.x, top.y, 12 * (0.5 + f * 0.8), 0, 7);
+      ctx.stroke();
+    } else if (p.kind === "star") {
+      drawStarMark(ctx, top.x, top.y - 10 - 20 * f, 6 * (1 - f * 0.3), cv.hot[0]);
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        ctx.beginPath();
+        ctx.moveTo(top.x + Math.cos(a) * (6 + 10 * f), top.y - 10 + Math.sin(a) * (6 + 10 * f));
+        ctx.lineTo(top.x + Math.cos(a) * (12 + 18 * f), top.y - 10 + Math.sin(a) * (12 + 18 * f));
+        ctx.stroke();
+      }
+    } else if (p.kind === "checkin") {
+      ctx.strokeStyle = cv.edge;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 26 * f, 14 * f, 0, 0, 7);
+      ctx.stroke();
+    } else if (p.kind === "dig") {
+      const tip = cv.project(c.x, c.y, -(c.depth || 0)), top0 = cv.project(c.x, c.y, 0);
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.5;
+      for (const s of [1, 0.62]) {
+        ctx.beginPath();
+        ctx.ellipse(tip.x, tip.y, 34 * f * s, 18 * f * s, 0, 0, 7);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(top0.x, top0.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+      if (p.label) {
+        ctx.globalAlpha = 1 - f * 0.75;
+        ctx.fillStyle = cv.accent;
+        ctx.font = "600 11px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText("↓ " + p.label, tip.x, tip.y + 14 + 10 * f);
+      }
+      ctx.restore();
+      continue;
+    } else if (p.kind === "solidify") {
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 38 * f, 20 * f, 0, 0, 7);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 36 * f, 19 * f, 0, 0, 7);
+      ctx.stroke();
+    }
+    const label = p.label || (p.from != null && Math.round(c.height - p.from) !== 0 ? (c.height - p.from > 0 ? "+" : "") + Math.round(c.height - p.from) : "");
+    if (label) {
+      ctx.globalAlpha = 1 - f * 0.75;
+      ctx.fillStyle = p.kind === "checkin" ? cv.edge : p.kind === "burn" ? cv.monument[0] : cv.accent;
+      ctx.font = "600 11px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText(label, top.x + 8, top.y - 14 - 18 * f);
+    }
+    ctx.restore();
+  }
+  cv.pulses = keep;
+  return keep.length > 0;
+}
+function drawOverlays(cv, time) {
+  const ctx = cv.ctx;
+  ctx.save();
+  const inF = (c) => c && (!cv.filter || cv.filter.has(c));
+  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null;
+  const selectedVis = inF(cv.selected) ? cv.selected : null;
+  const target = cv.hovered || selectedVis || activeVis;
+  cv.districtHits = [];
+  const roof = (a) => cv.project(a.x, a.y, a.height);
+  const arc = (a, b, color) => {
+    const p = roof(a), q = roof(b), lift = Math.min(95, Math.abs(p.x - q.x) / 3 + 18);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.quadraticCurveTo((p.x + q.x) / 2, Math.min(p.y, q.y) - lift, q.x, q.y);
+    ctx.stroke();
+  };
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  if (target?.duplicate) {
+    const group2 = cv.map.duplicates.find((g) => g[0].id === target.id);
+    if (group2) {
+      for (const a of group2) if (a !== target) arc(target, a, cv.ink + "99");
+    }
+  }
+  if (cv.trail.length && activeVis && cv.trail.at(-1) !== activeVis) arc(cv.trail.at(-1), activeVis, cv.accent);
+  ctx.setLineDash([]);
+  if (cv.trail.length > 1) {
+    cv.path(cv.trail.map((a) => cv.project(a.x, a.y)), null, cv.edge, false);
+    ctx.save();
+    ctx.lineWidth = cv.playMode ? 1.1 + (cv.flowTier || 0) * 0.35 : 1;
+    if (cv.playMode && (cv.flowTier || 0) >= 2) {
+      ctx.shadowColor = cv.accent;
+      ctx.shadowBlur = 4 + cv.flowTier * 2;
+    }
+    cv.path(cv.trail.map(roof), null, cv.accent, false);
+    ctx.restore();
+    ctx.fillStyle = cv.accent;
+    for (const a of cv.trail) {
+      const p = roof(a);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5, 0, 7);
+      ctx.fill();
+    }
+  }
+  let anim = false;
+  if (cv.goalCelebrate) {
+    const rawF = (time - cv.goalCelebrate.start) / 1400;
+    if (rawF >= 1 || !cv.trail.length) cv.goalCelebrate = null;
+    else {
+      anim = true;
+      const f = clamp(rawF, 0, 1);
+      const idx = f * (cv.trail.length - 1), lo = Math.floor(idx), hi = Math.min(cv.trail.length - 1, lo + 1);
+      const p0 = roof(cv.trail[lo]), p1 = roof(cv.trail[hi]), t0 = idx - lo;
+      const sx = p0.x + (p1.x - p0.x) * t0, sy = p0.y + (p1.y - p0.y) * t0;
+      ctx.save();
+      ctx.strokeStyle = cv.hot[0];
+      ctx.fillStyle = cv.hot[0];
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, 7);
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 12, 0, 7);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (target?.links.length) {
+    const seen = /* @__PURE__ */ new Set();
+    const pool = cv.map.linkIndex ? target.links.flatMap((k) => cv.map.linkIndex.get(k) || []) : cv.map.cards;
+    let drawn = 0;
+    for (const a of pool) {
+      if (seen.has(a)) continue;
+      seen.add(a);
+      if (a.district === target.district && a.court === target.court) continue;
+      if (!cv.map.linkIndex && !a.links.some((k) => target.links.includes(k))) continue;
+      arc(target, a, cv.accent + "77");
+      if (++drawn >= 12) break;
+    }
+  }
+  if (target?.depth > 0 && !cv.xray) {
+    const d = cv.foundationDepthAt ? cv.foundationDepthAt(target, time) : target.depth;
+    const top = cv.rect(target.x, target.y, target.size * 0.86, target.size * 0.86, 0);
+    const bot = cv.rect(target.x, target.y, target.size * 0.68, target.size * 0.68, -d);
+    ctx.save();
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 2]);
+    cv.path(bot, cv.root[1] + "aa", cv.accent);
+    for (let i = 0; i < 4; i++) cv.path([top[i], bot[i]], null, cv.accent, false);
+    cv.path(top, null, cv.accent);
+    ctx.restore();
+  }
+  if (drawPulses(cv, time)) anim = true;
+  ctx.font = "500 11px system-ui";
+  ctx.textAlign = "center";
+  const labels = [];
+  const label = (p, text, primary, stroke = null) => {
+    const w = ctx.measureText(text).width + 16;
+    const x = clamp(p.x, w / 2 + 3, cv.width - w / 2 - 3);
+    const y = clamp(p.y, 13, cv.height - 13);
+    if (p.x < 0 || p.x > cv.width || p.y > cv.height || p.y < 0) return null;
+    if (labels.some((l) => Math.abs(l.y - y) < 23 && Math.abs(l.x - x) < (l.w + w) / 2 + 5)) return null;
+    labels.push({ x, y, w });
+    ctx.fillStyle = primary ? cv.accent : cv.paper + "ed";
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 10, w, 20, 4);
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = primary ? cv.paper : cv.ink;
+    ctx.fillText(text, x, y + 4);
+    return { x: x - w / 2, y: y - 10, w, h: 20 };
+  };
+  const short = (s) => s.length > 16 ? s.slice(0, 15) + "…" : s;
+  if (target) {
+    const p = roof(target), x = p.x + (p.x < cv.width / 2 ? 48 : -48), y = p.y < 72 ? p.y + 49 : p.y - 49;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.bezierCurveTo(p.x, (p.y + y) / 2, x, (p.y + y) / 2, x, y);
+    ctx.strokeStyle = cv.accent;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, 7);
+    ctx.fillStyle = cv.accent;
+    ctx.fill();
+    const tag = target.draft ? ` · ${t("mapDraftCat")}` : (target.stage >= 1 && target.height > PILLAR_BASE_HEIGHT ? ` · ${stageLabel(target.stage)}` : "") + (target.tutorCount > 0 ? ` · ↓${target.tutorCount}` : "");
+    label({ x, y }, short(target.court) + tag, true);
+  }
+  for (const d of cv.map.districts) {
+    const distHidden = cv.filteredDistricts ? !cv.filteredDistricts.has(d) : cv.filter && !d.cards.some((a) => cv.filter.has(a));
+    if (d.w * d.h * cv.scale ** 2 < 2900 || distHidden) continue;
+    const lm = d.landmark && (!cv.filter || cv.filter.has(d.landmark)) ? d.landmark : null;
+    if (lm) {
+      const lmBase = cv.project(lm.x, lm.y, lm.height), lmTip = cv.project(lm.x, lm.y, lm.height + 15);
+      ctx.save();
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(lmBase.x, lmBase.y);
+      ctx.lineTo(lmTip.x, lmTip.y);
+      ctx.stroke();
+      ctx.fillStyle = cv.hot[0];
+      ctx.beginPath();
+      ctx.moveTo(lmTip.x, lmTip.y - 4);
+      ctx.lineTo(lmTip.x + 3.2, lmTip.y);
+      ctx.lineTo(lmTip.x, lmTip.y + 4);
+      ctx.lineTo(lmTip.x - 3.2, lmTip.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    const pinBase = cv.project(cx, cy, 0), pinTip = cv.project(cx, cy, 14);
+    const formal = d.count - (d.drafts || 0);
+    const stat = (d.active ? `${d.active}/${formal}` : String(formal)) + (d.helpedHits ? ` ★${d.helpedHits}` : "") + (d.drafts ? ` +${d.drafts}` : "");
+    const hotDist = d === cv.hoveredDistrict || d === cv.focusedDistrict;
+    ctx.save();
+    ctx.strokeStyle = hotDist ? cv.accent : cv.edge;
+    ctx.lineWidth = hotDist ? 1.3 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(pinBase.x, pinBase.y);
+    ctx.lineTo(pinTip.x, pinTip.y);
+    ctx.stroke();
+    ctx.restore();
+    const box = label({ x: pinTip.x, y: pinTip.y - 12 }, "◇ " + short(d.name) + "  " + stat, hotDist && d === cv.focusedDistrict, hotDist ? cv.accent : null);
+    if (box) cv.districtHits.push({ d, ...box });
+    if (cv.zoom > 1.55 && !cv.drag) for (const r of d.courts) {
+      if (r.w * r.h * cv.scale ** 2 > 11e3 && r.name !== d.name) {
+        label(cv.project(r.x + r.w / 2, r.y + r.h / 2, 7), short(r.name), false);
+      }
+    }
+  }
+  if (cv.hoveredEmpty) label({ x: cv.hoveredEmpty.x, y: cv.hoveredEmpty.y - 18 }, "□ " + short(cv.hoveredEmpty.name) + " · " + t("mapEmptySlot"), false, cv.accent);
+  const pv = cv.project(cv.pivot.x, cv.pivot.y);
+  ctx.strokeStyle = cv.accent;
+  ctx.beginPath();
+  ctx.ellipse(pv.x, pv.y, 10, 6, 0, 0, 7);
+  ctx.stroke();
+  if (cv.drag) {
+    cv.path([pv, { x: pv.x, y: pv.y - 75 }], null, cv.accent, false);
+    label({ x: pv.x, y: pv.y - 81 }, Math.round(cv.angle * 180 / Math.PI) + "°", true);
+  }
+  ctx.restore();
+  return anim;
+}
+function drawRuler(cv) {
+  const ctx = cv.ctx;
+  cv.rail = [];
+  if (cv.height < 220 || cv.width < 400) return;
+  ctx.save();
+  const inF = (c) => c && (!cv.filter || cv.filter.has(c));
+  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null, selectedVis = inF(cv.selected) ? cv.selected : null;
+  const showPred = Boolean(cv.predictions && activeVis);
+  const hasDepth = cv.xray || (cv.map.tutoredCount != null ? cv.map.tutoredCount > 0 : cv.map.cards.some((c) => c.depth > 0));
+  const y = hasDepth ? Math.min(cv.height * 0.56, cv.height - 96) : cv.height / 2 + 78;
+  const k = 2.55, maxDown = hasDepth ? Math.min(88, Math.max(40, cv.height - y - 16)) : 0;
+  ctx.font = "10px system-ui";
+  ctx.textAlign = "right";
+  ctx.fillStyle = cv.paper + "cc";
+  ctx.beginPath();
+  ctx.roundRect(4, y - 196, showPred ? 132 : 50, 211 + maxDown, 6);
+  ctx.fill();
+  cv.path([{ x: 46, y: y + maxDown }, { x: 46, y: y - 181 }], null, cv.edge, false);
+  for (const days of [0, 1, 7, 30, 180]) {
+    const v = y - (days ? pillarHeight({ s: days, reps: 1 }) * k : 0);
+    cv.path([{ x: 38, y: v }, { x: 49, y: v }], null, cv.ink, false);
+    ctx.fillStyle = cv.ink;
+    ctx.fillText(days + "d", 34, v + 3);
+  }
+  const active = cv.hovered || selectedVis || activeVis;
+  if (active && !active.draft && active.height > PILLAR_BASE_HEIGHT) {
+    ctx.fillStyle = cv.accent;
+    ctx.beginPath();
+    ctx.arc(46, y - active.height * k, 3.2, 0, 7);
+    ctx.fill();
+  }
+  if (hasDepth && maxDown > 24) {
+    const kDown = maxDown / 46;
+    for (const n of [1, 3, 6]) {
+      const v = y + tutorFoundationDepth(n) * kDown;
+      cv.path([{ x: 38, y: v }, { x: 49, y: v }], null, cv.accent, false);
+      ctx.fillStyle = cv.accent;
+      ctx.fillText("↓" + n, 34, v + 3);
+    }
+    if (active?.depth > 0) {
+      const v = y + active.depth * kDown;
+      ctx.fillStyle = cv.accent;
+      ctx.beginPath();
+      ctx.arc(46, v, 3.5, 0, 7);
+      ctx.fill();
+    }
+  }
+  if (!showPred) {
+    ctx.restore();
+    return;
+  }
+  ctx.textAlign = "center";
+  let last = y + 13;
+  const norm = ([ease, val]) => [ease, typeof val === "number" ? { h: val, ivl: 0, label: String(ease) } : val];
+  const entries = Object.entries(cv.predictions).map(norm).sort((a, b) => a[1].h - b[1].h);
+  for (const [ease, pred] of entries) {
+    const v = y - pred.h * k;
+    last = Math.min(last - 22, Math.max(v, y - 182 + (entries.length - cv.rail.length - 1) * 22));
+    const px = 56, pw = 74, ph = 18;
+    cv.path([{ x: 46, y: v }, { x: px, y: last }], null, cv.accent, false);
+    cv.rail.push({ x: px, y: last - ph / 2, w: pw, h: ph, ease: +ease });
+    ctx.fillStyle = cv.hint === +ease ? cv.accent : cv.ink;
+    ctx.beginPath();
+    ctx.roundRect(px, last - ph / 2, pw, ph, 5);
+    ctx.fill();
+    const dayStr = pred.ivl > 0 ? ` · ${pred.ivl < 1 ? "<1d" : Math.round(pred.ivl) + "d"}` : "";
+    ctx.fillStyle = cv.paper;
+    ctx.fillText(`${ease} ${pred.label}${dayStr}`, px + pw / 2, last + 3.5);
+  }
+  ctx.restore();
+}
+
+// src/pool-map-canvas.js
+var tilt = 33 * Math.PI / 180;
+var sin = Math.sin(tilt);
+var cos = Math.cos(tilt);
+var distance = 1120;
+var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+var CENTER_X = 0.51;
+var CENTER_Y = 0.435;
+var PALETTES2 = {
+  dark: Object.freeze({
+    paper: "#0b0f14",
+    ink: "#dce8f5",
+    edge: "#526379",
+    gridColor: "#202d3b",
+    slab: "#314256",
+    litSlab: "#354b65",
+    cbd: "#194366",
+    base: "#172332",
+    shadow: "#0b172a44",
+    accent: "#38ccf8",
+    rock: ["#8496aa", "#4f627b", "#172433"],
+    legacy: ["#8295ab", "#536479", "#26384a"],
+    blue: ["#51aef4", "#216ab4", "#103765"],
+    glass: ["#78d6f7", "#3888b8", "#1d5278"],
+    fresh: ["#8bc8ec", "#538cb2", "#294b6c"],
+    hot: ["#65e3ff", "#009ce6", "#17569e"],
+    monument: ["#d9efff", "#7fa8c9", "#365674"],
+    root: ["#2777a8", "#164e78", "#0b2c47"]
+  }),
+  light: Object.freeze({
+    paper: "#f3f5f8",
+    ink: "#14181f",
+    edge: "#899bad",
+    gridColor: "#dae1ea",
+    slab: "#d0dbe6",
+    litSlab: "#dde8f5",
+    cbd: "#d2e9ff",
+    base: "#ecf1f8",
+    shadow: "#0b172a44",
+    accent: "#17569e",
+    rock: ["#738599", "#45566c", "#253344"],
+    legacy: ["#aabacb", "#76899f", "#4e6074"],
+    blue: ["#51aef4", "#216ab4", "#103765"],
+    glass: ["#cfefff", "#7db8dd", "#467fa5"],
+    fresh: ["#e4f4ff", "#7ba6c7", "#436e93"],
+    hot: ["#65e3ff", "#009ce6", "#17569e"],
+    monument: ["#ffffff", "#a8c7e0", "#55799c"],
+    root: ["#3b82b8", "#235c8d", "#153b5e"]
+  })
+};
+var PoolMapCanvas = class {
+  constructor(host, onPick, onHover, onDistrict) {
+    this.el = host.createEl("canvas", { attr: { "aria-label": t("mapHelp"), tabindex: "0" } });
+    this.ctx = this.el.getContext("2d");
+    this.win = host.ownerDocument.defaultView;
+    this.onPick = onPick;
+    this.onHover = onHover;
+    this.onDistrict = onDistrict;
+    this.pointers = /* @__PURE__ */ new Map();
+    this.hits = [];
+    this.districtHits = [];
+    this.emptyHits = [];
+    this.rail = [];
+    this.trail = [];
+    this.pulses = [];
+    this.playMode = true;
+    this.flowTier = 0;
+    this.xray = false;
+    this.alphaMode = false;
+    this.follow = false;
+    this.hoveredDistrict = this.hoveredEmpty = this.focusedDistrict = this.cameraAnim = null;
+    this.reset();
+    this.bind();
+    this.resize = new this.win.ResizeObserver(() => this.invalidate());
+    this.resize.observe(host);
+  }
+  dispose() {
+    this.resize.disconnect();
+    this.win.cancelAnimationFrame(this.frame);
+    this.el.removeEventListener("wheel", this._onWheel);
+    this.el.remove();
+  }
+  reset() {
+    this.cameraAnim = this.focusedDistrict = null;
+    this.angle = -0.48;
+    this.zoom = 1;
+    this.tx = this.ty = this.panX = this.panY = 0;
+    this.pivot = { x: 0, y: 0 };
+    this.invalidate();
+  }
+  saveCamera() {
+    return { angle: this.angle, zoom: this.zoom, tx: this.tx, ty: this.ty, panX: this.panX, panY: this.panY, pivot: { x: this.pivot.x, y: this.pivot.y } };
+  }
+  restoreCamera(cam) {
+    if (!cam) return;
+    this.cameraAnim = null;
+    Object.assign(this, { angle: cam.angle ?? -0.48, zoom: cam.zoom ?? 1, tx: cam.tx ?? 0, ty: cam.ty ?? 0, panX: cam.panX ?? 0, panY: cam.panY ?? 0, pivot: cam.pivot ? { x: cam.pivot.x, y: cam.pivot.y } : { x: 0, y: 0 } });
+    this.invalidate();
+  }
+  invalidate() {
+    if (!this.frame) this.frame = this.win.requestAnimationFrame((time) => {
+      this.frame = null;
+      if (this.map) this.draw(time);
+    });
+  }
+  addPulse(pulse) {
+    this.pulses.push({ ...pulse, start: pulse.start ?? this.win.performance.now() });
+    this.invalidate();
+  }
+  // Rotate in camera space around a ground point. Moving the pivot alone never moves the scene.
+  rotate(by) {
+    const { x, y } = this.pivot, a = this.angle, b = a + by;
+    this.tx += x * (Math.cos(a) - Math.cos(b)) - y * (Math.sin(a) - Math.sin(b));
+    this.ty += x * (Math.sin(a) - Math.sin(b)) + y * (Math.cos(a) - Math.cos(b));
+    this.angle = b;
+    this.invalidate();
+  }
+  updateCenter() {
+    this.cx = this.width * CENTER_X + this.panX;
+    this.cy = this.height * CENTER_Y + this.panY;
+  }
+  baseScale(w = this.width, h = this.height) {
+    return Math.min((w - Math.min(90, w * 0.1)) / (this.map.w * 1.29), h / (this.map.w * 0.83 + 60));
+  }
+  magnify(factor, x = this.width / 2, y = this.height / 2, { clearFocus = true } = {}) {
+    if (!this.width || !this.height) return;
+    this.cameraAnim = null;
+    if (clearFocus) this.focusedDistrict = null;
+    this.updateCenter();
+    const z = clamp(this.zoom * factor, 0.45, 9);
+    this.panX += (x - this.cx) * (1 - z / this.zoom);
+    this.panY += (y - this.cy) * (1 - z / this.zoom);
+    this.zoom = z;
+    this.invalidate();
+  }
+  focus(c, movePivot = true) {
+    if (!c || !this.scale) return;
+    this.cameraAnim = null;
+    this.updateCenter();
+    const p = this.project(c.x, c.y, c.height);
+    if (movePivot) this.pivot = { x: c.x, y: c.y };
+    else if (p.x >= 12 && p.x <= this.width - 12 && p.y >= 12 && p.y <= this.height - 12) return;
+    this.panX += this.width / 2 - p.x;
+    this.panY += this.height / 2 - p.y;
+    this.invalidate();
+  }
+  animateTo(wx, wy, wz, targetZoom) {
+    this.pivot = { x: wx, y: wy };
+    const width = this.el?.clientWidth || this.width, height = this.el?.clientHeight || this.height;
+    if (!width || !height) {
+      this.zoom = targetZoom;
+      this.invalidate();
+      return;
+    }
+    this.width = width;
+    this.height = height;
+    const targetScale = this.baseScale(width, height) * targetZoom;
+    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
+    const u = ca * wx - sa * wy + this.tx, v = sa * wx + ca * wy + this.ty;
+    const k = targetScale * distance / Math.max(120, distance - v * cos - wz * sin);
+    const targetPanX = width / 2 - width * CENTER_X - u * k;
+    const targetPanY = height / 2 - height * CENTER_Y - (v * sin - wz * cos) * k;
+    if (reducedMotion()) {
+      this.cameraAnim = null;
+      this.zoom = targetZoom;
+      this.panX = targetPanX;
+      this.panY = targetPanY;
+      this.invalidate();
+      return;
+    }
+    this.cameraAnim = {
+      start: this.win.performance.now(),
+      dur: 320,
+      from: { zoom: this.zoom, panX: this.panX, panY: this.panY },
+      to: { zoom: targetZoom, panX: targetPanX, panY: targetPanY }
+    };
+    this.invalidate();
+  }
+  focusDistrict(d, allowToggle = true) {
+    if (!d || !this.map) return;
+    const toggleBack = allowToggle && this.focusedDistrict === d;
+    this.focusedDistrict = toggleBack ? null : d;
+    const wx = toggleBack ? 0 : d.x + d.w / 2, wy = toggleBack ? 0 : d.y + d.h / 2;
+    const span = Math.max(d.w, d.h * 1.45);
+    const targetZoom = toggleBack ? 1 : clamp(this.map.w / Math.max(48, span) * 0.76, 1.35, 6.5);
+    this.animateTo(wx, wy, 0, targetZoom);
+  }
+  focusBounds(districts) {
+    if (!districts?.length || !this.map) {
+      this.reset();
+      return;
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const d of districts) {
+      x0 = Math.min(x0, d.x);
+      y0 = Math.min(y0, d.y);
+      x1 = Math.max(x1, d.x + d.w);
+      y1 = Math.max(y1, d.y + d.h);
+    }
+    this.focusedDistrict = null;
+    const span = Math.max(x1 - x0, (y1 - y0) * 1.45);
+    const targetZoom = clamp(this.map.w / Math.max(48, span) * 0.78, 1.15, 6.5);
+    this.animateTo((x0 + x1) / 2, (y0 + y1) / 2, 0, targetZoom);
+  }
+  focusCardClose(c) {
+    if (!c || !this.map) return;
+    const targetZoom = clamp(this.zoom >= 2.8 ? this.zoom : 3.4, 2.6, 6.5);
+    this.animateTo(c.x, c.y, (c.height || 0) * 0.35, targetZoom);
+  }
+  project(x, y, z = 0) {
+    const u = this.ca * x - this.sa * y + this.tx, v = this.sa * x + this.ca * y + this.ty;
+    const k = this.scale * distance / Math.max(120, distance - v * cos - z * sin);
+    return { x: this.cx + u * k, y: this.cy + (v * sin - z * cos) * k, k };
+  }
+  ground(x, y) {
+    const h = (y - this.cy) / this.scale;
+    const v = h * distance / Math.max(40, distance * sin + h * cos);
+    const u = (x - this.cx) * (distance - v * cos) / distance / this.scale - this.tx;
+    const { w, h: height } = this.map;
+    return {
+      x: clamp(this.ca * u + this.sa * (v - this.ty), -w / 2, w / 2),
+      y: clamp(this.ca * (v - this.ty) - this.sa * u, -height / 2, height / 2)
+    };
+  }
+  pick(x, y) {
+    let nearest, best = 7;
+    for (let i = this.hits.length - 1; i >= 0; i--) {
+      const { c, top, bottom, r } = this.hits[i];
+      const s = clamp((y - top.y) / (bottom.y - top.y || 1), 0, 1);
+      const d = Math.hypot(x - top.x - s * (bottom.x - top.x), (y - top.y - s * (bottom.y - top.y)) / sin);
+      if (d <= r) return c;
+      if (d < best) {
+        nearest = c;
+        best = d;
+      }
+    }
+    return nearest;
+  }
+  bind() {
+    const el = this.el, pts = this.pointers;
+    const point = (e) => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const railAt = (p) => this.rail.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const distAt = (p) => this.districtHits.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const emptyAt = (p) => this.emptyHits.find((b) => Math.hypot(p.x - b.x, p.y - b.y) <= b.r);
+    this._onWheel = (e) => {
+      e.preventDefault();
+      if (this.follow) {
+        this.follow = false;
+        this.onFollowChange?.(false);
+      }
+      const p = point(e);
+      this.magnify(Math.exp(-e.deltaY * 2e-3), p.x, p.y);
+    };
+    el.addEventListener("wheel", this._onWheel, { passive: false });
+    el.onpointerdown = (e) => {
+      if (!this.scale || e.button !== 0) return;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+      }
+      const p = point(e);
+      pts.set(e.pointerId, p);
+      this.origin = p;
+      this.drag = pts.size > 1;
+      this.moveAxis = span(p, this.project(this.pivot.x, this.pivot.y)) < 10;
+    };
+    el.onpointermove = (e) => {
+      const p = point(e), last = pts.get(e.pointerId);
+      if (!last) {
+        if (e.pointerType === "touch" || pts.size) return;
+        const rail = railAt(p), dist = rail ? null : distAt(p);
+        const emptySlot = rail || dist ? null : emptyAt(p);
+        const c = rail || dist || emptySlot ? null : this.pick(p.x, p.y);
+        el.style.cursor = rail || dist || emptySlot || c ? "pointer" : "grab";
+        const nextHint = rail?.ease ?? null, nextDist = dist?.d ?? null, nextEmpty = emptySlot ?? null, nextHover = c ?? null;
+        let dirty = false;
+        if (this.hint !== nextHint) {
+          this.hint = nextHint;
+          dirty = true;
+        }
+        if (this.hoveredDistrict !== nextDist) {
+          this.hoveredDistrict = nextDist;
+          dirty = true;
+        }
+        if (this.hoveredEmpty !== nextEmpty) {
+          this.hoveredEmpty = nextEmpty;
+          dirty = true;
+        }
+        if (this.hovered !== nextHover) {
+          this.hovered = nextHover;
+          this.onHover?.(this.hovered);
+          dirty = true;
+        }
+        if (dirty) this.invalidate();
+        return;
+      }
+      if (!this.drag && span(this.origin, p) < 4) return;
+      this.drag = true;
+      this.cameraAnim = null;
+      if (this.follow) {
+        this.follow = false;
+        this.onFollowChange?.(false);
+      }
+      pts.set(e.pointerId, p);
+      if (pts.size === 2) {
+        const other = [...pts.values()].find((x) => x !== p);
+        this.magnify(span(other, p) / Math.max(1, span(other, last)), (p.x + other.x) / 2, (p.y + other.y) / 2);
+      } else if (this.moveAxis) this.pivot = this.ground(p.x, p.y);
+      else if (e.shiftKey) {
+        this.focusedDistrict = null;
+        this.panX += p.x - last.x;
+        this.panY += p.y - last.y;
+      } else this.rotate((p.x - last.x) * 9e-3);
+      this.invalidate();
+    };
+    el.onpointerleave = () => {
+      this.hovered = this.hint = this.hoveredDistrict = this.hoveredEmpty = null;
+      this.onHover?.(null);
+      this.invalidate();
+    };
+    el.onpointerup = (e) => {
+      if (!pts.delete(e.pointerId)) return;
+      const p = point(e);
+      if (!this.drag) {
+        const rail = railAt(p), dist = rail ? null : distAt(p);
+        const emptySlot = rail || dist ? null : emptyAt(p);
+        const c = rail || dist || emptySlot ? null : this.pick(p.x, p.y);
+        if (e.altKey) this.pivot = c ? { x: c.x, y: c.y } : this.ground(p.x, p.y);
+        else if (rail) this.hint = this.hint === rail.ease ? null : rail.ease;
+        else if (dist) {
+          this.focusDistrict(dist.d, true);
+          this.onDistrict?.(this.focusedDistrict);
+        } else if (emptySlot) this.onEmptyClick?.(emptySlot.name);
+        else this.onPick?.(c || null);
+      }
+      if (!pts.size) this.drag = false;
+      this.invalidate();
+    };
+    el.onpointercancel = el.onlostpointercapture = (e) => {
+      if (pts.delete(e.pointerId) && !pts.size) {
+        this.drag = false;
+        this.invalidate();
+      }
+    };
+    el.ondblclick = (e) => {
+      const p = point(e), c = this.pick(p.x, p.y);
+      this.pivot = c ? { x: c.x, y: c.y } : this.ground(p.x, p.y);
+      this.invalidate();
+    };
+  }
+  path(points, fill, stroke, close = true) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    if (close) ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+  rect(x, y, w, h, z) {
+    return corners.map(([i, j]) => this.project(x + i * w / 2, y + j * h / 2, z));
+  }
+  grid() {
+    const { w } = this.map, ctx = this.ctx, step = w / 20, m = 18 * step;
+    ctx.save();
+    if (this.alphaMode) ctx.globalAlpha = 0.4;
+    ctx.strokeStyle = this.gridColor;
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    for (let i = -18; i <= 18; i++) {
+      const u = i * step;
+      const a = this.project(u, -m), b = this.project(u, m);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      const c = this.project(-m, u), d = this.project(m, u);
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  foundationDepthAt(c, time) {
+    if (!this.pulses.length) return c.depth || 0;
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i];
+      if (p.card === c && p.fromDepth != null) {
+        const f = clamp((time - p.start) / 650, 0, 1);
+        if (f < 1) return c.depth + (p.fromDepth - c.depth) * Math.cos(f * 8) * Math.exp(-5 * f);
+      }
+    }
+    return c.depth || 0;
+  }
+  pillarHeightAt(c, time) {
+    if (!this.pulses.length) return c.solid;
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i];
+      if (p.card === c && p.from != null) {
+        const f = clamp((time - p.start) / 650, 0, 1);
+        if (f < 1) return c.height + (p.from - c.height) * Math.cos(f * 8) * Math.exp(-5 * f);
+      }
+    }
+    return c.solid;
+  }
+  floor() {
+    const { w, h, districts, empty } = this.map, ctx = this.ctx;
+    ctx.save();
+    for (const d of districts) {
+      const x = d.x + d.w / 2, y = d.y + d.h / 2;
+      const gap = Math.min(3.5, d.w / 8, d.h / 8);
+      const dLive = (d.active || 0) + (d.helpedHits || 0) + (d.tutored || 0) > 0;
+      const filterHas = this.filteredDistricts ? this.filteredDistricts.has(d) : !this.filter || d.cards.some((c) => this.filter.has(c));
+      const baseAlpha = !filterHas ? 0.14 : this.xray ? this.alphaMode && !dLive ? 0.14 : 0.24 : this.alphaMode ? dLive ? 0.62 : 0.24 : 0.78;
+      ctx.globalAlpha = baseAlpha;
+      this.path(this.rect(x, y, d.w - gap, d.h - gap, -3), this.edge);
+      this.path(this.rect(x, y, d.w - gap, d.h - gap, 0), this.base);
+      for (const r of d.courts) {
+        const g = Math.min(3.4, r.w / 6, r.h / 6);
+        const fill = r.alphaHits > 0 ? this.cbd : r.active > 0 ? this.litSlab : this.slab;
+        const stroke = r.alphaHits > 0 ? this.alphaMode ? this.accent + "88" : this.accent + "55" : null;
+        if (this.alphaMode && filterHas) {
+          ctx.globalAlpha = r.alphaHits > 0 ? 0.95 : r.active > 0 ? 0.78 : 0.18;
+        }
+        this.path(this.rect(r.x + r.w / 2, r.y + r.h / 2, r.w - g, r.h - g, 0), fill, stroke);
+      }
+      ctx.globalAlpha = !filterHas ? 0.22 : this.xray ? 0.72 : this.alphaMode && !dLive ? 0.35 : 1;
+      this.path(this.rect(x, y, d.w - gap, d.h - gap, 0), null, this.edge);
+    }
+    ctx.restore();
+    this.emptyHits = [];
+    if (!empty.length) return;
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    const n = empty.length, side = Math.min(w / Math.max(1, n), 24);
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * side, y = -h / 2 - side * 0.8, sz = side * 0.8;
+      const hot = this.hoveredEmpty?.name === empty[i];
+      this.path(this.rect(x, y, sz, sz, 0), hot ? this.cbd : this.base, hot ? this.hot[0] : this.accent);
+      const p = this.project(x, y, 0);
+      this.emptyHits.push({ name: empty[i], x: p.x, y: p.y, r: Math.max(10, sz * p.k * 0.68) });
+    }
+    ctx.restore();
+  }
+  draw(time) {
+    const el = this.el, ctx = this.ctx, ratio = this.win.devicePixelRatio || 1;
+    const w = this.width = el.clientWidth, h = this.height = el.clientHeight;
+    if (!w || !h) return;
+    if (el.width !== Math.round(w * ratio) || el.height !== Math.round(h * ratio)) {
+      el.width = Math.round(w * ratio);
+      el.height = Math.round(h * ratio);
+    }
+    let camMoving = false;
+    if (this.cameraAnim) {
+      const { start, dur, from, to } = this.cameraAnim;
+      const t0 = clamp((time - start) / dur, 0, 1), ease = 1 - Math.pow(1 - t0, 3);
+      this.zoom = from.zoom + (to.zoom - from.zoom) * ease;
+      this.panX = from.panX + (to.panX - from.panX) * ease;
+      this.panY = from.panY + (to.panY - from.panY) * ease;
+      if (t0 >= 1) this.cameraAnim = null;
+      else camMoving = true;
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+    const pal = el.closest(".theme-dark") ? PALETTES2.dark : PALETTES2.light;
+    if (this._pal !== pal) {
+      this._pal = pal;
+      Object.assign(this, pal);
+    }
+    ctx.fillStyle = this.paper;
+    ctx.fillRect(0, 0, w, h);
+    this.scale = this.baseScale(w, h) * this.zoom;
+    this.updateCenter();
+    this.ca = Math.cos(this.angle);
+    this.sa = Math.sin(this.angle);
+    if (this.sorted !== this.map || this.sortedAngle !== this.angle) {
+      this.sorted = this.map;
+      this.sortedAngle = this.angle;
+      for (const c of this.map.cards) c._z = c.x * this.sa + c.y * this.ca;
+      this.order = this.map.cards.slice().sort((a, b) => a._z - b._z);
+    }
+    this.hits.length = 0;
+    this.grid();
+    drawFoundations(this, time);
+    this.floor();
+    for (const c of this.order) drawPillar(this, c, time);
+    const anim = drawOverlays(this, time);
+    drawRuler(this);
+    if (anim || camMoving) this.invalidate();
+  }
+};
+
+// src/pool-map-inspector.js
+var import_obsidian9 = require("obsidian");
+
+// src/ui-shared.js
 var import_obsidian8 = require("obsidian");
+var UNDO_TTL_MS = 30 * 1e3;
+var UNDO_STACK_MAX = 10;
+var undoStack = [];
+function pruneUndoStack(now = Date.now()) {
+  for (let i = undoStack.length - 1; i >= 0; i--) {
+    if (now - undoStack[i].at > UNDO_TTL_MS) undoStack.splice(i, 1);
+  }
+}
+function clearLastUndo() {
+  undoStack.length = 0;
+}
+async function triggerLastUndo() {
+  pruneUndoStack();
+  const entry = undoStack.pop();
+  return entry ? entry.run() : false;
+}
+function undoNotice(msg, undoFn) {
+  if (!undoFn) {
+    new import_obsidian8.Notice(msg);
+    return;
+  }
+  let used = false;
+  const entry = {
+    at: Date.now(),
+    run: async () => {
+      if (used) return false;
+      used = true;
+      const idx = undoStack.indexOf(entry);
+      if (idx >= 0) undoStack.splice(idx, 1);
+      let ok;
+      try {
+        ok = !!await undoFn();
+      } catch {
+        ok = false;
+      }
+      new import_obsidian8.Notice(t(ok ? "undone" : "cantUndo"));
+      return ok;
+    }
+  };
+  pruneUndoStack(entry.at);
+  if (undoStack.length >= UNDO_STACK_MAX) undoStack.shift();
+  undoStack.push(entry);
+  new import_obsidian8.Notice(createFragment((f) => {
+    f.appendText(msg);
+    f.createEl("button", { text: t("undo") }).onclick = () => entry.run();
+  }), 1e4);
+}
+function commitWithUndo(plugin, { field = "", delta = 1, msg, undo, mapEvent = null, onUndo = null }) {
+  if (field) {
+    plugin.recordDayPlay((dp) => recordDayCount(dp, field, delta));
+    for (const v of plugin.views()) v.updateGoal();
+  }
+  if (mapEvent) plugin.emitMap?.(mapEvent);
+  undoNotice(msg, async () => {
+    const ok = await undo();
+    if (ok) {
+      if (field) {
+        plugin.recordDayPlay((dp) => recordDayCount(dp, field, -delta));
+        for (const v of plugin.views()) v.updateGoal();
+      }
+      if (mapEvent) plugin.emitMap?.(mapEvent);
+    }
+    await onUndo?.(ok);
+    return ok;
+  });
+}
+function exitTriageRow(view, rowEl, selector = ".cw-harvest-item, .cw-triage-card") {
+  if (!rowEl?.isConnected) {
+    view.render();
+    return;
+  }
+  const live = [...view.contentEl.querySelectorAll(selector)].filter((el) => !el.hasClass("is-leaving"));
+  const idx = live.indexOf(rowEl);
+  const next = live[idx + 1] || live[idx - 1] || null;
+  view._wantSelectIdx = Math.max(0, idx < live.length - 1 ? idx : idx - 1);
+  if (next && view.selected === rowEl) view.select(next, true);
+  collapseCard(rowEl, () => {
+    rowEl.remove();
+    if (!view.contentEl?.isConnected) return;
+    if (!view.contentEl.querySelector(".is-leaving")) view.render();
+  });
+}
+function restoreTriageSelection(view, scopeEl, selector) {
+  const items = [...scopeEl.querySelectorAll(selector)].filter((el) => !el.hasClass("is-leaving"));
+  if (!items.length || view.selected?.isConnected) return;
+  const hasIdx = Number.isInteger(view._wantSelectIdx);
+  const idx = hasIdx ? Math.min(Math.max(0, view._wantSelectIdx), items.length - 1) : 0;
+  view._wantSelectIdx = null;
+  view.select(items[idx], hasIdx && idx > 0);
+}
+function bindDraftKeys(ta, { onSubmit, onCancel } = {}) {
+  if (!ta) return;
+  ta.addEventListener("keydown", (evt) => {
+    if ((evt.metaKey || evt.ctrlKey) && evt.key === "Enter" && !evt.isComposing) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      onSubmit?.();
+    } else if (evt.key === "Escape" && !evt.isComposing) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      onCancel?.();
+    }
+  });
+}
+function springClick(btn) {
+  if (!btn || btn.disabled) return false;
+  if (!reducedMotion()) {
+    btn.animate?.([
+      { transform: "scale(.9)" },
+      { transform: "scale(1.05)", offset: 0.62 },
+      { transform: "none" }
+    ], { duration: 150, easing: GLIDE_EASE });
+  }
+  btn.click();
+  return true;
+}
+function handleViewKey(view, evt, ViewClass) {
+  if (view.app.workspace.getActiveViewOfType(ViewClass) !== view || evt.metaKey || evt.ctrlKey || evt.altKey || evt.isComposing) return;
+  if (typeof evt.target?.closest === "function" && evt.target.closest("input, textarea, select, [contenteditable='true']")) return;
+  if (evt.key === "z" || evt.key === "Z") {
+    pruneUndoStack();
+    if (undoStack.length) {
+      evt.preventDefault();
+      triggerLastUndo();
+      return;
+    }
+  }
+  if (view.activeMode === "tutor") {
+    const act = mapTutorKey(evt.key);
+    if (!act) return;
+    const rows = [...view.contentEl.querySelectorAll(".cw-tutor-row:not(.is-leaving)")];
+    if (!rows.length) return;
+    const cur = view.selected?.isConnected && view.selected.hasClass("cw-tutor-row") ? view.selected : rows[0];
+    if (act.type === "nav") {
+      evt.preventDefault();
+      const i = rows.indexOf(cur), to = rows[Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + act.dir))];
+      view.select(to, true);
+      return;
+    }
+    const btn2 = cur.querySelector(`button[data-action="${act.type}"]`);
+    if (btn2 && !btn2.disabled) {
+      evt.preventDefault();
+      view.select(cur, true);
+      springClick(btn2);
+    }
+    return;
+  }
+  if (view.activeMode === "inbox") {
+    const act = mapInboxKey(evt.key);
+    if (!act) return;
+    const cards = [...view.contentEl.querySelectorAll(".cw-harvest-item:not(.is-leaving), .cw-triage-card:not(.is-leaving)")];
+    if (!cards.length) return;
+    const cur = view.selected?.isConnected && cards.includes(view.selected) ? view.selected : cards[0];
+    if (act.type === "nav") {
+      evt.preventDefault();
+      const i = cards.indexOf(cur), to = cards[Math.max(0, Math.min(cards.length - 1, (i < 0 ? 0 : i) + act.dir))];
+      view.select(to, true);
+      return;
+    }
+    const btn2 = act.type === "promoteNow" ? cur.querySelector('button[data-action="promoteNow"]') || cur.querySelector('button[data-action="promote"]') : cur.querySelector(`button[data-action="${act.type}"]`);
+    if (btn2 && !btn2.disabled) {
+      evt.preventDefault();
+      view.select(cur, true);
+      springClick(btn2);
+    }
+    return;
+  }
+  if (evt.key === "ArrowDown" || evt.key === "ArrowUp") {
+    if (!view.contentEl.querySelector(LIVE_SEL)) return;
+    evt.preventDefault();
+    view.stepCard(evt.key === "ArrowDown" ? 1 : -1);
+    return;
+  }
+  const c = view.selected?.isConnected && view.selected.matches(LIVE_SEL) ? view.selected : null;
+  if (!c) return;
+  if ((evt.key === "c" || evt.key === "C") && c.cwState?.cycleCrumb) {
+    if (c.cwState.cycleCrumb()) evt.preventDefault();
+    return;
+  }
+  let btn = null;
+  if (evt.key === " ") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3");
+  else if (evt.key === "Enter") btn = !c.querySelector(".cw-reveal") ? c.querySelector(".cw-ease.is-3") : null;
+  else if (evt.key === "t" || evt.key === "T") btn = c.querySelector(".cw-tutor-btn");
+  else if (evt.key === "s" || evt.key === "S") btn = c.querySelector(".cw-star-btn");
+  else if (/^[1-4]$/.test(evt.key)) {
+    const k = view.plugin.settings.simpleRating && evt.key === "2" ? "3" : evt.key;
+    btn = c.querySelector(`.cw-ease.is-${k}`);
+  }
+  if (evt.key === " " || btn) evt.preventDefault();
+  springClick(btn);
+}
+async function copyTutorPrompt(text) {
+  try {
+    if (!window.navigator?.clipboard?.writeText) throw new Error("clipboard unavailable");
+    await window.navigator.clipboard.writeText(text);
+    new import_obsidian8.Notice(t("tutorCopied"));
+    return true;
+  } catch (e) {
+    new import_obsidian8.Notice(t("tutorCopyFail", { e: e?.message || e }));
+    return false;
+  }
+}
+function getTutorDelegator(plugin) {
+  const ad = !plugin.mobile && plugin.app.plugins?.plugins?.["agent-deck"];
+  return typeof ad?.api?.delegate === "function" ? ad.api.delegate : null;
+}
+async function dispatchToTutor(view, item, promptText) {
+  const delegate = getTutorDelegator(view.plugin);
+  if (!delegate) return copyTutorPrompt(promptText);
+  try {
+    await delegate({ file: item.file, line: item.line, newSession: true, promptSuffix: promptText, explicitVault: true });
+    new import_obsidian8.Notice(t("tutorDispatched"));
+    return true;
+  } catch (e) {
+    let copied = false;
+    try {
+      if (window.navigator?.clipboard?.writeText) {
+        await window.navigator.clipboard.writeText(promptText);
+        copied = true;
+      }
+    } catch {
+    }
+    new import_obsidian8.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
+    return copied;
+  }
+}
+function buildCardTutorPrompt(it, reason) {
+  const ctx = (it.ctx || []).map((x) => x.text).join(" › ");
+  const pathLoc = `${it.file.path}#L${it.line + 1}`;
+  return formatTutorPrompt(t("tutorPrompt"), {
+    typeOrTutor: it.type || (it.kind === "card" ? t("kCard") : t("kCloze")),
+    contextOrSrc: ctx ? `${pathLoc} (${ctx})` : pathLoc,
+    text: cardMd(it.text),
+    reason: reason || t("tutorManual")
+  });
+}
+function renderCardMarkdown(view, parent, markdown, sourcePath, owner = view.renderOwner || view) {
+  const body = parent.createDiv({ cls: "cw-text cw-md markdown-rendered" });
+  bindInternalLinks(view.app, body, sourcePath);
+  import_obsidian8.MarkdownRenderer.render(view.app, markdown, body, sourcePath, owner).catch((e) => {
+    if (body.isConnected) body.setText(shortErr(e));
+  });
+  return body;
+}
+function bindInternalLinks(app, el, sourcePath) {
+  el.addEventListener("click", (evt) => {
+    const a = evt.target.closest("a.internal-link");
+    if (!a) {
+      if (evt.target.closest("a, img")) evt.stopPropagation();
+      return;
+    }
+    evt.preventDefault();
+    evt.stopPropagation();
+    app.workspace.openLinkText(a.getAttribute("data-href") || a.getAttribute("href"), sourcePath, import_obsidian8.Keymap.isModEvent(evt));
+  });
+}
+function formatSrcLabel(src) {
+  const ref = parseSrcRef(src);
+  if (!ref) return String(src || "");
+  if (ref.kind === "session") {
+    const shortSid = ref.sid.length > 10 ? ref.sid.slice(0, 8) : ref.sid;
+    return `${ref.client} · ${shortSid}${ref.loc ? `#${ref.loc}` : ""}`;
+  }
+  const base = ref.path.split("/").pop().replace(/\.md$/i, "");
+  if (ref.blockId) return `${base}#^${ref.blockId}`;
+  if (ref.line != null) return `${base}#L${ref.line + 1}`;
+  return base || ref.raw;
+}
+async function openMetaSrc(app, src, fallbackFile, fallbackLine = 0, evt = null) {
+  const ref = parseSrcRef(src);
+  if (!ref) {
+    if (fallbackFile) await openAt(app, fallbackFile, fallbackLine, evt);
+    return;
+  }
+  if (ref.kind === "session") {
+    const ad = typeof window !== "undefined" ? app?.plugins?.plugins?.["agent-deck"] : null;
+    if (ad?.api?.openSession && ref.sid && ref.sid !== "history" && ref.sid !== "side") {
+      const agent = ref.client === "agy" ? "antigravity" : ref.client;
+      try {
+        await ad.api.openSession(agent, ref.sid);
+      } catch {
+      }
+    }
+    try {
+      await window.navigator?.clipboard?.writeText(ref.raw);
+    } catch {
+    }
+    new import_obsidian8.Notice(t("srcCopied", { s: ref.raw }));
+    return;
+  }
+  const f = app.vault.getAbstractFileByPath(ref.path);
+  if (!f) {
+    new import_obsidian8.Notice(t("srcMissing", { s: ref.path }));
+    return;
+  }
+  let line = ref.line ?? 0;
+  if (ref.blockId) {
+    const hit = app.metadataCache.getFileCache(f)?.blocks?.[ref.blockId]?.position?.start?.line;
+    if (hit != null) line = hit;
+    else new import_obsidian8.Notice(t("srcFallback"));
+  }
+  await openAt(app, f, line, evt);
+}
+function renderSrcLink(view, wrap, item) {
+  const src = item.meta?.src;
+  if (!src) return;
+  const a = wrap.createEl("button", { cls: "cw-src-link", text: formatSrcLabel(src), attr: { "aria-label": src, title: src } });
+  a.onclick = (evt) => {
+    evt.stopPropagation();
+    openMetaSrc(view.app, src, item.file, item.line, evt);
+  };
+}
+function renderChipRow(parent, cls, chips, onSelect) {
+  const row = parent.createDiv({ cls });
+  for (const ch of chips) {
+    const b = row.createEl("button", { cls: "cw-subject" + (ch.active ? " is-active" : "") + (ch.paused ? " is-paused" : "") });
+    b.createSpan({ text: ch.paused ? `⏸ ${ch.label}` : ch.label });
+    b.createSpan({ cls: "cw-subject-n", text: String(ch.count) });
+    b.onclick = () => onSelect(ch.val);
+  }
+  return row;
+}
+function renderPacingSlot(view, sec, pool, stale) {
+  const p = view.plugin, slot = sec.createDiv();
+  p.scheduler.recentAddedCount(pool).then((cnt) => {
+    if (stale() || !slot.isConnected || cnt == null) return;
+    const goal = p.tracker.goalTarget();
+    if (cnt / 14 * 8 > goal) slot.createDiv({ cls: "cw-pacing-hint", text: t("pacingHint", { c: cnt, g: goal }) });
+  });
+}
+function renderSubjectChips(view, sec, { subs, mode, paused, pool, since, canDraw }) {
+  const p = view.plugin, inRange = allCards(pool).filter((it) => !it.lang && it.at >= since && canDraw(it));
+  const count = {};
+  let activeTotal = 0;
+  for (const it of inRange) {
+    const k = p.subjects.of(it);
+    count[k] = (count[k] || 0) + 1;
+    if (!paused.has(k)) activeTotal++;
+  }
+  const chips = [{ val: "main", label: t("all"), count: activeTotal, active: mode === "main", paused: false }];
+  for (const name of [...subs.map((x) => x.name), t("other")]) {
+    const m = "s:" + name, k = count[name] || 0;
+    if (k || m === mode) chips.push({ val: m, label: name, count: k, active: m === mode, paused: paused.has(name) });
+  }
+  renderChipRow(sec, "cw-subjects", chips, (m) => {
+    view._mapScope = null;
+    p.local.walkMode = m;
+    p.saveLocal();
+    view.render();
+  });
+}
+function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since, subj, canDraw }) {
+  if (!typeRules.length) return;
+  const p = view.plugin, list = allCards(pool).filter((it) => !it.lang && it.at >= since && (!subj || p.subjects.of(it) === subj) && canDraw(it));
+  const counts = {};
+  for (const it of list) if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
+  const chips = [{ val: "", label: t("all"), count: list.length, active: typeFilter === "", paused: false }];
+  for (const r of typeRules) {
+    const k = counts[r.name] || 0;
+    if (k || typeFilter === r.name) chips.push({ val: r.name, label: r.name, count: k, active: typeFilter === r.name, paused: false });
+  }
+  renderChipRow(sec, "cw-subjects cw-types", chips, (val) => {
+    p.local.walkType = val;
+    p.saveLocal();
+    view.render();
+  });
+}
+function applyMapWalkPlan(order, { pinItem = null, scope = null, allItems = [] } = {}) {
+  const uid = (it) => `${it.file.path}#${it.line}`;
+  let out = [...order || []];
+  if (scope?.keys?.size) {
+    const matched = out.filter((it) => scope.keys.has(uid(it)));
+    out = matched.length ? matched : (allItems || []).filter((it) => scope.keys.has(uid(it)));
+  }
+  if (pinItem) {
+    const pinUid = uid(pinItem);
+    out = [pinItem, ...out.filter((it) => uid(it) !== pinUid)];
+  }
+  return out;
+}
+function renderMapScopeBanner(view, container) {
+  const scope = view._mapScope;
+  if (!scope) return null;
+  const bar = container.createDiv({ cls: "cw-map-scope-bar" });
+  bar.createSpan({ text: t("mapScopeBanner", { label: scope.label || t("mapTitle"), n: scope.keys?.size || 0 }) });
+  const clear = bar.createEl("button", { cls: "cw-btn-quiet", text: t("mapScopeClear") });
+  clear.onclick = () => {
+    view._mapScope = null;
+    view.render();
+  };
+  return bar;
+}
+
+// src/pool-map-inspector.js
+function summarizeMapPool(p, pool, helpedEntries) {
+  const local = p.scheduler.local, dates = /* @__PURE__ */ new Map(), weights = /* @__PURE__ */ new Map();
+  const rules = p.subjects.list(), helpedLookup = buildHelpedLookup(helpedEntries), tutorDepthMap = getTutorDepthMap(p);
+  const cards = allCards(pool).map((it) => {
+    if (!dates.has(it.file)) dates.set(it.file, !!p.poolService.journalDate(it.file));
+    const journal = dates.get(it.file);
+    const subject = journal ? rules.find((r) => it.links.some((l) => r.links.has(l)))?.name : p.subjects.ruleSubject(it);
+    const key = local.noteKey(it), schedKey = p.scheduler.noteKey(it);
+    const blockId = key.startsWith("b:") ? key.slice(key.lastIndexOf("#") + 1) : null;
+    const records = local.subCardsOf(it).map((sc) => local.state.cards[sc.cardId]).filter((r) => r?.reps);
+    if (!weights.has(subject)) weights.set(subject, local.resolveWeights(subject));
+    const tutorCount = tutorDepthMap.get(key) || tutorDepthMap.get(`${it.file.path}#${it.line}`) || 0;
+    return {
+      it,
+      journal,
+      subject,
+      blockId,
+      noteKey: key,
+      schedKey,
+      records,
+      helped: helpedCountInLookup(helpedLookup, it),
+      tutorCount,
+      weights: weights.get(subject),
+      legacy: !!p.ankiClient.nidOf(it)
+    };
+  });
+  for (const d of pool.inbox || []) {
+    const rawLinks = (d.cards || []).flatMap((x) => x.links || []);
+    for (const m of d.text.matchAll(/\[\[([^\]|#\n]+)/g)) rawLinks.push(m[1].split("/").pop().trim().toLowerCase());
+    const links = [...new Set(rawLinks.filter(Boolean))];
+    const subject = rules.find((r) => links.some((l) => r.links.has(l)))?.name || null;
+    const it = {
+      file: d.file,
+      line: d.line,
+      end: d.end,
+      text: d.text,
+      kind: d.cards?.[0]?.kind || "card",
+      links,
+      type: d.type,
+      typeTag: d.cards?.[0]?.typeTag || null
+    };
+    cards.push({ it, journal: true, subject, draft: d, noteKey: "", helped: 0, tutorCount: 0 });
+  }
+  return cards;
+}
+async function runImportAnki(view) {
+  const p = view.plugin;
+  if (view._importingAnki || p.mobile || !p.scheduler.isLocal()) return;
+  view._importingAnki = true;
+  new import_obsidian9.Notice(t("mapImportingAnki"));
+  try {
+    const res = await p.scheduler.local.importFromAnki();
+    new import_obsidian9.Notice(t("mapImportedAnki", { n: res.imported || 0 }));
+    for (const v of p.views()) v.recheck?.();
+    if (view.contentEl?.isConnected) await view.loadMap(false, { keepCamera: true });
+  } catch (e) {
+    new import_obsidian9.Notice(t("mapFail", { e: shortErr(e) }));
+  } finally {
+    view._importingAnki = false;
+  }
+}
+async function doUncard(view, c) {
+  const p = view.plugin;
+  const res = await p.poolService.uncard(c.it);
+  if (!res.ok) {
+    new import_obsidian9.Notice(t(res.reason));
+    return;
+  }
+  commitWithUndo(p, {
+    field: "pruned",
+    msg: t("uncarded", { f: c.it.file.basename }),
+    undo: res.undo,
+    onUndo: async (ok) => {
+      if (ok && view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+    }
+  });
+  if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+}
+async function doFixDupId(view, c) {
+  const p = view.plugin, fc = view.app.metadataCache.getFileCache(c.it.file);
+  const existing = /* @__PURE__ */ new Set([
+    ...view.map.cards.map((x) => x.id).filter(Boolean),
+    ...Object.keys(fc?.blocks || {}).map((id) => id.toLowerCase())
+  ]);
+  const newId = generateUniqueBlockId(existing);
+  const re = new RegExp(`(^|\\s)\\^${escapeRe(c.id)}(?=\\s|$)`, "i");
+  const hit = rankedBlockIds(c.it, fc).find((x) => x.id.toLowerCase() === c.id.toLowerCase());
+  const targetLine = hit ? hit.line : c.it.line;
+  const inBlock = targetLine >= c.it.line && targetLine <= (c.it.end ?? c.it.line);
+  const raw = inBlock ? c.it.text : (await view.app.vault.cachedRead(c.it.file)).split("\n")[targetLine] || "";
+  const nextText = raw.replace(re, `$1^${newId}`);
+  if (nextText === raw) {
+    new import_obsidian9.Notice(t("changed"));
+    return;
+  }
+  markInternalWrite(p);
+  const res = await swapExactBlock(view.app.vault, c.it.file, inBlock ? c.it.line : targetLine, raw, nextText);
+  if (!res.ok) {
+    new import_obsidian9.Notice(t("changed"));
+    return;
+  }
+  invalidateVaultCaches(p, { pool: true });
+  commitWithUndo(p, {
+    field: "pruned",
+    msg: t("mapFixedDup", { id: newId }),
+    undo: async () => {
+      markInternalWrite(p);
+      const ok = await restoreExact(view.app.vault, c.it.file, res.after, res.before);
+      if (ok) invalidateVaultCaches(p, { pool: true });
+      return ok;
+    },
+    onUndo: async (ok) => {
+      if (ok && view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+    }
+  });
+  if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+}
+async function doQueueTutor(view, c) {
+  const p = view.plugin;
+  const res = await queueTutorItem(p, {
+    text: c.it.text,
+    src: `${c.it.file.path}#L${c.it.line + 1}`,
+    reason: t(categories[c.category]),
+    todayIso: p.tracker.businessDay()
+  });
+  if (!res.ok) {
+    new import_obsidian9.Notice(t(res.reason, { p: res.targetPath || "" }));
+    return;
+  }
+  commitWithUndo(p, { field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo });
+}
+function renderDraftInspector(view, host, card, c) {
+  const p = view.plugin, d = c.draft, todayIso = p.tracker.businessDay();
+  const meta = card.createDiv("cw-triage-meta cw-map-meta");
+  meta.createSpan({ cls: "cw-score-chip", text: t("mapDraftCat") });
+  meta.createSpan({ text: t("draftStats", { c: d.cardCount, b: d.blankCount }) });
+  if (d.type) meta.createSpan({ cls: "cw-type-badge", text: d.type });
+  if (d.meta?.reason) meta.createSpan({ cls: "cw-muted-tag", text: d.meta.reason });
+  const content = card.createDiv("cw-map-content");
+  view.inspectMd = view.addChild(new import_obsidian9.Component());
+  renderCardMarkdown(view, content, cardMd(d.text), d.file.path, view.inspectMd).addClass("cw-map-md");
+  renderSrcLink(view, card, d);
+  const refreshAll = async (ok) => {
+    if (!ok) return;
+    for (const v of p.views()) if (v.activeMode === "inbox") v.render();
+    if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+  };
+  const pack = p.isPlayMode() ? normalizeFxPack(p.settings.fxPack) : "classic";
+  const actions = card.createDiv("cw-actions cw-map-actions");
+  const promBtn = actions.createEl("button", { cls: "mod-cta", text: t("promote") });
+  promBtn.onclick = async () => {
+    promBtn.disabled = true;
+    try {
+      const res = await promoteDraft(p, d, todayIso);
+      if (!res.ok) {
+        new import_obsidian9.Notice(t(res.reason, { p: res.targetPath || "" }));
+        return;
+      }
+      for (const v of p.views()) if (v.activeMode === "inbox") v.render();
+      if (p.settings.fxSound) FX.stamp(fxVol(p.settings), pack);
+      commitWithUndo(p, { field: "inboxActed", msg: t("promotedTo", { p: res.targetPath }), undo: res.undo, onUndo: refreshAll });
+      if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true, solidifyText: stripCwMeta(d.text).trim() });
+    } finally {
+      if (promBtn.isConnected) promBtn.disabled = false;
+    }
+  };
+  const disBtn = actions.createEl("button", { text: t("dismiss") });
+  disBtn.onclick = async () => {
+    disBtn.disabled = true;
+    try {
+      const res = await dismissDraft(p, d, todayIso);
+      if (!res.ok) {
+        new import_obsidian9.Notice(t(res.reason));
+        return;
+      }
+      for (const v of p.views()) if (v.activeMode === "inbox") v.render();
+      if (p.settings.fxSound) FX.erase(fxVol(p.settings), pack);
+      commitWithUndo(p, { field: "inboxActed", msg: t("dismissedMsg"), undo: res.undo, onUndo: refreshAll });
+      if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+    } finally {
+      if (disBtn.isConnected) disBtn.disabled = false;
+    }
+  };
+  actions.createEl("button", { text: t("mapDraftDetail") }).onclick = () => p.walkFromMap({ inboxDraft: d });
+  const src = actions.createEl("button", {
+    cls: "cw-src-link cw-src-tail",
+    text: d.file.basename + "#L" + (d.line + 1),
+    attr: { "aria-label": t("openSrc") + " · " + d.file.path }
+  });
+  src.onclick = (e) => openAt(view.app, d.file, d.line, e);
+}
+function renderMapInspector(view, host, c) {
+  if (!host) return;
+  if (view.inspectMd) {
+    view.removeChild(view.inspectMd);
+    view.inspectMd = null;
+  }
+  host.empty();
+  if (!c) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const p = view.plugin, it = c.it;
+  const bar = host.createDiv("cw-map-bar");
+  bar.createEl("strong", { text: c.district === c.court ? c.court : c.district + " › " + c.court });
+  const closeBtn = bar.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
+  (0, import_obsidian9.setIcon)(closeBtn, "x");
+  closeBtn.onclick = () => view.inspect(null);
+  const card = host.createDiv("cw-map-card cw-harvest-item is-selected");
+  if (c.draft) {
+    renderDraftInspector(view, host, card, c);
+    return;
+  }
+  const meta = card.createDiv("cw-triage-meta cw-map-meta");
+  if (c.burned || c.height > PILLAR_BASE_HEIGHT) {
+    meta.createSpan({ cls: "cw-score-chip", text: c.burned ? t("mapBurned") : stageLabel(c.stage) });
+  }
+  if (it.typeTag || it.type) meta.createSpan({ cls: "cw-type-badge", text: it.typeTag || it.type });
+  meta.createSpan({ cls: "cw-meta-sep", text: t(categories[c.category]) });
+  if (c.record?.s) meta.createSpan({ text: t("mapDays", { n: +c.record.s.toFixed(1) }) });
+  if (c.recall < 0.99) meta.createSpan({ text: t("mapRecall", { n: Math.round(c.recall * 100) }) });
+  if (c.tutorCount > 0) meta.createSpan({ cls: "cw-score-chip", text: "↓ " + t("mapTutorDepth", { n: c.tutorCount }) });
+  if (c.helped > 0) meta.createSpan({ cls: "cw-helped-badge", text: `★ ${c.helped}` });
+  if (c.duplicate) meta.createSpan({ text: t("mapDup", { n: c.duplicate }) });
+  const front = mapFace(it, {}, false), back = mapFace(it, {}, true), hasBack = front !== back;
+  const text = hasBack && view.inspectFull ? back : front;
+  const content = card.createDiv("cw-map-content");
+  view.inspectMd = view.addChild(new import_obsidian9.Component());
+  renderCardMarkdown(view, content, text, it.file.path, view.inspectMd).addClass("cw-map-md");
+  const actions = card.createDiv("cw-actions cw-map-actions");
+  const walkBtn = actions.createEl("button", { cls: "mod-cta", text: t("mapWalkHere") });
+  walkBtn.onclick = () => p.walkFromMap({ item: it });
+  if (hasBack) {
+    const toggleBtn = actions.createEl("button", { text: t(view.inspectFull ? "mapHideFull" : "mapShowFull") });
+    toggleBtn.onclick = () => {
+      view.inspectFull = !view.inspectFull;
+      renderMapInspector(view, host, c);
+    };
+  }
+  const subjects = p.subjects.list();
+  if (!c.subject && c.links.length && subjects.length) {
+    const sel = actions.createEl("select", { cls: "cw-map-assign", attr: { "aria-label": t("mapAssignSubj") } });
+    sel.createEl("option", { text: t("mapAssignSubj"), value: "" });
+    for (const s of subjects) sel.createEl("option", { text: s.name, value: s.name });
+    sel.onchange = async () => {
+      const name = sel.value;
+      if (!name) return;
+      const prevSubjects = p.settings.subjects;
+      const res = appendLinkToSubjectRules(prevSubjects, name, c.court);
+      if (!res.changed) return;
+      p.settings.subjects = res.text;
+      await p.saveSettings();
+      commitWithUndo(p, {
+        field: "pruned",
+        msg: t("mapAssignedSubj", { link: c.court, subject: name }),
+        undo: async () => {
+          if (p.settings.subjects !== res.text) return false;
+          p.settings.subjects = prevSubjects;
+          await p.saveSettings();
+          return true;
+        },
+        onUndo: async (ok) => {
+          if (!ok) return;
+          for (const v of p.views()) v.render();
+          if (view.contentEl?.isConnected) await view.loadMap(false, { keepCamera: true });
+        }
+      });
+      for (const v of p.views()) v.render();
+      if (view.contentEl?.isConnected) await view.loadMap(false, { keepCamera: true });
+    };
+  }
+  if (c.duplicate > 1 && c.id) {
+    actions.createEl("button", { text: t("mapFixDup") }).onclick = () => doFixDupId(view, c);
+  }
+  if (trimSlashes(p.settings.inboxFolder || "") && (c.category === "overgrown_or_dupid" || c.category === "elliptical_stem" || c.braced)) {
+    actions.createEl("button", { text: t("mapQueueTutor") }).onclick = () => doQueueTutor(view, c);
+  }
+  if (!p.mobile && p.scheduler.isLocal() && c.category === "anki_legacy") {
+    actions.createEl("button", { text: t("mapImportAnki") }).onclick = () => runImportAnki(view);
+  }
+  if (["fleeting_pseudo", "empty_shell", "unanchored_knowledge"].includes(c.category)) {
+    actions.createEl("button", { text: t("uncardShort") }).onclick = () => doUncard(view, c);
+  }
+  const src = actions.createEl("button", {
+    cls: "cw-src-link cw-src-tail",
+    text: it.file.basename + "#L" + (it.line + 1),
+    attr: { "aria-label": t("openSrc") + " · " + it.file.path }
+  });
+  src.onclick = (e) => openAt(view.app, it.file, it.line, e);
+}
+var MAP_WIKI_URL = "https://github.com/MatsuriMW/cognitive-map/wiki";
+function renderMapGuide(host, onClose) {
+  host.empty();
+  const bar = host.createDiv("cw-map-bar");
+  bar.createEl("strong", { text: t("mapGuideTitle") });
+  const closeBtn = bar.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
+  (0, import_obsidian9.setIcon)(closeBtn, "x");
+  closeBtn.onclick = () => onClose?.();
+  const list = host.createDiv("cw-map-guide-list");
+  const sections = [
+    ["mapGuideBlocksH", "mapGuideBlocksB"],
+    ["mapGuideUseH", "mapGuideUseB"],
+    ["mapGuideAlgoH", "mapGuideAlgoB"],
+    ["mapGuidePalaceH", "mapGuidePalaceB"],
+    ["mapGuideRefsH", "mapGuideRefsB"]
+  ];
+  sections.forEach(([hk, bk], i) => {
+    const sec = list.createEl("details", { cls: "cw-map-guide-sec", attr: i < 2 ? { open: "" } : {} });
+    sec.open = i < 2;
+    sec.createEl("summary", { text: t(hk) });
+    sec.createEl("p", { text: t(bk) });
+  });
+  const foot = host.createDiv("cw-map-guide-foot");
+  foot.createEl("a", {
+    cls: "cw-map-guide-link",
+    text: t("mapGuideWiki"),
+    attr: { href: MAP_WIKI_URL, target: "_blank", rel: "noopener noreferrer" }
+  });
+}
+
+// src/pool-map-view.js
+var MAP_VIEW = "card-walk-map";
+function button(parent, icon, key, action, cls = "cw-map-btn") {
+  const b = parent.createEl("button", { cls, attr: { "aria-label": t(key) } });
+  if (icon) (0, import_obsidian10.setIcon)(b, icon);
+  else b.setText(t(key));
+  b.onclick = action;
+  return b;
+}
+function modeButton(parent, icon, tipKey, labelKey, onToggle) {
+  const b = parent.createEl("button", { cls: "cw-map-btn cw-map-mode", attr: { "aria-label": t(tipKey) } });
+  (0, import_obsidian10.setIcon)(b, icon);
+  b.createSpan({ text: t(labelKey) });
+  b.onclick = () => b.setAttribute("aria-pressed", String(!!onToggle()));
+  return b;
+}
+var PoolMapView = class _PoolMapView extends import_obsidian10.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.seq = 0;
+    this.flowCount = 0;
+  }
+  getViewType() {
+    return MAP_VIEW;
+  }
+  getDisplayText() {
+    return t("mapTitle");
+  }
+  getIcon() {
+    return "map";
+  }
+  async onOpen() {
+    this.registerDomEvent(this.contentEl.ownerDocument, "keydown", (e) => {
+      if (e.key !== "Escape" || this.app.workspace.getActiveViewOfType(_PoolMapView) !== this) return;
+      if (this.guideEl && !this.guideEl.hidden) {
+        e.preventDefault();
+        this.toggleGuide(false);
+      } else if (this.inspected) {
+        e.preventDefault();
+        this.inspect(null);
+      }
+    });
+    this.registerEvent(this.app.workspace.on("css-change", () => this.canvas?.invalidate()));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", (leaf) => {
+      if (leaf === this.leaf && this.map && this.version !== this.revision()) this.loadMap(false, { keepCamera: true });
+    }));
+    await this.loadMap();
+  }
+  revision() {
+    const p = this.plugin;
+    return [p.settings.schedulerMode, p.scheduler.local.state.updatedAt || 0, p.poolService?.cache?.at || 0, p.settings.subjects, p.settings.boostLinks, p.settings.inboxFolder].join("|");
+  }
+  cleanup() {
+    this.seq++;
+    this.canvas?.dispose();
+    if (this.inspectMd) this.removeChild(this.inspectMd);
+    this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.assetsEl = this.byUid = this.byNoteKey = null;
+    this.contentEl.empty();
+  }
+  async onClose() {
+    this.cleanup();
+    this.plugin.viewClosed();
+  }
+  async loadMap(force = false, { keepCamera = false, solidifyText = "" } = {}) {
+    const cam = keepCamera ? this.canvas?.saveCamera() : null;
+    const xray = keepCamera ? !!this.canvas?.xray : false, alphaMode = keepCamera ? !!this.canvas?.alphaMode : false;
+    const follow = keepCamera ? !!this.canvas?.follow : false;
+    const prevUid = keepCamera ? this.inspected?.uid : null;
+    this.cleanup();
+    const p = this.plugin, el = this.contentEl, seq = this.seq;
+    el.addClass("cw-map");
+    const status = el.createDiv({ cls: "cw-map-message", text: t("mapScan") });
+    try {
+      if (force) p.poolService.cache = null;
+      const [pool, helpedEntries, retiredCount] = await Promise.all([p.poolService.walk(), readHelpedEntries(p), readRetiredCount(p)]);
+      if (seq !== this.seq) return;
+      const notes = p.scheduler.enabled ? await p.scheduler.openNotes(pool).catch(() => null) : null;
+      if (seq !== this.seq) return;
+      this.notes = notes && { ...notes, open: new Set(notes.open), due: new Set(notes.due) };
+      this.retiredCount = retiredCount;
+      const map = auditPool(summarizeMapPool(p, pool, helpedEntries), split(p.settings.boostLinks), Date.now(), p.subjects.list().map((s) => s.name));
+      this.version = this.revision();
+      if (!map.cards.length) {
+        status.setText(t("emptyAll"));
+        button(status, "refresh-cw", "mapRefresh", () => this.loadMap(true));
+        return;
+      }
+      this.map = map;
+      status.remove();
+      this.build(cam, prevUid, xray, alphaMode, follow, solidifyText);
+    } catch (e) {
+      if (!el.isConnected || seq !== this.seq) return;
+      this.cleanup();
+      const msg = el.createDiv({ cls: "cw-map-message", text: t("mapFail", { e: shortErr(e) }) });
+      button(msg, null, "retry", () => this.loadMap(true));
+    }
+  }
+  build(cam = null, prevUid = null, xray = false, alphaMode = false, follow = false, solidifyText = "") {
+    const el = this.contentEl, p = this.plugin;
+    this.byUid = /* @__PURE__ */ new Map();
+    this.byNoteKey = /* @__PURE__ */ new Map();
+    for (const c of this.map.cards) {
+      this.byUid.set(c.uid, c);
+      if (c.noteKey && !this.byNoteKey.has(c.noteKey)) this.byNoteKey.set(c.noteKey, c);
+      if (c.schedKey && !this.byNoteKey.has(c.schedKey)) this.byNoteKey.set(c.schedKey, c);
+    }
+    const head = el.createDiv("cw-map-head");
+    (0, import_obsidian10.setIcon)(head.createSpan(), "map");
+    head.createEl("strong", { text: t("mapTitle") });
+    head.createSpan({ text: t("mapCount", { n: this.map.cards.length - this.map.draftCount }) });
+    this.hud = head.createEl("button", { cls: "cw-map-hud", attr: { "aria-label": t("open") } });
+    this.hud.onclick = () => p.openView(true);
+    this.stats = head.createDiv("cw-map-stats");
+    button(head, "refresh-cw", "mapRefresh", () => this.loadMap(true, { keepCamera: true }));
+    const bar = el.createDiv("cw-map-toolbar");
+    this.search = bar.createEl("input", { type: "search", placeholder: t("mapFind"), attr: { "aria-label": t("mapFind") } });
+    this.search.oninput = () => this.apply();
+    this.area = bar.createEl("select", { attr: { "aria-label": t("mapAreas") } });
+    this.area.createEl("option", { text: t("mapAreas"), value: "" });
+    const curatedCount = this.map.cards.filter((c) => c.subject).length;
+    if (curatedCount > 0 && curatedCount < this.map.cards.length) {
+      this.area.createEl("option", { text: t("mapCurated") + " · " + curatedCount, value: "__subjects__" });
+    }
+    for (const d of this.map.districts) this.area.createEl("option", { text: d.name + " · " + d.count, value: d.name });
+    this.type = bar.createEl("select", { attr: { "aria-label": t("mapTypes") } });
+    this.type.onchange = () => this.apply();
+    this.area.onchange = () => {
+      this.apply({ keepView: true });
+      const val = this.area.value, d = val && val !== "__subjects__" ? this.map.districts.find((x) => x.name === val) : null;
+      if (val === "__subjects__") this.canvas?.focusBounds(this.map.districts.filter((x) => x.cards.some((c) => c.subject)));
+      else if (d) this.canvas?.focusDistrict(d, false);
+      else this.canvas?.reset();
+    };
+    this.position = bar.createSpan({ cls: "cw-map-pos" });
+    this.walkBtn = button(bar, null, "mapWalkScope", () => this.walkCurrentScope(), "cw-map-btn cw-map-walk-btn");
+    this.clearBtn = button(bar, "x", "mapClear", () => {
+      this.search.value = this.area.value = this.type.value = "";
+      this.apply({ keepView: true });
+      if (this.canvas) {
+        this.canvas.focusedDistrict = null;
+        this.canvas.reset();
+      }
+    });
+    const body = el.createDiv("cw-map-body"), scene = body.createDiv("cw-map-scene");
+    const cv = this.canvas = new PoolMapCanvas(scene, (c) => this.inspect(c), null, (d) => this.onDistrictFocus(d));
+    cv.map = this.map;
+    cv.playMode = p.isPlayMode();
+    cv.xray = xray;
+    cv.alphaMode = alphaMode;
+    cv.follow = follow;
+    cv.onFollowChange = (on) => this.followBtn?.setAttribute("aria-pressed", String(!!on));
+    cv.onEmptyClick = (name) => {
+      this.empty.hidden = false;
+      new import_obsidian10.Notice(t("mapEmptySlot") + " · " + name);
+    };
+    if (cam) cv.restoreCamera(cam);
+    this.seedTrail();
+    const legend = scene.createDiv("cw-map-legend");
+    legend.createSpan({ text: t(p.scheduler.isLocal() ? "mapHeight" : "mapLocal") });
+    this.assetsEl = legend.createSpan();
+    this.updateLegend();
+    if (this.map.draftCount) {
+      const dBtn = legend.createEl("button", { cls: "cw-map-btn", text: t("mapDraft", { n: this.map.draftCount }) });
+      dBtn.onclick = () => {
+        this.type.value = this.type.value === "inbox_draft" ? "" : "inbox_draft";
+        this.apply();
+      };
+    }
+    if (!p.mobile && p.scheduler.isLocal() && this.map.legacyCount > 0) {
+      const imp = legend.createEl("button", {
+        cls: "cw-map-btn cw-map-anki-btn",
+        text: t("mapImportAnki") + ` (${this.map.legacyCount})`
+      });
+      imp.onclick = () => runImportAnki(this);
+    }
+    this.empty = scene.createDiv("cw-map-empty");
+    this.empty.hidden = true;
+    const tools = scene.createDiv("cw-map-tools");
+    tools.createSpan({ text: t(p.mobile ? "mapTouch" : "mapHelp") });
+    this.alphaBtn = modeButton(tools, "sparkles", "mapAlphaView", "mapAlphaShort", () => (cv.invalidate(), cv.alphaMode = !cv.alphaMode));
+    this.alphaBtn.setAttribute("aria-pressed", String(cv.alphaMode));
+    this.xrayBtn = modeButton(tools, "layers", "mapXray", "mapXrayShort", () => {
+      cv.xray = !cv.xray;
+      if (cv.xray && !this.map.tutoredCount) new import_obsidian10.Notice(t("mapXrayEmpty"));
+      cv.invalidate();
+      return cv.xray;
+    });
+    this.xrayBtn.setAttribute("aria-pressed", String(cv.xray));
+    this.followBtn = modeButton(tools, "navigation", "mapFollow", "mapFollowShort", () => {
+      cv.follow = !cv.follow;
+      if (cv.follow) cv.focusCardClose(this.inspected || cv.activeWalk);
+      return cv.follow;
+    });
+    this.followBtn.setAttribute("aria-pressed", String(cv.follow));
+    button(tools, "minus", "mapZoomOut", () => cv.magnify(0.8));
+    button(tools, "plus", "mapZoomIn", () => cv.magnify(1.25));
+    button(tools, "scan", "mapReset", () => cv.reset());
+    button(tools, "locate-fixed", "mapCenter", () => {
+      const target = this.inspected || cv.activeWalk;
+      if (!target) return;
+      if (cv.zoom < 2.2) cv.focusCardClose(target);
+      else cv.focus(target);
+    });
+    this.guideBtn = button(tools, "help-circle", "mapGuide", () => this.toggleGuide());
+    this.guideBtn.setAttribute("aria-pressed", "false");
+    this.inspectorEl = scene.createDiv("cw-map-inspector");
+    this.inspectorEl.hidden = true;
+    this.guideEl = scene.createDiv("cw-map-guide");
+    this.guideEl.hidden = true;
+    this.updateStats();
+    this.apply({ keepView: true });
+    const walkView = p.views()[0], st = walkView?.selected?.cwState?.st;
+    if (st?.it) this.onWalkEvent({ type: "select", it: st.it, st, flow: walkView.flow }, { initial: true });
+    if (solidifyText) {
+      const headLine = solidifyText.split("\n")[0].trim();
+      const hit = this.map.cards.find((x) => !x.draft && x.it.text.trim().startsWith(headLine));
+      if (hit) {
+        if (p.settings.fxAnim && !reducedMotion()) cv.addPulse({ card: hit, kind: "solidify", from: 0, label: t("promoteFloat") });
+        cv.focus(hit, false);
+      }
+    }
+    if (prevUid && this.byUid.has(prevUid)) this.inspect(this.byUid.get(prevUid));
+    this.updateHud();
+  }
+  seedTrail() {
+    const p = this.plugin, cv = this.canvas;
+    if (!cv || !p.scheduler.isLocal()) return;
+    const today = p.tracker.businessDay();
+    for (const row of p.scheduler.local.state.revlog || []) {
+      if (!Array.isArray(row) || row.length < 2 || p.tracker.businessDay(row[0]) !== today) continue;
+      const cid = String(row[1] || ""), idx = cid.lastIndexOf(":");
+      const c = this.byNoteKey?.get(idx > 0 ? cid.slice(0, idx) : cid);
+      if (c && cv.trail.at(-1) !== c) cv.trail.push(c);
+    }
+  }
+  resolveCard(it) {
+    if (!it) return null;
+    return this.byUid?.get(`${it.file.path}#${it.line}`) || this.byNoteKey?.get(this.plugin.scheduler.noteKey(it)) || null;
+  }
+  toggleGuide(force = this.guideEl?.hidden) {
+    if (!this.guideEl) return;
+    const open = Boolean(force);
+    this.guideEl.hidden = !open;
+    this.guideBtn?.setAttribute("aria-pressed", String(open));
+    if (open) {
+      if (this.inspected) this.inspect(null);
+      renderMapGuide(this.guideEl, () => this.toggleGuide(false));
+    }
+  }
+  inspect(c) {
+    if (c && this.guideEl && !this.guideEl.hidden) this.toggleGuide(false);
+    this.inspected = c || null;
+    this.inspectFull = false;
+    if (this.canvas) {
+      this.canvas.selected = c || this.canvas.activeWalk || null;
+      this.canvas.invalidate();
+    }
+    renderMapInspector(this, this.inspectorEl, this.inspected);
+  }
+  walkCurrentScope() {
+    if (!this.matches?.length) return;
+    const formal = this.matches.filter((c) => !c.draft);
+    if (!formal.length && this.matches[0]?.draft) {
+      this.plugin.walkFromMap({ inboxDraft: this.matches[0].draft });
+      return;
+    }
+    const parts = [
+      this.area.value === "__subjects__" ? t("mapCurated") : this.area.value,
+      this.type.value ? t(categories[this.type.value] || this.type.value) : "",
+      this.search.value.trim()
+    ].filter(Boolean);
+    this.plugin.walkFromMap({ scope: { label: parts.join(" · ") || t("mapTitle"), keys: new Set(formal.map((c) => c.uid)) } });
+  }
+  onDistrictFocus(d) {
+    if (this.area) this.area.value = d ? d.name : "";
+    this.apply({ keepView: true });
+  }
+  updateHud() {
+    if (!this.hud) return;
+    const p = this.plugin, done = p.tracker.goalDone(), goal = p.tracker.goalTarget();
+    const parts = [t(done >= goal ? "goalMet" : "goal", { done, goal })];
+    if (p.isPlayMode() && this.flowCount >= 2) parts.push(`✦ ${this.flowCount}`);
+    if (this.canvas?.trail?.length) parts.push(t("mapTrailCount", { n: this.canvas.trail.length }));
+    this.hud.setText(parts.join(" · "));
+    this.hud.toggleClass("is-met", done >= goal);
+  }
+  updateLegend() {
+    if (!this.assetsEl?.isConnected || !this.map) return;
+    const assets = [
+      this.map.helpedTotal ? `★ ${this.map.helpedTotal}` : "",
+      this.map.tutoredCount ? `↓ ${this.map.tutoredCount}` : "",
+      this.retiredCount ? t("mapRenewed", { n: this.retiredCount }) : ""
+    ].filter(Boolean);
+    this.assetsEl.setText(assets.join(" · "));
+    this.assetsEl.hidden = !assets.length;
+  }
+  updateStats() {
+    const { cards, active, missing, empty, uncategorized } = this.map;
+    this.stats.empty();
+    const tests = {
+      ...Object.fromEntries(Object.keys(categories).map((id) => [id, (c) => c.category === id])),
+      mapMissing: (c) => !c.draft && !c.links.length,
+      mapUnsorted: (c) => !c.draft && c.links.length && !c.subject,
+      "mapDuplicates": (c) => !c.draft && !!c.duplicate,
+      "mapDue": (c) => !c.draft && this.notes?.open.has(this.plugin.scheduler.noteKey(c.it))
+    };
+    this.tests = tests;
+    const counts = Object.fromEntries(Object.keys(tests).map((id) => [id, 0]));
+    for (const c of cards) {
+      for (const [id, fn] of Object.entries(tests)) if (fn(c)) counts[id]++;
+    }
+    const prev = this.type.value;
+    this.type.empty();
+    this.type.createEl("option", { text: t("mapTypes"), value: "" });
+    for (const id of Object.keys(tests)) {
+      this.type.createEl("option", { value: id, text: t(categories[id] || id) + " · " + counts[id] });
+    }
+    this.type.value = prev;
+    const rate = ((p0) => p0 > 0 && p0 < 0.1 ? "<0.1%" : p0.toFixed(1) + "%")(100 * active / Math.max(1, cards.length - (this.map.draftCount || 0)));
+    for (const [key, n, id] of [
+      ["mapRate", active, "active_fsrs"],
+      ["mapMissing", missing, "mapMissing"],
+      ["mapUnsorted", uncategorized, "mapUnsorted"],
+      ["mapEmpty", empty.length]
+    ]) {
+      const b = this.stats.createEl("button", { cls: "cw-map-stat" });
+      b.createEl("b", { text: String(n) + (id === "active_fsrs" ? " · " + rate : "") });
+      b.createSpan({ text: t(key) });
+      if (id) b.dataset.filter = id;
+      b.onclick = () => {
+        if (id) {
+          this.type.value = this.type.value === id ? "" : id;
+          this.apply();
+        } else this.empty.hidden = !this.empty.hidden;
+      };
+    }
+    this.empty.setText(t("mapEmpty") + " · " + (empty.join("、") || "0"));
+  }
+  apply({ keepView = false } = {}) {
+    const q = this.search.value.trim().toLowerCase(), area = this.area.value, test = this.tests[this.type.value];
+    this.matches = this.map.cards.filter((c) => (!area || (area === "__subjects__" ? !!c.subject : c.district === area)) && (!test || test(c)) && (!q || (c._search ?? (c._search = [c.it.text, c.it.file.path, ...c.links].join(" ").toLowerCase())).includes(q)));
+    for (const b of this.stats.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(b.dataset.filter === this.type.value));
+    const cv = this.canvas, hasFilter = !!(q || area || this.type.value);
+    cv.filter = this.matches.length === this.map.cards.length ? null : new Set(this.matches);
+    cv.filteredDistricts = cv.filter ? new Set(this.matches.map((c) => c.districtObj).filter(Boolean)) : null;
+    this.position.setText(this.matches.length + " / " + this.map.cards.length);
+    this.clearBtn.disabled = !hasFilter;
+    this.walkBtn.disabled = this.matches.length === 0;
+    if (!keepView && hasFilter && this.matches.length) cv.focus(this.matches[0], false);
+    cv.invalidate();
+  }
+  onWalkEvent(evt, opts = {}) {
+    if (!this.map || !this.canvas || !evt) return;
+    const p = this.plugin, cv = this.canvas;
+    if (evt.type === "playMode") {
+      cv.playMode = !!evt.on;
+      this.updateHud();
+      cv.invalidate();
+      return;
+    }
+    if (evt.type === "goalMet") {
+      if (p.isPlayMode() && p.settings.fxAnim && !reducedMotion()) {
+        cv.goalCelebrate = { start: cv.win.performance.now() };
+        cv.invalidate();
+      }
+      this.updateHud();
+      return;
+    }
+    if (evt.type === "uncard" || evt.type === "inboxChanged") {
+      this.loadMap(true, { keepCamera: true });
+      return;
+    }
+    if (evt.type === "hint") {
+      cv.hint = evt.ease ?? null;
+      cv.invalidate();
+      return;
+    }
+    if (evt.type === "select") {
+      const passive = opts.initial || evt.reason === "refill" || evt.reason === "reveal";
+      this.flowCount = evt.flow?.count || 0;
+      cv.flowTier = p.isPlayMode() ? flowTier(this.flowCount) : 0;
+      const c2 = evt.it ? this.resolveCard(evt.it) : null;
+      cv.activeWalk = c2;
+      if (!passive && this.inspected) this.inspect(null);
+      else if (!this.inspected) cv.selected = c2;
+      if (c2 && p.scheduler.isLocal() && evt.st?.revealed && !evt.st?.answered && evt.st?.reviewable && evt.st?.card) {
+        const card = evt.st.card, now = Date.now();
+        const grades = p.settings.simpleRating ? [1, 3] : [1, 2, 3, 4];
+        const fsrsOpts = p.scheduler.local.fsrsOpts(now, card.cardId, card.reps, false, card._subject);
+        cv.predictions = Object.fromEntries(grades.map((g) => {
+          const next = reviewCard(card, g, now, fsrsOpts).card;
+          const labelKey = p.settings.simpleRating ? g === 1 ? "simpleAgain" : "simpleGood" : "ease" + g;
+          const ivl = next.q === 2 ? next.ivl || next.s : Math.max(0.01, (next.due - now) / DAY_MS);
+          return [g, { h: pillarHeight(next), ivl, label: t(labelKey) }];
+        }));
+      } else cv.predictions = null;
+      cv.hint = null;
+      if (c2 && !passive) {
+        if (cv.follow) cv.focusCardClose(c2);
+        else cv.focus(c2, false);
+      }
+      this.updateHud();
+      cv.invalidate();
+      return;
+    }
+    const c = evt.it ? this.resolveCard(evt.it) : null;
+    if (!c) return;
+    if (evt.type === "answer") {
+      this.flowCount = evt.flow?.count || 0;
+      cv.flowTier = p.isPlayMode() ? flowTier(this.flowCount) : 0;
+      const oldHeight = c.solid;
+      if (p.scheduler.isLocal() && evt.card?.cardId) {
+        const rawRecs = p.scheduler.local.subCardsOf(c.it).map((sc) => p.scheduler.local.state.cards[sc.cardId]);
+        if (rawRecs.some((r) => r?.reps)) {
+          applyCardMetrics(c, rawRecs, Date.now());
+          recomputeMapStats(this.map);
+          this.version = this.revision();
+        }
+      }
+      const key = p.scheduler.noteKey(c.it);
+      this.notes?.open.delete(key);
+      this.notes?.due.delete(key);
+      cv.predictions = cv.hint = null;
+      if (cv.trail.at(-1) !== c) cv.trail.push(c);
+      if (p.settings.fxAnim && !reducedMotion()) {
+        if (p.isPlayMode() && evt.stageHit?.major) cv.addPulse({ card: c, kind: "milestone", from: oldHeight, label: `${stageLabel(evt.stageHit.from.id)} → ${stageLabel(evt.stageHit.to.id)}` });
+        else if (p.isPlayMode() && (evt.rescued || evt.ghostCleared)) cv.addPulse({ card: c, kind: "rescue", from: oldHeight, label: t(evt.ghostCleared ? "ghostClearedFloat" : "rescuedFloat") });
+        else cv.addPulse({ card: c, kind: evt.ease >= 3 ? "grow" : "checkin", from: oldHeight });
+      }
+      this.updateLegend?.();
+      this.updateStats();
+      this.apply({ keepView: true });
+      this.updateHud();
+    } else if (evt.type === "burn") {
+      const key = p.scheduler.noteKey(c.it);
+      if (evt.undone) {
+        if (p.scheduler.isLocal()) applyCardMetrics(c, p.scheduler.local.subCardsOf(c.it).map((sc) => p.scheduler.local.state.cards[sc.cardId]), Date.now());
+        else {
+          c.burned = false;
+          c.stage = c.record?.reps > 0 ? stageOf(c.record.ivl || c.record.s, 2).id : 0;
+          c.shortTerm = c.height > PILLAR_BASE_HEIGHT && ((c.record?.s || 0) < 7 || (c.record?.reps || 0) <= 2);
+        }
+        this.notes?.open.add(key);
+      } else {
+        c.burned = true;
+        c.shortTerm = false;
+        c.stage = 4;
+        this.notes?.open.delete(key);
+        this.notes?.due.delete(key);
+        if (p.settings.fxAnim && !reducedMotion()) cv.addPulse({ card: c, kind: "burn", label: t("burnFloat") });
+      }
+      recomputeMapStats(this.map);
+      this.version = this.revision();
+      this.updateStats();
+      this.apply({ keepView: true });
+      this.updateHud();
+    } else if (evt.type === "helped") {
+      c.helped = Math.max(0, (c.helped || 0) + (evt.delta || 1));
+      recomputeMapStats(this.map);
+      this.version = this.revision();
+      this.updateLegend?.();
+      this.updateStats();
+      this.apply({ keepView: true });
+      if ((evt.delta || 1) > 0 && p.settings.fxAnim && !reducedMotion()) cv.addPulse({ card: c, kind: "star", label: "★" });
+    } else if (evt.type === "tutor") {
+      const oldDepth = c.depth || 0;
+      c.tutorCount = Math.max(0, Number(evt.count) || 0);
+      c.depth = tutorFoundationDepth(c.tutorCount);
+      recomputeMapStats(this.map);
+      this.version = this.revision();
+      this.updateLegend?.();
+      this.updateStats();
+      if ((evt.delta ?? 1) > 0 && p.settings.fxAnim && !reducedMotion()) {
+        cv.addPulse({ card: c, kind: "dig", fromDepth: oldDepth, label: t("mapTutorDepth", { n: c.tutorCount }) });
+        if (cv.follow) cv.focusCardClose(c);
+        else cv.focus(c, false);
+      }
+    }
+    if (this.inspected === c) renderMapInspector(this, this.inspectorEl, c);
+    cv.invalidate();
+  }
+};
+
+// src/view.js
+var import_obsidian18 = require("obsidian");
+
+// src/focus.js
+var import_obsidian11 = require("obsidian");
 var FocusController = class {
   constructor(view) {
     this.view = view;
@@ -7334,7 +10188,7 @@ var FocusController = class {
     const sel = v.selected?.isConnected && v.selected.matches(LIVE_SEL) ? v.selected : null;
     const c = sel || v.contentEl.querySelector(LIVE_SEL);
     if (!c) {
-      new import_obsidian8.Notice(t("noFocus"));
+      new import_obsidian11.Notice(t("noFocus"));
       return;
     }
     if (this.focused && c.hasClass("is-focus")) return;
@@ -7547,7 +10401,7 @@ var GamepadController = class {
 };
 
 // src/sync-panel.js
-var import_obsidian9 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 function renderSync(view) {
   const el = view.syncEl;
   if (!el?.isConnected) return;
@@ -7601,7 +10455,7 @@ function renderSyncDetail(view, box) {
   const step = (st, label, done, warn) => st.createSpan({ cls: "cw-stage" + (done ? " is-done" : "") + (warn ? " is-bad" : ""), text: label });
   for (const x of list.slice(0, 30)) {
     const row = box.createDiv({ cls: "cw-ans" }), stage = x.state;
-    row.createSpan({ cls: "cw-ans-at", text: (0, import_obsidian9.moment)(x.at).format("HH:mm") });
+    row.createSpan({ cls: "cw-ans-at", text: (0, import_obsidian12.moment)(x.at).format("HH:mm") });
     row.createSpan({ cls: `cw-ans-ease is-${x.ease}`, text: t("ease" + x.ease) });
     row.createSpan({ cls: "cw-ans-dev", text: p.sync.devName(x.dev) });
     const st = row.createSpan({ cls: "cw-stages" });
@@ -7619,363 +10473,18 @@ function renderSyncDetail(view, box) {
 }
 
 // src/harvest-view.js
+var import_obsidian15 = require("obsidian");
+
+// src/inbox-tools.js
 var import_obsidian13 = require("obsidian");
-
-// src/inbox-tools.js
-var import_obsidian11 = require("obsidian");
-
-// src/ui-shared.js
-var import_obsidian10 = require("obsidian");
-var UNDO_TTL_MS = 30 * 1e3;
-var UNDO_STACK_MAX = 10;
-var undoStack = [];
-function pruneUndoStack(now = Date.now()) {
-  for (let i = undoStack.length - 1; i >= 0; i--) {
-    if (now - undoStack[i].at > UNDO_TTL_MS) undoStack.splice(i, 1);
-  }
-}
-async function triggerLastUndo() {
-  pruneUndoStack();
-  const entry = undoStack.pop();
-  return entry ? entry.run() : false;
-}
-function undoNotice(msg, undoFn) {
-  if (!undoFn) {
-    new import_obsidian10.Notice(msg);
-    return;
-  }
-  let used = false;
-  const entry = {
-    at: Date.now(),
-    run: async () => {
-      if (used) return false;
-      used = true;
-      const idx = undoStack.indexOf(entry);
-      if (idx >= 0) undoStack.splice(idx, 1);
-      const ok = await undoFn();
-      new import_obsidian10.Notice(t(ok ? "undone" : "cantUndo"));
-      return !!ok;
-    }
-  };
-  pruneUndoStack(entry.at);
-  if (undoStack.length >= UNDO_STACK_MAX) undoStack.shift();
-  undoStack.push(entry);
-  new import_obsidian10.Notice(createFragment((f) => {
-    f.appendText(msg);
-    f.createEl("button", { text: t("undo") }).onclick = () => entry.run();
-  }), 1e4);
-}
-function exitTriageRow(view, rowEl, selector = ".cw-harvest-item, .cw-triage-card") {
-  if (!rowEl?.isConnected) {
-    view.render();
-    return;
-  }
-  const live = [...view.contentEl.querySelectorAll(selector)].filter((el) => !el.hasClass("is-leaving"));
-  const idx = live.indexOf(rowEl);
-  const next = live[idx + 1] || live[idx - 1] || null;
-  view._wantSelectIdx = Math.max(0, idx < live.length - 1 ? idx : idx - 1);
-  if (next && view.selected === rowEl) view.select(next, true);
-  collapseCard(rowEl, () => {
-    rowEl.remove();
-    if (!view.contentEl?.isConnected) return;
-    if (!view.contentEl.querySelector(".is-leaving")) view.render();
-  });
-}
-function restoreTriageSelection(view, scopeEl, selector) {
-  const items = [...scopeEl.querySelectorAll(selector)].filter((el) => !el.hasClass("is-leaving"));
-  if (!items.length || view.selected?.isConnected) return;
-  const hasIdx = Number.isInteger(view._wantSelectIdx);
-  const idx = hasIdx ? Math.min(Math.max(0, view._wantSelectIdx), items.length - 1) : 0;
-  view._wantSelectIdx = null;
-  view.select(items[idx], hasIdx && idx > 0);
-}
-function bindDraftKeys(ta, { onSubmit, onCancel } = {}) {
-  if (!ta) return;
-  ta.addEventListener("keydown", (evt) => {
-    if ((evt.metaKey || evt.ctrlKey) && evt.key === "Enter" && !evt.isComposing) {
-      evt.preventDefault();
-      evt.stopPropagation();
-      onSubmit?.();
-    } else if (evt.key === "Escape" && !evt.isComposing) {
-      evt.preventDefault();
-      evt.stopPropagation();
-      onCancel?.();
-    }
-  });
-}
-function springClick(btn) {
-  if (!btn || btn.disabled) return false;
-  if (!reducedMotion()) {
-    btn.animate?.([
-      { transform: "scale(.9)" },
-      { transform: "scale(1.05)", offset: 0.62 },
-      { transform: "none" }
-    ], { duration: 150, easing: GLIDE_EASE });
-  }
-  btn.click();
-  return true;
-}
-function handleViewKey(view, evt, ViewClass) {
-  if (view.app.workspace.getActiveViewOfType(ViewClass) !== view || evt.metaKey || evt.ctrlKey || evt.altKey || evt.isComposing) return;
-  if (typeof evt.target?.closest === "function" && evt.target.closest("input, textarea, select, [contenteditable='true']")) return;
-  if (evt.key === "z" || evt.key === "Z") {
-    pruneUndoStack();
-    if (undoStack.length) {
-      evt.preventDefault();
-      triggerLastUndo();
-      return;
-    }
-  }
-  if (view.activeMode === "tutor") {
-    const act = mapTutorKey(evt.key);
-    if (!act) return;
-    const rows = [...view.contentEl.querySelectorAll(".cw-tutor-row:not(.is-leaving)")];
-    if (!rows.length) return;
-    const cur = view.selected?.isConnected && view.selected.hasClass("cw-tutor-row") ? view.selected : rows[0];
-    if (act.type === "nav") {
-      evt.preventDefault();
-      const i = rows.indexOf(cur), to = rows[Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + act.dir))];
-      view.select(to, true);
-      return;
-    }
-    const btn2 = cur.querySelector(`button[data-action="${act.type}"]`);
-    if (btn2 && !btn2.disabled) {
-      evt.preventDefault();
-      view.select(cur, true);
-      springClick(btn2);
-    }
-    return;
-  }
-  if (view.activeMode === "inbox") {
-    const act = mapInboxKey(evt.key);
-    if (!act) return;
-    const cards = [...view.contentEl.querySelectorAll(".cw-harvest-item:not(.is-leaving), .cw-triage-card:not(.is-leaving)")];
-    if (!cards.length) return;
-    const cur = view.selected?.isConnected && cards.includes(view.selected) ? view.selected : cards[0];
-    if (act.type === "nav") {
-      evt.preventDefault();
-      const i = cards.indexOf(cur), to = cards[Math.max(0, Math.min(cards.length - 1, (i < 0 ? 0 : i) + act.dir))];
-      view.select(to, true);
-      return;
-    }
-    const btn2 = act.type === "promoteNow" ? cur.querySelector('button[data-action="promoteNow"]') || cur.querySelector('button[data-action="promote"]') : cur.querySelector(`button[data-action="${act.type}"]`);
-    if (btn2 && !btn2.disabled) {
-      evt.preventDefault();
-      view.select(cur, true);
-      springClick(btn2);
-    }
-    return;
-  }
-  if (evt.key === "ArrowDown" || evt.key === "ArrowUp") {
-    if (!view.contentEl.querySelector(LIVE_SEL)) return;
-    evt.preventDefault();
-    view.stepCard(evt.key === "ArrowDown" ? 1 : -1);
-    return;
-  }
-  const c = view.selected?.isConnected && view.selected.matches(LIVE_SEL) ? view.selected : null;
-  if (!c) return;
-  if ((evt.key === "c" || evt.key === "C") && c.cwState?.cycleCrumb) {
-    if (c.cwState.cycleCrumb()) evt.preventDefault();
-    return;
-  }
-  let btn = null;
-  if (evt.key === " ") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3");
-  else if (evt.key === "Enter") btn = !c.querySelector(".cw-reveal") ? c.querySelector(".cw-ease.is-3") : null;
-  else if (evt.key === "t" || evt.key === "T") btn = c.querySelector(".cw-tutor-btn");
-  else if (evt.key === "s" || evt.key === "S") btn = c.querySelector(".cw-star-btn");
-  else if (/^[1-4]$/.test(evt.key)) {
-    const k = view.plugin.settings.simpleRating && evt.key === "2" ? "3" : evt.key;
-    btn = c.querySelector(`.cw-ease.is-${k}`);
-  }
-  if (evt.key === " " || btn) evt.preventDefault();
-  springClick(btn);
-}
-async function copyTutorPrompt(text) {
-  try {
-    if (!window.navigator?.clipboard?.writeText) throw new Error("clipboard unavailable");
-    await window.navigator.clipboard.writeText(text);
-    new import_obsidian10.Notice(t("tutorCopied"));
-    return true;
-  } catch (e) {
-    new import_obsidian10.Notice(t("tutorCopyFail", { e: e?.message || e }));
-    return false;
-  }
-}
-function getTutorDelegator(plugin) {
-  const ad = !plugin.mobile && plugin.app.plugins?.plugins?.["agent-deck"];
-  return typeof ad?.api?.delegate === "function" ? ad.api.delegate : null;
-}
-async function dispatchToTutor(view, item, promptText) {
-  const delegate = getTutorDelegator(view.plugin);
-  if (!delegate) return copyTutorPrompt(promptText);
-  try {
-    await delegate({ file: item.file, line: item.line, newSession: true, promptSuffix: promptText, explicitVault: true });
-    new import_obsidian10.Notice(t("tutorDispatched"));
-    return true;
-  } catch (e) {
-    let copied = false;
-    try {
-      if (window.navigator?.clipboard?.writeText) {
-        await window.navigator.clipboard.writeText(promptText);
-        copied = true;
-      }
-    } catch {
-    }
-    new import_obsidian10.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
-    return copied;
-  }
-}
-function buildCardTutorPrompt(it, reason) {
-  const ctx = (it.ctx || []).map((x) => x.text).join(" › ");
-  const pathLoc = `${it.file.path}#L${it.line + 1}`;
-  return formatTutorPrompt(t("tutorPrompt"), {
-    typeOrTutor: it.type || (it.kind === "card" ? t("kCard") : t("kCloze")),
-    contextOrSrc: ctx ? `${pathLoc} (${ctx})` : pathLoc,
-    text: cardMd(it.text),
-    reason: reason || t("tutorManual")
-  });
-}
-function bindInternalLinks(app, el, sourcePath) {
-  el.addEventListener("click", (evt) => {
-    const a = evt.target.closest("a.internal-link");
-    if (!a) {
-      if (evt.target.closest("a, img")) evt.stopPropagation();
-      return;
-    }
-    evt.preventDefault();
-    evt.stopPropagation();
-    app.workspace.openLinkText(a.getAttribute("data-href") || a.getAttribute("href"), sourcePath, import_obsidian10.Keymap.isModEvent(evt));
-  });
-}
-function formatSrcLabel(src) {
-  const ref = parseSrcRef(src);
-  if (!ref) return String(src || "");
-  if (ref.kind === "session") {
-    const shortSid = ref.sid.length > 10 ? ref.sid.slice(0, 8) : ref.sid;
-    return `${ref.client} · ${shortSid}${ref.loc ? `#${ref.loc}` : ""}`;
-  }
-  const base = ref.path.split("/").pop().replace(/\.md$/i, "");
-  if (ref.blockId) return `${base}#^${ref.blockId}`;
-  if (ref.line != null) return `${base}#L${ref.line + 1}`;
-  return base || ref.raw;
-}
-async function openMetaSrc(app, src, fallbackFile, fallbackLine = 0, evt = null) {
-  const ref = parseSrcRef(src);
-  if (!ref) {
-    if (fallbackFile) await openAt(app, fallbackFile, fallbackLine, evt);
-    return;
-  }
-  if (ref.kind === "session") {
-    const ad = typeof window !== "undefined" ? app?.plugins?.plugins?.["agent-deck"] : null;
-    if (ad?.api?.openSession && ref.sid && ref.sid !== "history" && ref.sid !== "side") {
-      const agent = ref.client === "agy" ? "antigravity" : ref.client;
-      try {
-        await ad.api.openSession(agent, ref.sid);
-      } catch {
-      }
-    }
-    try {
-      await window.navigator?.clipboard?.writeText(ref.raw);
-    } catch {
-    }
-    new import_obsidian10.Notice(t("srcCopied", { s: ref.raw }));
-    return;
-  }
-  const f = app.vault.getAbstractFileByPath(ref.path);
-  if (!f) {
-    new import_obsidian10.Notice(t("srcMissing", { s: ref.path }));
-    return;
-  }
-  let line = ref.line ?? 0;
-  if (ref.blockId) {
-    const hit = app.metadataCache.getFileCache(f)?.blocks?.[ref.blockId]?.position?.start?.line;
-    if (hit != null) line = hit;
-    else new import_obsidian10.Notice(t("srcFallback"));
-  }
-  await openAt(app, f, line, evt);
-}
-function renderSrcLink(view, wrap, item) {
-  const src = item.meta?.src;
-  if (!src) return;
-  const a = wrap.createEl("button", { cls: "cw-src-link", text: formatSrcLabel(src), attr: { "aria-label": src, title: src } });
-  a.onclick = (evt) => {
-    evt.stopPropagation();
-    openMetaSrc(view.app, src, item.file, item.line, evt);
-  };
-}
-function renderChipRow(parent, cls, chips, onSelect) {
-  const row = parent.createDiv({ cls });
-  for (const ch of chips) {
-    const b = row.createEl("button", { cls: "cw-subject" + (ch.active ? " is-active" : "") + (ch.paused ? " is-paused" : "") });
-    b.createSpan({ text: ch.paused ? `⏸ ${ch.label}` : ch.label });
-    b.createSpan({ cls: "cw-subject-n", text: String(ch.count) });
-    b.onclick = () => onSelect(ch.val);
-  }
-  return row;
-}
-function renderPacingSlot(view, sec, pool, stale) {
-  const p = view.plugin, slot = sec.createDiv();
-  p.scheduler.recentAddedCount(pool).then((cnt) => {
-    if (stale() || !slot.isConnected || cnt == null) return;
-    const goal = p.tracker.goalTarget();
-    if (cnt / 14 * 8 > goal) slot.createDiv({ cls: "cw-pacing-hint", text: t("pacingHint", { c: cnt, g: goal }) });
-  });
-}
-function renderSubjectChips(view, sec, { subs, mode, paused, pool, since, canDraw }) {
-  const p = view.plugin, inRange = allCards(pool).filter((it) => !it.lang && it.at >= since && canDraw(it));
-  const count = {};
-  let activeTotal = 0;
-  for (const it of inRange) {
-    const k = p.subjects.of(it);
-    count[k] = (count[k] || 0) + 1;
-    if (!paused.has(k)) activeTotal++;
-  }
-  const chips = [{ val: "main", label: t("all"), count: activeTotal, active: mode === "main", paused: false }];
-  for (const name of [...subs.map((x) => x.name), t("other")]) {
-    const m = "s:" + name, k = count[name] || 0;
-    if (k || m === mode) chips.push({ val: m, label: name, count: k, active: m === mode, paused: paused.has(name) });
-  }
-  renderChipRow(sec, "cw-subjects", chips, (m) => {
-    p.local.walkMode = m;
-    p.saveLocal();
-    view.render();
-  });
-}
-function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since, subj, canDraw }) {
-  if (!typeRules.length) return;
-  const p = view.plugin, list = allCards(pool).filter((it) => !it.lang && it.at >= since && (!subj || p.subjects.of(it) === subj) && canDraw(it));
-  const counts = {};
-  for (const it of list) if (it.type) counts[it.type] = (counts[it.type] || 0) + 1;
-  const chips = [{ val: "", label: t("all"), count: list.length, active: typeFilter === "", paused: false }];
-  for (const r of typeRules) {
-    const k = counts[r.name] || 0;
-    if (k || typeFilter === r.name) chips.push({ val: r.name, label: r.name, count: k, active: typeFilter === r.name, paused: false });
-  }
-  renderChipRow(sec, "cw-subjects cw-types", chips, (val) => {
-    p.local.walkType = val;
-    p.saveLocal();
-    view.render();
-  });
-}
-
-// src/inbox-tools.js
 async function queueWalkCard(view, it, reason) {
   const p = view.plugin;
   const res = await queueTutorItem(p, { text: it.text, src: `${it.file.path}#L${it.line + 1}`, reason, todayIso: p.tracker.businessDay() });
   if (!res.ok) {
-    new import_obsidian11.Notice(t(res.reason, { p: res.targetPath || "" }));
+    new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
     return false;
   }
-  p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-  for (const v of p.views()) v.updateGoal();
-  undoNotice(t("queuedTutorMsg"), async () => {
-    const ok = await res.undo();
-    if (ok) {
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-      for (const v of p.views()) v.updateGoal();
-    }
-    return ok;
-  });
+  commitWithUndo(p, { field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo });
   return true;
 }
 async function triggerMarkHelped(view, it, cardEl, anchorEl, { badgeEl = null, onChanged = null } = {}) {
@@ -7984,22 +10493,22 @@ async function triggerMarkHelped(view, it, cardEl, anchorEl, { badgeEl = null, o
   if (!res.ok) return false;
   await onChanged?.();
   recordSessionHelped(view.recap, 1);
-  p.recordDayPlay((dp) => recordDayCount(dp, "helped", 1));
-  for (const v of p.views()) v.updateGoal();
+  p.emitMap?.({ type: "helped", it, delta: 1 });
   playTriageFx(view, anchorEl || cardEl, "star");
   if (p.isPlayMode()) {
     if (cardEl) flashCardSweep(cardEl);
     if (badgeEl) FX.pulsePill(badgeEl);
   }
-  undoNotice(t("markedHelpedMsg"), async () => {
-    const ok = await res.undo();
-    if (ok) {
+  commitWithUndo(p, {
+    field: "helped",
+    msg: t("markedHelpedMsg"),
+    undo: res.undo,
+    onUndo: async (ok) => {
+      if (!ok) return;
       await onChanged?.();
       recordSessionHelped(view.recap, -1);
-      p.recordDayPlay((dp) => recordDayCount(dp, "helped", -1));
-      for (const v of p.views()) v.updateGoal();
+      p.emitMap?.({ type: "helped", it, delta: -1 });
     }
-    return ok;
   });
   return true;
 }
@@ -8036,20 +10545,11 @@ function renderLeechBar(view, cardEl, st, onUncard) {
       try {
         const res = await p.scheduler.suspendCard(st.card.cardId);
         if (!p.scheduler.isLocal()) p.sync.snapSoon();
-        p.recordDayPlay((dp) => recordDayCount(dp, "pruned", 1));
         tryResolveLeech(view, cardEl, st, r);
-        for (const v of p.views()) v.updateGoal();
-        undoNotice(t("suspendedOne"), async () => {
-          const ok = await res.undo();
-          if (ok) {
-            p.recordDayPlay((dp) => recordDayCount(dp, "pruned", -1));
-            for (const v of p.views()) v.updateGoal();
-          }
-          return ok;
-        });
+        commitWithUndo(p, { field: "pruned", msg: t("suspendedOne"), undo: res.undo });
         st.done?.();
       } catch (e) {
-        new import_obsidian11.Notice(t("notRecorded", { e: e.message || e }));
+        new import_obsidian13.Notice(t("notRecorded", { e: e.message || e }));
       }
     };
   }
@@ -8063,16 +10563,16 @@ function addToMergeBasket(view, it) {
   const basket = view._mergeCards || (view._mergeCards = []);
   const uid = `${it.file.path}#L${it.line}`;
   if (basket.some((x) => `${x.file.path}#L${x.line}` === uid)) {
-    new import_obsidian11.Notice(t("mergeBasketDup"));
+    new import_obsidian13.Notice(t("mergeBasketDup"));
     return;
   }
   if (basket.length >= MERGE_BASKET_MAX) {
-    new import_obsidian11.Notice(t("mergeBasketFull"));
+    new import_obsidian13.Notice(t("mergeBasketFull"));
     return;
   }
   basket.push(it);
   view._mergeMode = true;
-  new import_obsidian11.Notice(t("mergeAddedMsg"));
+  new import_obsidian13.Notice(t("mergeAddedMsg"));
 }
 function renderInboxQuickAdd(view, sec, todayIso) {
   const p = view.plugin, wrap = sec.createDiv({ cls: "cw-inbox-add" });
@@ -8113,37 +10613,26 @@ ${a}`);
       key = deltaKey(`manual
 ${today}
 ${raw}`);
-      const arrow = splitBeliefArrow(raw);
-      if (arrow) {
-        draft = buildBeliefTemplate(arrow.before, arrow.after, { coolIso: today, key, reasonLabel, langCode: lc });
-      } else {
-        const isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(raw);
-        const cls = classifyQuestion(raw, { mode: "journal", customRules: getCustomRuleSet(p.settings) });
-        draft = isCard ? normalizeLlmDraft(raw, { src: "", key, seen: 1 }, { coolIso: today, reasonLabel }) : buildTemplateDraft({ text: raw, src: "", key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" }, { coolIso: today, style: "card", reasonLabel });
-      }
+      draft = buildManualInboxDraft(raw, { todayIso: today, key, reasonLabel, settings: p.settings, langCode: lc });
     }
     addBtn.disabled = true;
     const rect = addBtn.getBoundingClientRect();
     try {
       const res = await saveInboxDraft(p, draft, { dateIso: today, key });
       if (!res.ok) {
-        new import_obsidian11.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       beforeInp.value = "";
       afterInp.value = "";
       singleInp.value = "";
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, "draft");
-      undoNotice(t("harvestSaved", { p: res.path }), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: t("harvestSaved", { p: res.path }),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: () => view.render()
       });
       view.render();
     } finally {
@@ -8205,7 +10694,7 @@ function renderPasteExtractBox(view, box, todayIso) {
     aiBtn.onclick = async () => {
       const raw = ta.value.trim();
       if (!raw) {
-        new import_obsidian11.Notice(t("pasteEmpty"));
+        new import_obsidian13.Notice(t("pasteEmpty"));
         return;
       }
       aiBtn.disabled = true;
@@ -8213,13 +10702,13 @@ function renderPasteExtractBox(view, box, todayIso) {
       try {
         const cards = await extractDeepDeltaWithLlm(p, raw, { langCode: lc, coolIso });
         if (!cards.length) {
-          new import_obsidian11.Notice(t("pasteNoHits"));
+          new import_obsidian13.Notice(t("pasteNoHits"));
           return;
         }
         view._pasteAiCards = cards;
         view.render();
       } catch (e) {
-        new import_obsidian11.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian13.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -8233,7 +10722,7 @@ function renderPasteExtractBox(view, box, todayIso) {
   locBtn.onclick = async () => {
     const raw = ta.value.trim();
     if (!raw) {
-      new import_obsidian11.Notice(t("pasteEmpty"));
+      new import_obsidian13.Notice(t("pasteEmpty"));
       return;
     }
     const cands = extractPastedChatCandidates(raw, {
@@ -8244,7 +10733,7 @@ function renderPasteExtractBox(view, box, todayIso) {
       customRules: getCustomRuleSet(p.settings)
     });
     if (!cands.length) {
-      new import_obsidian11.Notice(t("pasteNoHits"));
+      new import_obsidian13.Notice(t("pasteNoHits"));
       return;
     }
     const existingCards = allCards(await p.poolService.walk());
@@ -8254,13 +10743,13 @@ function renderPasteExtractBox(view, box, todayIso) {
     const merged = [...ranked.candidates.filter((c) => !seen.has(c.key)), ...cur];
     view.harvestState = { ...view.harvestState || { startDate: todayIso, endDate: todayIso, days: 1, usedAgentDeck: false, usedBtwFeed: false, stats: {} }, candidates: merged };
     view.harvestOpen = true;
-    new import_obsidian11.Notice(t("pasteFound", { n: ranked.candidates.length }));
+    new import_obsidian13.Notice(t("pasteFound", { n: ranked.candidates.length }));
     view.render();
   };
   acts.createEl("button", { text: t("pasteCopyPromptBtn"), cls: "cw-btn-quiet" }).onclick = () => {
     const raw = ta.value.trim();
     if (!raw) {
-      new import_obsidian11.Notice(t("pasteEmpty"));
+      new import_obsidian13.Notice(t("pasteEmpty"));
       return;
     }
     copyTutorPrompt(buildDeepDeltaPrompt(redactText(raw, 12e3), { langCode: lc, coolIso, inboxFolder }));
@@ -8301,22 +10790,22 @@ ${area.value}`);
         }
       }
       if (!undos.length) {
-        if (lastErr) new import_obsidian11.Notice(t(lastErr, { p: lastPath }));
+        if (lastErr) new import_obsidian13.Notice(t(lastErr, { p: lastPath }));
         return;
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", undos.length));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, "draft");
       view._pasteAiCards = [];
-      undoNotice(t("harvestSaved", { p: targetPath }), async () => {
-        let ok = true;
-        for (const fn of [...undos].reverse()) if (!await fn()) ok = false;
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -undos.length));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
+      commitWithUndo(p, {
+        field: "inboxActed",
+        delta: undos.length,
+        msg: t("harvestSaved", { p: targetPath }),
+        mapEvent: { type: "inboxChanged" },
+        undo: async () => {
+          let ok = true;
+          for (const fn of [...undos].reverse()) if (!await fn()) ok = false;
+          return ok;
+        },
+        onUndo: () => view.render()
       });
       view.render();
     } finally {
@@ -8357,7 +10846,7 @@ function renderMergePanel(view, sec, drafts, todayIso) {
       try {
         ta.value = view._mergePreview = await consolidateWithLlm(p, selBlocks, { langCode: lc, coolIso });
       } catch (e) {
-        new import_obsidian11.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian13.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -8402,7 +10891,7 @@ function renderMergePanel(view, sec, drafts, todayIso) {
 ${ta.value}`);
       const res = direct ? await promoteBlockDirect(p, ta.value, { key, todayIso }) : await saveInboxDraft(p, ta.value, { dateIso: todayIso, key });
       if (!res.ok) {
-        new import_obsidian11.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       undos.push(res.undo);
@@ -8421,22 +10910,22 @@ ${ta.value}`);
           }
         }
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, direct ? "promote" : "draft");
       view._mergeCards = [];
       view._mergeDraftIds?.clear();
       view._mergePreview = "";
       view._mergeMode = false;
-      undoNotice(t("mergeDoneMsg"), async () => {
-        let ok = true;
-        for (const fn of [...undos].reverse()) if (!await fn()) ok = false;
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -undos.length));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
+      commitWithUndo(p, {
+        field: "inboxActed",
+        delta: 1,
+        msg: t("mergeDoneMsg"),
+        mapEvent: { type: "inboxChanged" },
+        undo: async () => {
+          let ok = true;
+          for (const fn of [...undos].reverse()) if (!await fn()) ok = false;
+          return ok;
+        },
+        onUndo: () => view.render()
       });
       view.render();
     } finally {
@@ -8458,7 +10947,7 @@ ${ta.value}`);
 }
 
 // src/tutor-chat.js
-var import_obsidian12 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 function tutorEngineLabel(v) {
   const k = normalizeTutorEngine(v);
   if (k === "agent-deck") return t("tutorEngDeck");
@@ -8487,6 +10976,7 @@ async function openCardTutor(view, cardEl, st, btn, { scenarioCheck = false } = 
     if (btn) btn.disabled = true;
     try {
       if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+        if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
         tryResolveLeech(view, cardEl, st, btn?.getBoundingClientRect?.());
       }
     } finally {
@@ -8532,7 +11022,7 @@ function openTutorQueueChat(view, rowEl, item) {
   toggleInlineTutor(view, rowEl, st, item.meta?.reason || t("tutorLabel"));
 }
 function openWildLapseTutor(view, rowEl, cand, matchedItem) {
-  if (!matchedItem) new import_obsidian12.Notice(t("lapseCardMissing"));
+  if (!matchedItem) new import_obsidian14.Notice(t("lapseCardMissing"));
   const it = matchedItem || { file: { path: cand.src || "Card Inbox" }, line: 0, text: cand.existingCardText || cand.text, kind: "card", type: t("tutorLabel"), ctx: [] };
   const st = rowEl._lapseTutorSt || (rowEl._lapseTutorSt = {
     it,
@@ -8600,7 +11090,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
   head.createSpan({ cls: "cw-tutor-title", text: "Socratic Tutor" });
   const hbtns = head.createSpan({ cls: "cw-tutor-head-btns" });
   const contentBox = drawer.createDiv({ cls: "cw-tutor-body" });
-  const finishTutorAction = async (btnEl, fxKind, mainUndo, msgText, finishQueue = false) => {
+  const finishTutorAction = async (btnEl, fxKind, mainUndo, msgText, finishQueue = false, mapEvent = null) => {
     const rect = btnEl.getBoundingClientRect();
     let qDone = null;
     if (finishQueue && st.isTutorQueue && st.queueItem && !st.queueCompleted) {
@@ -8610,28 +11100,39 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
         st.queueCompleted = true;
       }
     }
-    p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", 1));
-    for (const v of p.views()) v.updateGoal();
+    if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
     playTriageFx(view, rect, fxKind);
-    undoNotice(msgText, async () => {
-      let ok = await mainUndo();
-      if (qDone?.undo) {
-        if (await qDone.undo()) st.queueCompleted = false;
-        else ok = false;
+    commitWithUndo(p, {
+      field: "tutorActed",
+      msg: msgText,
+      mapEvent,
+      undo: async () => {
+        let ok = await mainUndo();
+        if (qDone?.undo) {
+          if (await qDone.undo()) st.queueCompleted = false;
+          else ok = false;
+        }
+        return ok;
+      },
+      onUndo: (ok) => {
+        if (ok && !st.isTutorQueue) bumpTutorDepth(p, st.it, -1);
+        if (qDone) view.render();
       }
-      if (ok) {
-        p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", -1));
-        for (const v of p.views()) v.updateGoal();
-      }
-      if (qDone) view.render();
-      return ok;
     });
     if (qDone && st.rowEl?.isConnected) exitTriageRow(view, st.rowEl, ".cw-tutor-row");
   };
+  const disposeMsgsOwner = () => {
+    if (!st._msgsOwner) return;
+    (view.renderOwner || view).removeChild?.(st._msgsOwner);
+    st._msgsOwner = null;
+  };
+  st._tutorDispose = disposeMsgsOwner;
   const renderBody = () => {
+    disposeMsgsOwner();
     contentBox.empty();
     hbtns.empty();
     const ready = hasTutorCredentials(p.settings);
+    st._msgsOwner = ready ? (view.renderOwner || view).addChild?.(new import_obsidian14.Component()) || view : null;
     if (ready) {
       const jt = hbtns.createEl("button", { text: t("tutorJustTell"), cls: "cw-btn-quiet" });
       jt.onclick = () => sendMessage(t("tutorJustTellPrompt"));
@@ -8640,6 +11141,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
       const dk = hbtns.createEl("button", { text: t("tutorToDeck"), cls: "cw-btn-quiet" });
       dk.onclick = async () => {
         if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+          if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
           tryResolveLeech(view, cardEl, st, dk.getBoundingClientRect());
         }
       };
@@ -8687,6 +11189,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
         const db = acts.createEl("button", { text: t("dispatchTutor") });
         db.onclick = async () => {
           if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+            if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
             tryResolveLeech(view, cardEl, st, db.getBoundingClientRect());
           }
         };
@@ -8700,7 +11203,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
       const bubble = msgsEl.createDiv({ cls: `cw-tutor-msg cw-md markdown-rendered is-${m.role}` });
       if (m.role === "assistant") {
         bindInternalLinks(view.app, bubble, st.it.file.path);
-        import_obsidian12.MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, view);
+        import_obsidian14.MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, st._msgsOwner || view);
         if (hasInbox || !st.isTutorQueue) {
           const detected = extractCardFromReply(m.content);
           const saveBtn = bubble.createEl("button", {
@@ -8738,11 +11241,11 @@ ${baseMd}`);
                 try {
                   const res = await saveInboxDraft(p, ta2.value, { dateIso: today, key: draftKey });
                   if (!res.ok) {
-                    new import_obsidian12.Notice(t(res.reason, { p: res.targetPath || "" }));
+                    new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
                     return;
                   }
                   box.remove();
-                  await finishTutorAction(commitBtn, "draft", res.undo, t("harvestSaved", { p: res.path }), true);
+                  await finishTutorAction(commitBtn, "draft", res.undo, t("harvestSaved", { p: res.path }), true, { type: "inboxChanged" });
                 } finally {
                   setBusy(false);
                 }
@@ -8757,11 +11260,11 @@ ${baseMd}`);
                 try {
                   const res = await promoteBlockDirect(p, ta2.value, { key: draftKey, src, todayIso: today });
                   if (!res.ok) {
-                    new import_obsidian12.Notice(t(res.reason, { p: res.targetPath || "" }));
+                    new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
                     return;
                   }
                   box.remove();
-                  await finishTutorAction(promBtn, "promote", res.undo, t("promotedTo", { p: res.targetPath }), true);
+                  await finishTutorAction(promBtn, "promote", res.undo, t("promotedTo", { p: res.targetPath }), true, { type: "inboxChanged" });
                 } finally {
                   setBusy(false);
                 }
@@ -8776,7 +11279,7 @@ ${baseMd}`);
                   const prevText = st.it.text;
                   const res = await replaceCardBlock(p, st.it, ta2.value);
                   if (!res.ok) {
-                    new import_obsidian12.Notice(t(res.reason, { p: res.targetPath || "" }));
+                    new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
                     return;
                   }
                   st.onReplace?.(res.text);
@@ -8833,11 +11336,13 @@ ${baseMd}`);
     try {
       const apiMsgs = sess.messages.map((m) => ({ role: m.role, content: m.content }));
       const reply = await callTutorLlm(p.settings, buildSystem(view, st), apiMsgs);
+      const lastUser = [...sess.messages].reverse().find((m) => m.role === "user");
       sess.messages.push({ role: "assistant", content: reply });
+      if (!st.isTutorQueue && lastUser && !lastUser.hidden) bumpTutorDepth(p, st.it, 1);
       tryResolveLeech(view, cardEl, st, drawer.getBoundingClientRect());
     } catch (e) {
       sess.error = e?.message || String(e);
-      new import_obsidian12.Notice(t("tutorErr", { e: sess.error }));
+      new import_obsidian14.Notice(t("tutorErr", { e: sess.error }));
     } finally {
       sess.busy = false;
       if (drawer.isConnected) renderBody();
@@ -8893,7 +11398,7 @@ function renderInboxSetupCard(view, sec) {
     view.showInboxSetup = false;
     p.local.walkMode = "inbox";
     p.saveLocal();
-    new import_obsidian13.Notice(t("inboxSetupDone"));
+    new import_obsidian15.Notice(t("inboxSetupDone"));
     await runHarvestNow(view, view.harvestDays || 1);
   };
 }
@@ -8908,7 +11413,7 @@ async function runHarvestNow(view, days = view.harvestDays || 1) {
     if (seq !== view._harvestSeq) return;
     view.harvestState = res;
   } catch (e) {
-    if (seq === view._harvestSeq) new import_obsidian13.Notice(t("notRecorded", { e: e?.message || e }));
+    if (seq === view._harvestSeq) new import_obsidian15.Notice(t("notRecorded", { e: e?.message || e }));
   } finally {
     if (seq === view._harvestSeq) {
       view.harvestBusy = false;
@@ -8963,7 +11468,7 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
       return;
     }
     pendingResetStyle = nextStyle;
-    new import_obsidian13.Notice(t("harvestConfirmReset"));
+    new import_obsidian15.Notice(t("harvestConfirmReset"));
   };
   const refreshControls = () => {
     top.empty();
@@ -8991,7 +11496,7 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
         ta.value = await generateDraftWithLlm(p, cand, { langCode: lang(), coolIso, reasonLabel });
         pendingResetStyle = "";
       } catch (e) {
-        new import_obsidian13.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian15.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -9012,22 +11517,20 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
     try {
       const res = await fn();
       if (!res.ok) {
-        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, fxKind);
       onSaved();
-      undoNotice(fmtMsg(res), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-          if (view.harvestState?.candidates && !view.harvestState.candidates.includes(cand)) view.harvestState.candidates.unshift(cand);
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: fmtMsg(res),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: (ok) => {
+          if (ok && view.harvestState?.candidates && !view.harvestState.candidates.includes(cand)) view.harvestState.candidates.unshift(cand);
+          view.render();
         }
-        view.render();
-        return ok;
       });
       exitTriageRow(view, row);
     } finally {
@@ -9109,22 +11612,20 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       const draft = buildTemplateDraft(cand, { coolIso: todayIso, style: "card", typeTag: cand.suggestedType, reasonLabel });
       const res = await fn(draft);
       if (!res.ok) {
-        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       const idx = dropCand();
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, fxKind);
-      undoNotice(fmtMsg(res), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-          restoreCand(idx);
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: fmtMsg(res),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: (ok) => {
+          if (ok) restoreCand(idx);
+          view.render();
         }
-        view.render();
-        return ok;
       });
       exitRow();
     } finally {
@@ -9139,12 +11640,12 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       nb.onclick = async () => {
         const hit = await findHit();
         if (!hit) {
-          new import_obsidian13.Notice(t("lapseCardMissing"));
+          new import_obsidian15.Notice(t("lapseCardMissing"));
           return;
         }
         const res = await p.scheduler.nudgeNoteDue(hit);
         if (!res.ok) {
-          new import_obsidian13.Notice(t("nudgeAlreadyDue"));
+          new import_obsidian15.Notice(t("nudgeAlreadyDue"));
           return;
         }
         undoNotice(t("nudgedDueMsg"), async () => {
@@ -9178,22 +11679,20 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       const cSend = cand.hasCard && cand.existingCardRef ? { ...cand, src: cand.existingCardRef } : cand;
       const res = await saveTutorCandidate(p, cSend, todayIso, rLabel);
       if (!res.ok) {
-        new import_obsidian13.Notice(t(res.reason));
+        new import_obsidian15.Notice(t(res.reason));
         return;
       }
       const idx = dropCand();
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, "draft");
-      undoNotice(t("movedTutorMsg"), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-          restoreCand(idx);
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: t("movedTutorMsg"),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: (ok) => {
+          if (ok) restoreCand(idx);
+          view.render();
         }
-        view.render();
-        return ok;
       });
       exitRow();
     } finally {
@@ -9207,22 +11706,20 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
     try {
       const res = await dismissCandidate(p, cand, todayIso);
       if (!res.ok) {
-        new import_obsidian13.Notice(t(res.reason));
+        new import_obsidian15.Notice(t(res.reason));
         return;
       }
       const idx = dropCand();
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, "dismiss");
-      undoNotice(t("harvestDismissed"), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-          restoreCand(idx);
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: t("harvestDismissed"),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: (ok) => {
+          if (ok) restoreCand(idx);
+          view.render();
         }
-        view.render();
-        return ok;
       });
       exitRow();
     } finally {
@@ -9306,10 +11803,10 @@ function renderHarvestPanel(view, sec, todayIso) {
         }
         const out = await delegate({ file: anchor.file, line: anchor.line, newSession: true, promptSuffix: batchPrompt, explicitVault: true });
         if (out === false) throw new Error("dispatch cancelled");
-        new import_obsidian13.Notice(t("tutorDispatched"));
+        new import_obsidian15.Notice(t("tutorDispatched"));
       } catch (e) {
         await copyTutorPrompt(batchPrompt);
-        new import_obsidian13.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
+        new import_obsidian15.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
       } finally {
         if (delBtn.isConnected) delBtn.disabled = false;
       }
@@ -9320,7 +11817,7 @@ function renderHarvestPanel(view, sec, todayIso) {
 }
 
 // src/triage-view.js
-var import_obsidian14 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 var BTW_REASON_RE = /\bbtw\b|\/btw/i;
 var INBOX_LIVE_SEL = ".cw-harvest-item, .cw-triage-card";
 var withBusy = (btn, fn) => async (evt) => {
@@ -9334,6 +11831,7 @@ var withBusy = (btn, fn) => async (evt) => {
 };
 function renderInboxCard(view, box, d, todayIso, opts = {}) {
   const p = view.plugin, card = box.createDiv({ cls: "cw-card cw-triage-card" });
+  card.dataset.draftUid = `${d.file.path}#L${d.line}`;
   card.addEventListener("mousedown", () => view.select(card));
   const meta = card.createDiv({ cls: "cw-triage-meta" });
   if (view._mergeMode) {
@@ -9353,18 +11851,15 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
   if (d.type) meta.createSpan({ cls: "cw-type-badge", text: d.type });
   if (!d.hasLink) meta.createSpan({ cls: "cw-muted-tag", text: t("noLinkTag") });
   if (d.meta?.reason) meta.createSpan({ cls: "cw-muted-tag", text: d.meta.reason });
-  const body = card.createDiv({ cls: "cw-text cw-md markdown-rendered" });
-  bindInternalLinks(view.app, body, d.file.path);
-  import_obsidian14.MarkdownRenderer.render(view.app, cardMd(d.text), body, d.file.path, view);
+  renderCardMarkdown(view, card, cardMd(d.text), d.file.path);
   renderSrcLink(view, card, d);
-  const wrapUndo = (res, msg, field = "inboxActed", delta = 1) => undoNotice(msg, async () => {
-    const ok = await res.undo();
-    if (ok && field) {
-      p.recordDayPlay((dp) => recordDayCount(dp, field, -delta));
-      for (const v of p.views()) v.updateGoal();
-    }
-    view.render();
-    return ok;
+  const wrapUndo = (res, msg, field = "inboxActed", delta = 1) => commitWithUndo(p, {
+    field,
+    delta,
+    msg,
+    undo: res.undo,
+    mapEvent: { type: "inboxChanged" },
+    onUndo: () => view.render()
   });
   const exitCard = () => exitTriageRow(view, card, INBOX_LIVE_SEL);
   const actions = card.createDiv({ cls: "cw-actions cw-triage-actions" });
@@ -9373,11 +11868,9 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bProm.getBoundingClientRect();
     const res = await promoteDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
+      new import_obsidian16.Notice(t(res.reason, { p: res.targetPath || "" }));
       return;
     }
-    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-    for (const v of p.views()) v.updateGoal();
     playTriageFx(view, rect, "promote");
     wrapUndo(res, t("promotedTo", { p: res.targetPath }));
     exitCard();
@@ -9387,11 +11880,9 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bDis.getBoundingClientRect();
     const res = await dismissDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian14.Notice(t(res.reason));
+      new import_obsidian16.Notice(t(res.reason));
       return;
     }
-    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-    for (const v of p.views()) v.updateGoal();
     playTriageFx(view, rect, "dismiss");
     wrapUndo(res, t("dismissedMsg"));
     exitCard();
@@ -9401,11 +11892,9 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bTut.getBoundingClientRect();
     const res = await moveDraftToTutor(p, d);
     if (!res.ok) {
-      new import_obsidian14.Notice(t(res.reason));
+      new import_obsidian16.Notice(t(res.reason));
       return;
     }
-    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-    for (const v of p.views()) v.updateGoal();
     playTriageFx(view, rect, "draft");
     wrapUndo(res, t("movedTutorMsg"));
     exitCard();
@@ -9414,11 +11903,9 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
   bDef.onclick = withBusy(bDef, async () => {
     const res = await deferDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian14.Notice(t(res.reason));
+      new import_obsidian16.Notice(t(res.reason));
       return;
     }
-    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-    for (const v of p.views()) v.updateGoal();
     wrapUndo(res, t("deferredTo", { d: res.cool }));
     exitCard();
   });
@@ -9444,7 +11931,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
       try {
         const res = await editDraft(p, d, ta.value);
         if (!res.ok) {
-          new import_obsidian14.Notice(t(res.reason));
+          new import_obsidian16.Notice(t(res.reason));
           return;
         }
         if (res.unchanged) {
@@ -9463,18 +11950,16 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
       try {
         const edRes = await editDraft(p, d, ta.value);
         if (!edRes.ok) {
-          new import_obsidian14.Notice(t(edRes.reason));
+          new import_obsidian16.Notice(t(edRes.reason));
           return;
         }
         const updated = { ...d, text: edRes.text, end: d.line + edRes.text.split("\n").length - 1 };
         const promRes = await promoteDraft(p, updated, todayIso);
         if (!promRes.ok) {
           if (!edRes.unchanged) await edRes.undo();
-          new import_obsidian14.Notice(t(promRes.reason, { p: promRes.targetPath || "" }));
+          new import_obsidian16.Notice(t(promRes.reason, { p: promRes.targetPath || "" }));
           return;
         }
-        p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        for (const v of p.views()) v.updateGoal();
         playTriageFx(view, rect, "promote");
         wrapUndo({
           undo: async () => {
@@ -9495,15 +11980,13 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
   card.addEventListener("contextmenu", (evt) => {
     evt.preventDefault();
     evt.stopPropagation();
-    const menu = new import_obsidian14.Menu();
+    const menu = new import_obsidian16.Menu();
     menu.addItem((i) => i.setTitle(t("keepPlain")).setIcon("eraser").onClick(async () => {
       const res = await keepPlainDraft(p, d);
       if (!res.ok) {
-        new import_obsidian14.Notice(t(res.reason));
+        new import_obsidian16.Notice(t(res.reason));
         return;
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       wrapUndo(res, t("keptPlainMsg"));
       view.render();
     }));
@@ -9520,7 +12003,7 @@ function renderInboxTab(view, sec, pool, todayIso) {
       view.harvestOpen = p._deltaPulse.count > 0;
     } else {
       setTimeout(() => {
-        if (view.activeMode === "inbox" && !view.harvestState && !view.harvestBusy) runHarvestNow(view, 1);
+        if (!p._unloaded && view.contentEl?.isConnected && view.activeMode === "inbox" && !view.harvestState && !view.harvestBusy) runHarvestNow(view, 1);
       }, 0);
     }
   }
@@ -9560,21 +12043,28 @@ function renderInboxTab(view, sec, pool, todayIso) {
       evt.stopPropagation();
       const res = await dismissMany(p, stale, todayIso);
       if (!res.ok) return;
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", res.count || 0));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, disAll, "dismiss");
-      undoNotice(t("dismissedManyMsg", { n: res.count }), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -(res.count || 0)));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
+      commitWithUndo(p, {
+        field: "inboxActed",
+        delta: res.count || 0,
+        msg: t("dismissedManyMsg", { n: res.count }),
+        undo: res.undo,
+        mapEvent: { type: "inboxChanged" },
+        onUndo: () => view.render()
       });
       view.render();
     });
     for (const d of stale) renderInboxCard(view, det, d, todayIso);
+  }
+  if (view._focusDraftUid) {
+    const want = view._focusDraftUid;
+    view._focusDraftUid = null;
+    const hit = [...sec.querySelectorAll(".cw-triage-card")].find((el) => el.dataset.draftUid === want);
+    if (hit) {
+      const det = hit.closest("details");
+      if (det) det.open = true;
+      view.select(hit, true);
+    }
   }
 }
 function renderTutorTab(view, sec, pool, todayIso) {
@@ -9591,25 +12081,15 @@ function renderTutorTab(view, sec, pool, todayIso) {
       if (!res.ok) {
         if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
           p._pendingTutorSummary = res.summary;
-          new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian16.Notice(t(res.reason, { p: res.targetPath || "" }));
           view.render();
           return;
         }
-        new import_obsidian14.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian16.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-      for (const v of p.views()) v.updateGoal();
       p._pendingTutorSummary = res.summary;
-      undoNotice(t("queuedTutorMsg"), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
-      });
+      commitWithUndo(p, { field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo, onUndo: () => view.render() });
       view.render();
     } finally {
       if (addBtn.isConnected) {
@@ -9655,21 +12135,11 @@ function renderTutorTab(view, sec, pool, todayIso) {
       const rect = bDone.getBoundingClientRect();
       const res = await toggleTutorDone(p, it);
       if (!res.ok) {
-        new import_obsidian14.Notice(t(res.reason));
+        new import_obsidian16.Notice(t(res.reason));
         return;
       }
-      p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", 1));
-      for (const v of p.views()) v.updateGoal();
       playTriageFx(view, rect, "promote");
-      undoNotice(t("tutorDoneMsg"), async () => {
-        const ok = await res.undo();
-        if (ok) {
-          p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", -1));
-          for (const v of p.views()) v.updateGoal();
-        }
-        view.render();
-        return ok;
-      });
+      commitWithUndo(p, { field: "tutorActed", msg: t("tutorDoneMsg"), undo: res.undo, onUndo: () => view.render() });
       exitTriageRow(view, row, ".cw-tutor-row");
     });
     if (wantOpen && it.summary === wantOpen) {
@@ -9696,6 +12166,7 @@ function renderWalkTabs(view, title, { mode, subj, hasLang, inboxOn, pool, today
     if (badge) b.createSpan({ cls: "cw-badge-cap" + (isPulse ? " is-pulse" : ""), text: badge });
     b.onclick = () => {
       view._wantSelectIdx = null;
+      view._mapScope = null;
       p.local.walkMode = m;
       p.saveLocal();
       view.render();
@@ -9719,7 +12190,7 @@ function renderWalkTabs(view, title, { mode, subj, hasLang, inboxOn, pool, today
 function showWalkCardMenu(view, evt, it, st, onUncard, cardEl, opts = {}) {
   evt.preventDefault();
   evt.stopPropagation();
-  const p = view.plugin, menu = new import_obsidian14.Menu(), hasInbox = !!trimSlashes(p.settings.inboxFolder || "");
+  const p = view.plugin, menu = new import_obsidian16.Menu(), hasInbox = !!trimSlashes(p.settings.inboxFolder || "");
   if (typeof onUncard === "function") {
     menu.addItem((i) => i.setTitle(it.kind === "card" ? t("uncardCard") : t("uncardCloze")).setIcon("eraser").onClick(onUncard));
   }
@@ -9753,23 +12224,24 @@ function showWalkCardMenu(view, evt, it, st, onUncard, cardEl, opts = {}) {
 }
 
 // src/walk-card.js
-var import_obsidian15 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 
 // src/interlude.js
 var IMG_EXTS = /* @__PURE__ */ new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"]);
-var cache = null;
+var cacheMap = /* @__PURE__ */ new WeakMap();
 async function loadInterludes(plugin) {
-  const s = plugin.settings;
+  const s = plugin.settings, vault = plugin.app?.vault;
   const target = trimSlashes(s.interludeFolder || "");
-  if (!target) return [];
+  if (!target || !vault) return [];
   const cacheKey = `${target}|${s.excludeFolders || ""}|${s.privateLinks || ""}`;
+  const cache = cacheMap.get(vault);
   if (cache && cache.key === cacheKey && Date.now() - cache.at < POOL_TTL_MS) return cache.items;
   const ex = plugin.poolService.excludeList();
   const isEx = (fp) => ex.some((x) => fp === x || fp.startsWith(withTrailingSlash(x)));
   const privRe = plugin.poolService.privateRe();
   const mc = plugin.app.metadataCache;
   const items = [];
-  for (const f of plugin.app.vault.getFiles()) {
+  for (const f of vault.getFiles()) {
     const fp = f.path;
     if (fp !== target && fp !== `${target}.md` && !fp.startsWith(`${target}/`)) continue;
     if (isEx(fp) || f.basename.startsWith("_")) continue;
@@ -9778,13 +12250,13 @@ async function loadInterludes(plugin) {
       items.push({ kind: "img", key: fp, file: f, line: 0 });
     } else if (ext === "md") {
       if (mc.getFileCache(f)?.frontmatter?.private === true) continue;
-      const raw = await plugin.app.vault.cachedRead(f);
+      const raw = await vault.cachedRead(f);
       for (const q of parseInterludeQuotes(raw, privRe)) {
         items.push({ kind: "quote", key: `${fp}:${q.line}`, file: f, line: q.line, text: q.text });
       }
     }
   }
-  cache = { key: cacheKey, at: Date.now(), items };
+  cacheMap.set(vault, { key: cacheKey, at: Date.now(), items });
   return items;
 }
 function clearInterlude(view) {
@@ -10026,6 +12498,12 @@ function renderWalkCard(view, parent, it, depth) {
   const lateOf = () => view.lastLate?.get(p.scheduler.noteKey(it)) || 0;
   const leechLimit = () => Math.max(0, Number(p.settings.leechThreshold) || 0);
   const refreshFrames = () => applyCardFrames(c, st, lateOf(), p.isPlayMode(), leechLimit(), p.isPlayMode() ? p.scheduler.ghostOf(st.card) : null);
+  let paintOwner = null;
+  const disposePaintOwner = () => {
+    if (!paintOwner) return;
+    (view.renderOwner || view).removeChild?.(paintOwner);
+    paintOwner = null;
+  };
   const paint = async () => {
     const seq = st.paintSeq = (st.paintSeq || 0) + 1, m = st.revealed ? full : hiddenOf(st.target ?? null, st.reverse), x = st.level != null && it.ctx[st.level];
     let out = m;
@@ -10033,13 +12511,15 @@ function renderWalkCard(view, parent, it, depth) {
       const L = (await view.app.vault.cachedRead(it.file)).split("\n"), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
       if (seq !== st.paintSeq) return;
       if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) {
-        new import_obsidian15.Notice(t("ctxStale"));
+        new import_obsidian17.Notice(t("ctxStale"));
         st.level = null;
         crumbs();
       } else out = ctxMd(L, x.line, end, it, !st.revealed && it.kind === "card" ? lines[0] + (lines.length > 1 ? "\n	- …" : "") : m);
     }
+    disposePaintOwner();
+    paintOwner = (view.renderOwner || view).addChild?.(new import_obsidian17.Component()) || view;
     body.empty();
-    await import_obsidian15.MarkdownRenderer.render(view.app, out, body, it.file.path, view);
+    await import_obsidian17.MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
     if (seq !== st.paintSeq || out === m) return;
     const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
     let n;
@@ -10057,7 +12537,7 @@ function renderWalkCard(view, parent, it, depth) {
       const tx = plain(x.text), a = bc.createSpan({ cls: "cw-crumb", text: tx.length > 40 ? tx.slice(0, 39) + "…" : tx, attr: { "aria-label": (tx.length > 40 ? tx + "\n" : "") + t("crumbTip") } });
       a.onclick = (evt) => {
         evt.stopPropagation();
-        if (import_obsidian15.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
+        if (import_obsidian17.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
         else {
           st.level = i;
           p.recordDayPlay((dp) => recordDayCount(dp, "ctxExpanded", 1));
@@ -10092,9 +12572,13 @@ function renderWalkCard(view, parent, it, depth) {
     full = clozeReveal(md);
     paint();
   };
+  const dispose = () => {
+    disposePaintOwner();
+    st._tutorDispose?.();
+  };
   if (prev) {
     c.cwState = { st, refill: () => {
-    }, refreshMode: refreshFrames, cycleCrumb };
+    }, refreshMode: refreshFrames, cycleCrumb, dispose };
     refreshFrames();
     const foot = c.createDiv({ cls: "cw-prev-foot" });
     foot.createDiv({ cls: "cw-anki is-done", text: `${t("ease" + prev.ease)} · ${prev.label}` });
@@ -10103,7 +12587,7 @@ function renderWalkCard(view, parent, it, depth) {
     makeTutorBtn(fBtns);
     c.addEventListener("mousedown", () => view.select(c));
     c.onclick = (evt) => {
-      if (import_obsidian15.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
+      if (import_obsidian17.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
     };
     c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, null, c, { onHelped: refreshHelped, helpedBadge }));
     return c;
@@ -10112,26 +12596,25 @@ function renderWalkCard(view, parent, it, depth) {
   const retireCard = async (mode = "uncard") => {
     const res = await p.poolService.uncard(it);
     if (!res.ok) {
-      new import_obsidian15.Notice(t(res.reason));
+      new import_obsidian17.Notice(t(res.reason));
       return;
     }
     const ret = mode === "obsolete" ? await logRetiredCard(p, it, { tag: "obsolete" }) : null;
-    p.recordDayPlay((dp) => recordDayCount(dp, "pruned", 1));
     tryResolveLeech(view, c, st);
-    for (const v of p.views()) v.updateGoal();
-    undoNotice(mode === "obsolete" ? t("retiredObsoleteMsg") : t("uncarded", { f: it.file.basename }), async () => {
-      const ok = await res.undo();
-      if (ok) {
-        if (ret?.undo) await ret.undo();
-        p.recordDayPlay((dp) => recordDayCount(dp, "pruned", -1));
-        for (const v of p.views()) v.updateGoal();
+    commitWithUndo(p, {
+      field: "pruned",
+      msg: mode === "obsolete" ? t("retiredObsoleteMsg") : t("uncarded", { f: it.file.basename }),
+      mapEvent: { type: "uncard", it },
+      undo: async () => {
+        const ok = await res.undo();
+        if (ok && ret?.undo) await ret.undo();
+        return ok;
       }
-      return ok;
     });
     if (p.settings.fxSound) FX.erase(fxVol(p.settings), packNow());
     view.dismissWalk(c);
   };
-  const doUncard = () => retireCard("uncard");
+  const doUncard2 = () => retireCard("uncard");
   const doRetireObsolete = () => retireCard("obsolete");
   const row = c.createDiv({ cls: "cw-actions" }), statusEl = p.scheduler.enabled ? c.createDiv({ cls: "cw-anki", text: "…" }) : null;
   const doBurn = async (bb) => {
@@ -10151,7 +12634,6 @@ function renderWalkCard(view, parent, it, depth) {
         statusEl.setText(t("burnFloat"));
       }
       recordSessionBurn(view.recap, 1);
-      p.recordDayPlay((dp) => recordDayCount(dp, "burned", 1));
       const pack = normalizeFxPack(p.settings.fxPack), vol = fxVol(p.settings);
       if (p.settings.fxSound) FX.burn(vol, pack);
       if (p.settings.fxAnim) {
@@ -10160,25 +12642,26 @@ function renderWalkCard(view, parent, it, depth) {
         FX.cardReact(c, "big");
       }
       tryResolveLeech(view, c, st, rect, 260);
-      for (const v of p.views()) v.updateGoal();
       if (p.settings.fxAnim) {
         const target = view.goalEl?.querySelector(".cw-trail-walker, .cw-trail-lamp, .cw-goal-text");
         if (target?.isConnected) FX.sparkTo(rect, target.getBoundingClientRect(), { color: "#e5a93c", gold: true, onArrive: () => FX.hopWalker(view.goalEl) });
       }
       flashCardSweep(c);
-      undoNotice(t("burnedOne"), async () => {
-        const ok = await res.undo();
-        if (ok) {
+      p.emitMap?.({ type: "burn", it, card: st.card });
+      commitWithUndo(p, {
+        field: "burned",
+        msg: t("burnedOne"),
+        undo: res.undo,
+        onUndo: (ok) => {
+          if (!ok) return;
           recordSessionBurn(view.recap, -1);
-          p.recordDayPlay((dp) => recordDayCount(dp, "burned", -1));
-          for (const v of p.views()) v.updateGoal();
+          p.emitMap?.({ type: "burn", it, card: st.card, undone: true });
         }
-        return ok;
       });
       setTimeout(() => st.done?.(), 650);
     } catch (e) {
       row.querySelectorAll("button").forEach((x) => x.disabled = false);
-      new import_obsidian15.Notice(t("notRecorded", { e: e.message || e }));
+      new import_obsidian17.Notice(t("notRecorded", { e: e.message || e }));
     }
   };
   const syncScenarioBtn = () => {
@@ -10213,9 +12696,9 @@ function renderWalkCard(view, parent, it, depth) {
     const ub = row.createEl("button", { text: "⌫", cls: "cw-uncard-btn", attr: { "aria-label": t("uncardShort") } });
     ub.onclick = (evt) => {
       evt.stopPropagation();
-      doUncard();
+      doUncard2();
     };
-    renderLeechBar(view, c, st, doUncard);
+    renderLeechBar(view, c, st, doUncard2);
   };
   const reveal = () => {
     if (st.revealed) return;
@@ -10225,6 +12708,7 @@ function renderWalkCard(view, parent, it, depth) {
     p.tracker.spend(st);
     p.tracker.tick(st, "look");
     syncButtons();
+    if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "reveal" });
     if (p.isPlayMode() && p.settings.fxAnim) FX.cardReveal(c, body, row);
   };
   if (hiddenOf(null, false) !== full) {
@@ -10266,11 +12750,12 @@ function renderWalkCard(view, parent, it, depth) {
     refreshFrames();
     syncButtons();
     syncScenarioBtn();
+    if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "refill" });
   };
   c.cwState = { st, refill, refreshMode: () => {
     refreshFrames();
     syncButtons();
-  }, cycleCrumb };
+  }, cycleCrumb, dispose };
   refreshFrames();
   if (statusEl) refill();
   attachFocusSwipe(view, c, st);
@@ -10280,7 +12765,7 @@ function renderWalkCard(view, parent, it, depth) {
     view.select(c);
   });
   c.onclick = (evt) => {
-    if (import_obsidian15.Keymap.isModEvent(evt)) {
+    if (import_obsidian17.Keymap.isModEvent(evt)) {
       openAt(view.app, it.file, it.line, evt);
       return;
     }
@@ -10289,7 +12774,7 @@ function renderWalkCard(view, parent, it, depth) {
     const moved = downPt ? Math.hypot(evt.clientX - downPt.x, evt.clientY - downPt.y) : 0;
     if (moved < 6 && window.getSelection?.()?.isCollapsed !== false) reveal();
   };
-  c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, doUncard, c, { onRetireObsolete: doRetireObsolete, onHelped: refreshHelped, helpedBadge }));
+  c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, doUncard2, c, { onRetireObsolete: doRetireObsolete, onHelped: refreshHelped, helpedBadge }));
   return c;
 }
 function answerButtons(view, row, el, st, cardEl) {
@@ -10301,6 +12786,8 @@ function answerButtons(view, row, el, st, cardEl) {
     if (!p.mobile) top.createEl("kbd", { cls: "cw-kbd", text: ease === 3 && p.settings.simpleRating ? "␣" : String(ease) });
     const ivlHint = st.card?._preview?.[ease];
     if (ivlHint) b.createSpan({ cls: "cw-ease-ivl", text: ivlHint });
+    b.onmouseenter = b.onfocus = () => p.emitMap?.({ type: "hint", it: st.it, ease });
+    b.onmouseleave = b.onblur = () => p.emitMap?.({ type: "hint", it: st.it, ease: null });
     b.onclick = async (evt) => {
       evt.stopPropagation();
       const rect = b.getBoundingClientRect();
@@ -10394,6 +12881,7 @@ function answerButtons(view, row, el, st, cardEl) {
           }
         }
         if (ease >= 3) tryResolveLeech(view, cardEl, st, rect, hasAnswerFloat ? 260 : 0);
+        p.emitMap?.({ type: "answer", it: st.it, ease, card: st.card, res, stageHit, rescued, ghostCleared, flow: view.flow });
         if (trackPlay) for (const v of p.views()) v.updateGoal();
         if (isPlay) {
           FX.pulsePill(view.goalEl?.querySelector(".cw-flow-pill"));
@@ -10433,14 +12921,14 @@ function answerButtons(view, row, el, st, cardEl) {
           cardEl.setCssStyles({ transform: "", opacity: "", transition: "" });
         }
         row.querySelectorAll("button").forEach((x) => x.disabled = false);
-        new import_obsidian15.Notice(t("notRecorded", { e: e.message || e }));
+        new import_obsidian17.Notice(t("notRecorded", { e: e.message || e }));
       }
     };
   }
 }
 
 // src/view.js
-var CardView = class _CardView extends import_obsidian16.ItemView {
+var CardView = class _CardView extends import_obsidian18.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -10452,12 +12940,7 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     this.wrappedUp = false;
     this.lastGoalFxAt = 0;
     this.lastLate = null;
-    this.finishBox = null;
-    this.wrapBtn = null;
-    this.playBtn = null;
-    this.styleBtn = null;
-    this.tabsTitleEl = null;
-    this._tabsMeta = null;
+    this.finishBox = this.wrapBtn = this.playBtn = this.styleBtn = this.tabsTitleEl = this._tabsMeta = this.renderOwner = null;
     this.questsOpen = false;
     this._seenQuestsDay = "";
     this._seenQuests = /* @__PURE__ */ new Set();
@@ -10477,13 +12960,21 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
   getIcon() {
     return "layers";
   }
+  resetRenderOwner() {
+    if (this.renderOwner) this.removeChild?.(this.renderOwner);
+    this.renderOwner = this.addChild?.(new import_obsidian18.Component()) || null;
+  }
   async onClose() {
+    if (this.renderOwner) {
+      this.removeChild?.(this.renderOwner);
+      this.renderOwner = null;
+    }
     this.plugin.viewClosed();
   }
   async onOpen() {
     this.registerDomEvent(document, "keydown", (evt) => this.onKey(evt));
     this.registerDomEvent(document, "keydown", (evt) => this.focus.onEscape(evt, _CardView), true);
-    this.scope = new import_obsidian16.Scope(this.app.scope);
+    this.scope = new import_obsidian18.Scope(this.app.scope);
     this.register(() => this.focus.dispose());
     this.register(() => this.gamepad.dispose());
     this.plugin.tracker.mark = Date.now();
@@ -10539,6 +13030,7 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
       c.addClass("is-selected");
       if (scroll) c.scrollIntoView({ block: "nearest" });
     }
+    this.plugin.emitMap?.({ type: "select", it: c?.cwState?.st?.it || null, st: c?.cwState?.st || null, flow: this.flow });
   }
   async render() {
     const seq = this.renderSeq = (this.renderSeq || 0) + 1, stale = () => seq !== this.renderSeq;
@@ -10552,6 +13044,7 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     this.styleBtn = null;
     this.tabsTitleEl = null;
     this._tabsMeta = null;
+    this.resetRenderOwner();
     el.empty();
     el.addClass("cw-view");
     el.toggleClass("cw-swipe-on", isSwipeEnabled(p.settings.swipeGesture, p.mobile));
@@ -10560,6 +13053,9 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     if (p.settings.gamifyEnabled) checkQuestFx(this, today, true);
     const top = el.createDiv({ cls: "cw-top" }), head = top.createDiv({ cls: "cw-head" }), btns = (head.createEl("b", { text: t("head", { date: today }) }), head.createSpan({ cls: "cw-head-btns" }));
     this.backEls = [];
+    const map = btns.createEl("button", { cls: "cw-open-map", attr: { "aria-label": t("mapOpen") } });
+    (0, import_obsidian18.setIcon)(map, "map");
+    map.onclick = () => p.openMap();
     this.backBtn = btns.createEl("button", { text: "↶", attr: { "aria-label": t("backTip") } });
     this.backBtn.onclick = () => this.back();
     this.backBtn.disabled = !this.history?.length;
@@ -10763,13 +13259,16 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     const mode = want === "main" || want === "lang" && hasLang || (want === "inbox" || want === "tutor") && inboxOn || setupInbox || want?.startsWith("s:") && (subs.some((x) => "s:" + x.name === want) || want === "s:" + t("other")) ? want : "main";
     this.activeMode = mode;
     const triage = mode === "inbox" || mode === "tutor";
-    if (triage && this.focus.focused) this.focus.exit();
+    if (triage) {
+      this._mapScope = null;
+      if (this.focus.focused) this.focus.exit();
+    }
     if (this.focusBtn) this.focusBtn.disabled = triage;
     if (this.backBtn) this.backBtn.disabled = triage || !this.history?.length;
     const subj = mode.startsWith("s:") ? mode.slice(2) : null;
     const range = WALK_RANGES.some((r) => r[0] === p.local.walkRange) ? p.local.walkRange : "all";
     const days = WALK_RANGES.find((r) => r[0] === range)[2];
-    const since = days ? (0, import_obsidian16.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
+    const since = days ? (0, import_obsidian18.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
     const pool = await p.poolService.walk();
     if (stale()) return;
     const todayBiz = p.tracker.businessDay(), s = el.createDiv({ cls: "cw-sec cw-walk-sec" }), h = s.createDiv({ cls: "cw-sec-h" }), title = h.createEl("span", { text: t("walk") });
@@ -10840,6 +13339,11 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
       const can = (it) => notes.open.has(p.scheduler.noteKey(it));
       order.splice(0, order.length, ...order.filter(can), ...order.filter((it) => !can(it)));
     }
+    if (this._mapScope || this._pinItem) {
+      order.splice(0, order.length, ...applyMapWalkPlan(order, { pinItem: this._pinItem, scope: this._mapScope, allItems: allCards(pool) }));
+      this._pinItem = null;
+    }
+    if (this._mapScope) renderMapScopeBanner(this, s);
     if (!order.length) {
       const held = allCards(pool).some(inScope);
       s.createDiv({ cls: "cw-hint", text: held ? t("emptyDue") : lang2 ? t("emptyLang") : typeFilter ? t("emptyType") : subj ? t("emptySubj", { s: subj }) : days ? t("emptyRange", { n: days }) : t("emptyAll") });
@@ -10874,6 +13378,7 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     const inFocus = this.focus.focused && c.hasClass("is-focus");
     const finish = () => {
       const box = c.parentElement, wasSel = this.selected === c, at = box ? [...box.querySelectorAll(".cw-walk:not(.is-prev)")].indexOf(c) : -1;
+      c.cwState?.dispose?.();
       c.remove();
       const next = box === this.walkBox ? this.walkQueue?.shift() : null;
       if (next) {
@@ -10901,7 +13406,7 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
     if (!c?.isConnected) {
       const h = this.history || [];
       if (depth > h.length || !box?.isConnected) {
-        new import_obsidian16.Notice(t("noPrev"));
+        new import_obsidian18.Notice(t("noPrev"));
         return;
       }
       c = this.walkCard(box, h[h.length - depth], depth);
@@ -10930,8 +13435,8 @@ var CardView = class _CardView extends import_obsidian16.ItemView {
 };
 
 // src/settings.js
-var import_obsidian17 = require("obsidian");
-var CWSettings = class extends import_obsidian17.PluginSettingTab {
+var import_obsidian19 = require("obsidian");
+var CWSettings = class extends import_obsidian19.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -10942,7 +13447,7 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
     c.empty();
     const p = this.plugin, s = p.settings;
     const save = () => p.saveSettings();
-    const group = (id, title, defOpen = false) => {
+    const group2 = (id, title, defOpen = false) => {
       const det = c.createEl("details", { cls: "cw-set-group" });
       det.open = this._openGroups ? this._openGroups.has(id) : defOpen;
       det.createEl("summary", { cls: "cw-set-sum", text: title });
@@ -10952,24 +13457,27 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       });
       return det.createDiv({ cls: "cw-set-body" });
     };
-    const text = (host, name, desc, key) => new import_obsidian17.Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key] ?? "")).onChange(async (v) => {
+    const POOL_DIRTY_KEYS = /* @__PURE__ */ new Set(["journalFolder", "excludeFolders", "privateLinks", "langPattern", "langExcept", "langGuess", "knowledgeFolders"]);
+    const text = (host, name, desc, key) => new import_obsidian19.Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key] ?? "")).onChange(async (v) => {
       s[key] = v;
+      if (POOL_DIRTY_KEYS.has(key)) p.poolService.cache = null;
       await save();
     }));
-    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian17.Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key])).onChange(async (v) => {
+    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian19.Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key])).onChange(async (v) => {
       const n = float ? parseFloat(v) : parseInt(v);
       if (n >= min) {
         s[key] = n;
         await save();
       }
     }));
-    const tog = (host, name, desc, key) => new import_obsidian17.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
+    const tog = (host, name, desc, key) => new import_obsidian19.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
       s[key] = v;
+      if (POOL_DIRTY_KEYS.has(key)) p.poolService.cache = null;
       await save();
     }));
     const area = (host, name, desc, key, rows) => {
       let ta;
-      new import_obsidian17.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
+      new import_obsidian19.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
         ta = x;
         x.setValue(String(s[key] ?? "")).onChange(async (v) => {
           s[key] = v;
@@ -10981,8 +13489,8 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       return ta;
     };
     const isAnki = s.schedulerMode === "anki";
-    const gCore = group("core", t("sGrpCore"), true);
-    new import_obsidian17.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
+    const gCore = group2("core", t("sGrpCore"), true);
+    new import_obsidian19.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
       dd.addOption("local", t("sSchedLocal")).addOption("anki", t("sSchedAnki")).setValue(isAnki ? "anki" : "local").onChange(async (v) => {
         await p.setSchedulerMode(v);
         this.display();
@@ -10993,12 +13501,12 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
     text(gCore, t("sPrivate"), t("sPrivateD"), "privateLinks");
     num(gCore, t("sCount"), "", "reviewCount");
     num(gCore, t("sGoal"), "", "reviewGoal");
-    new import_obsidian17.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
+    new import_obsidian19.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
       s.simpleRating = v;
       await save();
       p.views().forEach((vw) => vw.render());
     }));
-    new import_obsidian17.Setting(gCore).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
+    new import_obsidian19.Setting(gCore).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
       for (const m of SWIPE_MODES) dd.addOption(m, swipeModeLabel(m));
       dd.setValue(normalizeSwipeMode(s.swipeGesture)).onChange(async (v) => {
         s.swipeGesture = normalizeSwipeMode(v);
@@ -11006,7 +13514,7 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
         p.views().forEach((vw) => vw.contentEl.toggleClass("cw-swipe-on", isSwipeEnabled(s.swipeGesture, p.mobile)));
       });
     });
-    new import_obsidian17.Setting(gCore).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
+    new import_obsidian19.Setting(gCore).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
       s.gamepadEnabled = v;
       await save();
       p.views().forEach((vw) => vw.gamepad?.sync());
@@ -11016,33 +13524,33 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
     let fillSubjBoost = () => {
     };
     subjArea.inputEl.addEventListener("blur", () => fillSubjBoost());
-    new import_obsidian17.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
+    new import_obsidian19.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
       b.setDisabled(true);
       try {
         const lines = await p.subjects.suggest();
         if (!lines.length) {
-          new import_obsidian17.Notice(t("suggestNone"));
+          new import_obsidian19.Notice(t("suggestNone"));
           return;
         }
         s.subjects = [String(s.subjects || "").trim(), ...lines].filter(Boolean).join("\n");
         subjArea.setValue(s.subjects);
         await save();
         fillSubjBoost();
-        new import_obsidian17.Notice(t("suggestAdded", { n: lines.length }));
+        new import_obsidian19.Notice(t("suggestAdded", { n: lines.length }));
       } finally {
         b.setDisabled(false);
       }
     }));
-    const gDelta = group("delta", t("sGrpDelta"), true);
+    const gDelta = group2("delta", t("sGrpDelta"), true);
     if (!trimSlashes(s.inboxFolder) || !String(s.cardTypes || "").trim()) {
-      new import_obsidian17.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
+      new import_obsidian19.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
         await enableDefaultInbox(p, lang());
         p.views().forEach((vw) => vw.render());
-        new import_obsidian17.Notice(t("inboxSetupDone"));
+        new import_obsidian19.Notice(t("inboxSetupDone"));
         this.display();
       }));
     }
-    new import_obsidian17.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
+    new import_obsidian19.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
       x.setValue(String(s.inboxFolder ?? "")).onChange(async (v) => {
         s.inboxFolder = v;
         p.poolService.cache = null;
@@ -11062,9 +13570,9 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       typeBox.empty();
       const rules = parseCardTypes(s.cardTypes);
       if (!rules.length) return;
-      new import_obsidian17.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
+      new import_obsidian19.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
       for (const r of rules) {
-        new import_obsidian17.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange(async (v) => {
+        new import_obsidian19.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange(async (v) => {
           const n = parseFloat(v);
           if (n >= 0.1) {
             (s.typeBoost || (s.typeBoost = {}))[r.name] = n;
@@ -11078,20 +13586,20 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
     const trigArea = area(gDelta, t("sDeltaTriggers"), t("sDeltaTriggersD"), "deltaCustomTriggers", 3);
     trigArea.inputEl.addEventListener("blur", () => {
       const { invalid } = parseCustomRules(trigArea.getValue(), { allowTag: true });
-      if (invalid.length) new import_obsidian17.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+      if (invalid.length) new import_obsidian19.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
     });
     const igArea = area(gDelta, t("sDeltaIgnore"), t("sDeltaIgnoreD"), "deltaCustomIgnore", 3);
     igArea.inputEl.addEventListener("blur", () => {
       const { invalid } = parseCustomRules(igArea.getValue(), { allowTag: false });
-      if (invalid.length) new import_obsidian17.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+      if (invalid.length) new import_obsidian19.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
     });
     text(gDelta, t("sPromoteTarget"), t("sPromoteTargetD"), "inboxPromoteTarget");
     text(gDelta, t("sInsertBefore"), t("sInsertBeforeD"), "inboxInsertBefore");
     num(gDelta, t("sLeech"), t("sLeechD"), "leechThreshold", 0);
-    const gTutor = group("tutor", t("sGrpTutor"));
+    const gTutor = group2("tutor", t("sGrpTutor"));
     const hasDeck = !!getTutorDelegator(p);
     if (hasDeck) {
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
         for (const eng of TUTOR_ENGINES) dd.addOption(eng, tutorEngineLabel(eng));
         dd.setValue(normalizeTutorEngine(s.tutorEngine)).onChange(async (v) => {
           s.tutorEngine = normalizeTutorEngine(v);
@@ -11101,11 +13609,11 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
         });
       });
     } else {
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
     }
     if (!hasDeck || normalizeTutorEngine(s.tutorEngine) !== "agent-deck") {
       const prov = normalizeTutorProvider(s.tutorProvider);
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
         for (const pr of TUTOR_PROVIDERS) dd.addOption(pr, tutorProviderLabel(pr));
         dd.setValue(prov).onChange(async (v) => {
           s.tutorProvider = normalizeTutorProvider(v);
@@ -11113,19 +13621,19 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
           this.display();
         });
       });
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
         x.setPlaceholder(TUTOR_DEFAULTS[prov].url).setValue(String(s.tutorBaseUrl || "")).onChange(async (v) => {
           s.tutorBaseUrl = v;
           await save();
         });
       });
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
         x.setPlaceholder(TUTOR_DEFAULTS[prov].model).setValue(String(s.tutorModel || "")).onChange(async (v) => {
           s.tutorModel = v;
           await save();
         });
       });
-      new import_obsidian17.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
+      new import_obsidian19.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
         x.inputEl.type = "password";
         x.setValue(String(s.tutorApiKey || "")).onChange(async (v) => {
           s.tutorApiKey = v;
@@ -11133,10 +13641,10 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
         });
       });
     }
-    const gPlay = group("play", t("sGrpPlay"));
+    const gPlay = group2("play", t("sGrpPlay"));
     tog(gPlay, t("sSound"), t("sSoundD"), "fxSound");
     tog(gPlay, t("sAnim"), t("sAnimD"), "fxAnim");
-    new import_obsidian17.Setting(gPlay).setName(t("sVol")).setDesc(t("sVolD")).addSlider((sl) => sl.setLimits(0, 100, 5).setValue(Number(s.fxVolume) || 0).setDynamicTooltip().onChange(async (v) => {
+    new import_obsidian19.Setting(gPlay).setName(t("sVol")).setDesc(t("sVolD")).addSlider((sl) => sl.setLimits(0, 100, 5).setValue(Number(s.fxVolume) || 0).setDynamicTooltip().onChange(async (v) => {
       s.fxVolume = v;
       await save();
     })).addButton((b) => b.setButtonText(t("sTry")).onClick(() => {
@@ -11151,21 +13659,21 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       setTimeout(() => FX.down(v, pack), 1500);
       setTimeout(() => FX.erase(v, pack), 2400);
     }));
-    new import_obsidian17.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
+    new import_obsidian19.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
       s.gamifyEnabled = v;
       await save();
       p.views().forEach((vw) => vw.render());
       this.display();
     }));
     if (s.gamifyEnabled) {
-      new import_obsidian17.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
+      new import_obsidian19.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
         for (const pk of FX_PACKS) dd.addOption(pk, fxPackLabel(pk));
         dd.setValue(normalizeFxPack(s.fxPack)).onChange(async (v) => {
           s.fxPack = normalizeFxPack(v);
           await save();
         });
       });
-      new import_obsidian17.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
+      new import_obsidian19.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
         s.gamifyRestPass = v;
         await save();
         p.views().forEach((vw) => vw.updateGoal());
@@ -11173,8 +13681,8 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       text(gPlay, t("sInterludeFolder"), t("sInterludeFolderD"), "interludeFolder");
       num(gPlay, t("sInterludeEvery"), t("sInterludeEveryD"), "interludeEvery", 1);
     }
-    const gAdv = group("adv", t("sGrpAdv"));
-    new import_obsidian17.Setting(gAdv).setName(t("sWeight")).setHeading();
+    const gAdv = group2("adv", t("sGrpAdv"));
+    new import_obsidian19.Setting(gAdv).setName(t("sWeight")).setHeading();
     num(gAdv, t("sRecent"), t("sRecentD"), "recentBoost", 1, true);
     num(gAdv, t("sDue"), t("sDueD"), "dueBoost", 1, true);
     area(gAdv, t("sBoost"), t("sBoostD"), "boostLinks", 3);
@@ -11185,9 +13693,9 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       const subs = p.subjects.list();
       if (!subs.length) return;
       const paused = new Set(Array.isArray(s.pausedSubjects) ? s.pausedSubjects : []);
-      new import_obsidian17.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
+      new import_obsidian19.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
       for (const name of [...subs.map((x) => x.name), t("other")]) {
-        new import_obsidian17.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange(async (v) => {
+        new import_obsidian19.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange(async (v) => {
           const n = parseFloat(v);
           if (n >= 1) {
             (s.subjectBoost || (s.subjectBoost = {}))[name] = n;
@@ -11202,14 +13710,14 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       }
     };
     fillSubjBoost();
-    new import_obsidian17.Setting(gAdv).setName(t("sLang")).setHeading();
+    new import_obsidian19.Setting(gAdv).setName(t("sLang")).setHeading();
     text(gAdv, t("sLangP"), t("sLangPD"), "langPattern");
     text(gAdv, t("sLangE"), t("sLangED"), "langExcept");
     tog(gAdv, t("sLangG"), t("sLangGD"), "langGuess");
     text(gAdv, t("sKnow"), t("sKnowD"), "knowledgeFolders");
     if (!isAnki) {
-      new import_obsidian17.Setting(gAdv).setName(t("sSched")).setHeading();
-      new import_obsidian17.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange(async (v) => {
+      new import_obsidian19.Setting(gAdv).setName(t("sSched")).setHeading();
+      new import_obsidian19.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange(async (v) => {
         const n = parseFloat(v);
         if (n >= 0.7 && n <= 0.97) {
           s.fsrsRetention = n;
@@ -11224,68 +13732,69 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
       text(gAdv, t("sFsrsEasyDays"), t("sFsrsEasyDaysD"), "fsrsEasyDays");
       const wArea = area(gAdv, t("sFsrsWeights"), t("sFsrsWeightsD"), "fsrsWeights", 3);
       wArea.inputEl.addEventListener("blur", () => {
-        if (!isValidWeightsInput(wArea.getValue())) new import_obsidian17.Notice(t("sFsrsWeightsBad"));
+        if (!isValidWeightsInput(wArea.getValue())) new import_obsidian19.Notice(t("sFsrsWeightsBad"));
       });
       const swArea = area(gAdv, t("sFsrsSubjWeights"), t("sFsrsSubjWeightsD"), "fsrsSubjectWeights", 3);
       swArea.inputEl.addEventListener("blur", () => {
-        if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian17.Notice(t("sFsrsSubjWeightsBad"));
+        if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian19.Notice(t("sFsrsSubjWeightsBad"));
       });
-      new import_obsidian17.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
+      new import_obsidian19.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
         b.setDisabled(true);
         try {
           const res = await p.scheduler.local.exportRevlogCsv();
           if (!res.count) {
-            new import_obsidian17.Notice(t("exportRevlogEmpty"));
+            new import_obsidian19.Notice(t("exportRevlogEmpty"));
             return;
           }
           if (!p.mobile && typeof URL?.createObjectURL === "function") {
             const url = URL.createObjectURL(new Blob([res.csv], { type: "text/csv;charset=utf-8" }));
-            const a = document.body.createEl("a", { attr: { href: url, download: `card-walk-revlog-${p.tracker.businessDay()}.csv` } });
+            const a = document.body.createEl("a", { attr: { href: url, download: `cognitive-map-revlog-${p.tracker.businessDay()}.csv` } });
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1e3);
           }
-          new import_obsidian17.Notice(t("exportRevlogOk", res));
+          new import_obsidian19.Notice(t("exportRevlogOk", res));
         } catch (e) {
-          new import_obsidian17.Notice(t("exportRevlogFail", { e: e?.message || e }));
+          new import_obsidian19.Notice(t("exportRevlogFail", { e: e?.message || e }));
         } finally {
           b.setDisabled(false);
         }
       }));
       if (!p.mobile) {
-        new import_obsidian17.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
+        new import_obsidian19.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
           b.setDisabled(true);
           try {
             const res = await p.scheduler.local.importFromAnki();
-            new import_obsidian17.Notice(t("importAnkiOk", res));
+            new import_obsidian19.Notice(t("importAnkiOk", res));
             p.views().forEach((vw) => vw.render());
+            for (const mv of p.mapViews()) mv.loadMap(false, { keepCamera: true });
           } catch (e) {
-            new import_obsidian17.Notice(t("importAnkiFail", { e: e?.message || e }));
+            new import_obsidian19.Notice(t("importAnkiFail", { e: e?.message || e }));
           } finally {
             b.setDisabled(false);
           }
         }));
       }
     } else {
-      new import_obsidian17.Setting(gAdv).setName(t("sAnki")).setHeading();
+      new import_obsidian19.Setting(gAdv).setName(t("sAnki")).setHeading();
       tog(gAdv, t("sAnkiR"), t("sAnkiRD"), "ankiReview");
       text(gAdv, t("sAnkiUrl"), "", "ankiUrl");
       tog(gAdv, t("sDurChk"), t("sDurChkD"), "durationCheck");
       tog(gAdv, t("sAutoSync"), t("sAutoSyncD"), "ankiAutoSync");
-      new import_obsidian17.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
+      new import_obsidian19.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
       text(gAdv, t("sRelayUrl"), t("sRelayUrlD"), "relayUrl");
-      new import_obsidian17.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
+      new import_obsidian19.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
         x.inputEl.type = "password";
         x.setValue(String(s.relayToken || "")).onChange(async (v) => {
           s.relayToken = v;
           await save();
         });
       });
-      new import_obsidian17.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
+      new import_obsidian19.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
         p.local.name = v.trim() || p.local.name;
         p.saveLocal();
       }));
-      const testBtn = new import_obsidian17.Setting(gAdv).setName(t("sTest"));
+      const testBtn = new import_obsidian19.Setting(gAdv).setName(t("sTest"));
       testBtn.addButton((b) => b.setButtonText(t("sTest")).onClick(async () => {
         const t0 = Date.now();
         try {
@@ -11304,10 +13813,10 @@ var CWSettings = class extends import_obsidian17.PluginSettingTab {
 };
 
 // src/main.js
-var CardWalk = class extends import_obsidian18.Plugin {
+var CardWalk = class extends import_obsidian20.Plugin {
   async onload() {
-    this.mobile = !!import_obsidian18.Platform?.isMobile;
-    initI18n(() => obsidian.getLanguage?.() || import_obsidian18.moment.locale() || "en");
+    this.mobile = !!import_obsidian20.Platform?.isMobile;
+    initI18n(() => obsidian.getLanguage?.() || import_obsidian20.moment.locale() || "en");
     this.settings = Object.assign({}, DEFAULTS, await this.loadData());
     this.local = this.loadLocal();
     this.ankiClient = new AnkiClient(this);
@@ -11324,6 +13833,8 @@ var CardWalk = class extends import_obsidian18.Plugin {
     this._pulseWatchTimer = null;
     await this.scheduler.init();
     if (this.mobile && !this.scheduler.isLocal()) this.sync.initMobileSnap();
+    this.registerView(MAP_VIEW, (leaf) => new PoolMapView(leaf, this));
+    this.addCommand({ id: "open-map", name: t("mapOpen"), callback: () => this.openMap() });
     this.registerView(VIEW, (leaf) => new CardView(leaf, this));
     this.registerHoverLinkSource(VIEW, { display: t("viewTitle"), defaultMod: true });
     this.addSettingTab(new CWSettings(this.app, this));
@@ -11334,8 +13845,8 @@ var CardWalk = class extends import_obsidian18.Plugin {
       name: t("syncNow"),
       callback: async () => {
         if (this.scheduler.isLocal()) {
-          await this.scheduler.flush();
-          new import_obsidian18.Notice(t("localSaved"));
+          await this.scheduler.flush({ force: true });
+          new import_obsidian20.Notice(t("localSaved"));
         } else this.sync.poll(true);
       }
     });
@@ -11344,7 +13855,7 @@ var CardWalk = class extends import_obsidian18.Plugin {
       name: t("togglePlayMode"),
       callback: () => {
         if (!this.settings.gamifyEnabled) {
-          new import_obsidian18.Notice(t("playModeDisabled"));
+          new import_obsidian20.Notice(t("playModeDisabled"));
           return;
         }
         this.setPlayMode(!this.isPlayMode());
@@ -11370,7 +13881,7 @@ var CardWalk = class extends import_obsidian18.Plugin {
     const captureEditor = (editor, ctx) => {
       const raw = (editor.getSelection() || "").trim() || editor.getLine(editor.getCursor().line).trim();
       if (!raw) {
-        new import_obsidian18.Notice(t("cmdEmptyLine"));
+        new import_obsidian20.Notice(t("cmdEmptyLine"));
         return null;
       }
       const lineNo = editor.getCursor().line + 1, file = ctx?.file || this.app.workspace.getActiveFile();
@@ -11385,19 +13896,18 @@ var CardWalk = class extends import_obsidian18.Plugin {
         await this.ensureInboxReady();
         const res = await queueTutorItem(this, { text: cap.raw, src: cap.src, reason: t("tutorManualAdd"), todayIso: this.tracker.businessDay() });
         if (res.ok) {
-          this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
           this._pendingTutorSummary = res.summary;
-          undoNotice(t("queuedTutorMsg"), async () => {
-            const ok = await res.undo();
-            if (ok) this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-            this.views().forEach((vw) => vw.render());
-            return ok;
+          commitWithUndo(this, {
+            field: "inboxActed",
+            msg: t("queuedTutorMsg"),
+            undo: res.undo,
+            onUndo: () => this.views().forEach((vw) => vw.render())
           });
         } else if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
-          new import_obsidian18.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian20.Notice(t(res.reason, { p: res.targetPath || "" }));
           this._pendingTutorSummary = res.summary;
         } else {
-          new import_obsidian18.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian20.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         this.local.walkMode = "tutor";
@@ -11415,21 +13925,18 @@ var CardWalk = class extends import_obsidian18.Plugin {
         const today = this.tracker.businessDay(), key = deltaKey(`manual
 ${cap.src}
 ${cap.raw}`);
-        const reasonLabel = t("manualCapture"), isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(cap.raw);
-        const arrow = !isCard ? splitBeliefArrow(cap.raw) : null;
-        const cls = !isCard && !arrow ? classifyQuestion(cap.raw, { mode: "journal", customRules: getCustomRuleSet(this.settings) }) : null;
-        const draft = isCard ? normalizeLlmDraft(cap.raw, { src: cap.src, key, seen: 1 }, { coolIso: today, reasonLabel }) : arrow ? buildBeliefTemplate(arrow.before, arrow.after, { coolIso: today, src: cap.src, key, reasonLabel, langCode: lang() }) : buildTemplateDraft({ text: cap.raw, src: cap.src, key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" }, { coolIso: today, style: "card", reasonLabel });
+        const draft = buildManualInboxDraft(cap.raw, { src: cap.src, todayIso: today, key, reasonLabel: t("manualCapture"), settings: this.settings, langCode: lang() });
         const res = await saveInboxDraft(this, draft, { dateIso: today, key });
         if (!res.ok) {
-          new import_obsidian18.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian20.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
-        this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        undoNotice(t("harvestSaved", { p: res.path }), async () => {
-          const ok = await res.undo();
-          if (ok) this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-          this.views().forEach((vw) => vw.render());
-          return ok;
+        commitWithUndo(this, {
+          field: "inboxActed",
+          msg: t("harvestSaved", { p: res.path }),
+          undo: res.undo,
+          mapEvent: { type: "inboxChanged" },
+          onUndo: () => this.views().forEach((vw) => vw.render())
         });
         this.local.walkMode = "inbox";
         this.saveLocal();
@@ -11465,11 +13972,12 @@ ${cap.raw}`);
       this.poolService.cache = null;
       invalidateAlphaCache(this.app.vault);
       invalidateDeltaPulse(this);
-      if (!external || !this.views().length) return;
+      if (!external) return;
       clearTimeout(this._inboxWatchTimer);
       this._inboxWatchTimer = setTimeout(() => {
         this._inboxWatchTimer = null;
         if (this._unloaded) return;
+        this.emitMap({ type: "inboxChanged" });
         for (const vw of this.views()) {
           if (vw.activeMode === "inbox" || vw.activeMode === "tutor") {
             if (!vw.isEditingInline()) vw.render();
@@ -11503,7 +14011,7 @@ ${cap.raw}`);
   async ensureInboxReady() {
     if (String(this.settings.inboxFolder || "").trim()) return;
     await enableDefaultInbox(this, lang());
-    new import_obsidian18.Notice(t("inboxSetupDone"));
+    new import_obsidian20.Notice(t("inboxSetupDone"));
   }
   onunload() {
     this._unloaded = true;
@@ -11515,6 +14023,8 @@ ${cap.raw}`);
     this._pulseWatchTimer = null;
     this.stopSync();
     this.sync?.stop();
+    clearLastUndo();
+    FX.dispose();
     this.flushPending();
   }
   flushPending() {
@@ -11606,18 +14116,20 @@ ${cap.raw}`);
   onGoalMet(goal, views) {
     const now = Date.now();
     for (const v of views) v.lastGoalFxAt = now;
+    this.emitMap({ type: "goalMet", goal });
     const bar = views.map((v) => v.goalEl).find((g) => g?.isConnected);
     const pack = this.isPlayMode() ? normalizeFxPack(this.settings.fxPack) : "classic";
     if (this.settings.fxAnim && bar) {
       const lamp = bar.querySelector(".cw-trail-lamp");
       const anchor = lamp || bar;
       setTimeout(() => {
+        if (this._unloaded || !anchor.isConnected) return;
         FX.confetti(anchor.getBoundingClientRect());
         lamp?.animate?.([{ transform: "translate(-50%, -50%) scale(1)" }, { transform: "translate(-50%, -50%) scale(1.85)", offset: 0.35 }, { transform: "translate(-50%, -50%) scale(1)" }], { duration: 420 });
       }, 250);
     }
     if (this.settings.fxSound) setTimeout(() => FX.goal(fxVol(this.settings), pack), 250);
-    new import_obsidian18.Notice(t("goalDone", { goal }));
+    new import_obsidian20.Notice(t("goalDone", { goal }));
   }
   isPlayMode() {
     return resolvePlayMode(this.settings.gamifyEnabled, this.local.playMode);
@@ -11626,6 +14138,7 @@ ${cap.raw}`);
     this.local.playMode = !!on;
     this.saveLocal();
     for (const v of this.views()) v.applyPlayMode();
+    this.emitMap({ type: "playMode", on: this.isPlayMode() });
   }
   recordDayPlay(fn) {
     var _a;
@@ -11659,12 +14172,22 @@ ${cap.raw}`);
     const m = this.mobile;
     const l = Object.assign({ goalHist: {}, walkMode: "main", walkRange: "all", walkStyle: "standard", lastAutoOpen: "", mine: [], playMode: null }, this.lsGet("local") || {});
     if (!l.dev) l.dev = (m ? "m-" : "d-") + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    if (!l.name) l.name = m ? import_obsidian18.Platform.isIosApp ? import_obsidian18.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian18.Platform.isMacOS ? "Mac" : import_obsidian18.Platform.isWin ? "Windows" : "Linux";
+    if (!l.name) l.name = m ? import_obsidian20.Platform.isIosApp ? import_obsidian20.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian20.Platform.isMacOS ? "Mac" : import_obsidian20.Platform.isWin ? "Windows" : "Linux";
     this.lsSet("local", l);
     return l;
   }
   saveLocal() {
     this.lsSet("local", this.local);
+  }
+  async openMap() {
+    const ws = this.app.workspace;
+    let leaf = ws.getLeavesOfType(MAP_VIEW)[0];
+    if (!leaf) {
+      leaf = ws.getLeaf("tab");
+      await leaf.setViewState({ type: MAP_VIEW, active: true });
+    } else await leaf.loadIfDeferred?.();
+    await ws.revealLeaf(leaf);
+    ws.setActiveLeaf(leaf, { focus: true });
   }
   async openView(reveal) {
     let leaf = this.app.workspace.getLeavesOfType(VIEW)[0];
@@ -11676,6 +14199,54 @@ ${cap.raw}`);
       if (leaf.view?.render) await leaf.view.render();
     }
     if (reveal) this.app.workspace.revealLeaf(leaf);
+  }
+  mapViews() {
+    return this.app.workspace.getLeavesOfType(MAP_VIEW).map((l) => l.view).filter((v) => v instanceof PoolMapView);
+  }
+  emitMap(evt) {
+    for (const mv of this.mapViews()) mv.onWalkEvent?.(evt);
+  }
+  async walkFromMap({ item = null, scope = null, inboxDraft = null } = {}) {
+    const ws = this.app.workspace;
+    if (inboxDraft) {
+      this.local.walkMode = "inbox";
+      this.saveLocal();
+    } else if (item) {
+      const wantLang = !!item.lang;
+      if (wantLang && this.poolService.langOn()) this.local.walkMode = "lang";
+      else if (this.local.walkMode === "inbox" || this.local.walkMode === "tutor" || this.local.walkMode === "lang" !== wantLang) {
+        this.local.walkMode = "main";
+      }
+      this.saveLocal();
+    } else if (scope && (this.local.walkMode === "inbox" || this.local.walkMode === "tutor")) {
+      this.local.walkMode = "main";
+      this.saveLocal();
+    }
+    let leaf = ws.getLeavesOfType(VIEW)[0];
+    if (!leaf) {
+      leaf = this.mobile ? ws.getLeaf("tab") : ws.getRightLeaf(false);
+      await leaf.setViewState({ type: VIEW, active: true });
+    } else await leaf.loadIfDeferred?.();
+    const vw = leaf.view;
+    if (vw instanceof CardView) {
+      if (inboxDraft) {
+        vw._mapScope = null;
+        vw._pinItem = null;
+        vw._focusDraftUid = `${inboxDraft.file.path}#L${inboxDraft.line}`;
+      } else {
+        vw._mapScope = scope || null;
+        vw._pinItem = item || null;
+      }
+      const done = this.tracker.goalDone(), wantTarget = vw.target > 0 ? vw.target : this.tracker.goalTarget();
+      if (!inboxDraft && done >= wantTarget) {
+        vw.target = done + Math.max(1, scope ? Math.min(10, scope.keys?.size || 1) : 1);
+        vw.targetDay = this.tracker.businessDay();
+      }
+      vw.wrappedUp = false;
+      await vw.render();
+    }
+    ws.revealLeaf(leaf);
+    ws.setActiveLeaf(leaf, { focus: true });
   }
   views() {
     return this.app.workspace.getLeavesOfType(VIEW).map((l) => l.view).filter((v) => v instanceof CardView);

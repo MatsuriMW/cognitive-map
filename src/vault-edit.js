@@ -1,5 +1,15 @@
 import { trimSlashes } from "./utils.js";
 
+export function markInternalWrite(plugin) {
+    if (plugin) plugin._internalWriteAt = Date.now();
+}
+
+export function invalidateVaultCaches(plugin, { pool = true, pulse = false } = {}) {
+    if (!plugin) return;
+    if (pool && plugin.poolService) plugin.poolService.cache = null;
+    if (pulse) plugin._deltaPulse = null;
+}
+
 export function locateBlockLine(L, hintLine, expectedText) {
     const n = expectedText.split("\n").length;
     if (hintLine >= 0 && hintLine + n <= L.length && L.slice(hintLine, hintLine + n).join("\n") === expectedText) {

@@ -2,8 +2,8 @@ import { moment } from "obsidian";
 import { POOL_TTL_MS, RECENT_HALF_LIFE_MS } from "./constants.js";
 import { CARD_TAG_DETECT_RE, CLOZE_DETECT_RE, LIST_PREFIX_RE, cardText, extractClozeBlanks, isForeignText, listEnds, plain, stripBlockId, stripCardMarks } from "./card-text.js";
 import { detectCardType, isTutorQueueLine, parseCardTypes, parseCwMeta, stripCognitiveMarks } from "./card-meta.js";
-import { escapeRe, posNum, sleep, split, trimSlashes, withTrailingSlash } from "./utils.js";
-import { restoreExact, swapExactBlock } from "./vault-edit.js";
+import { buildPrivateRe, posNum, sleep, split, trimSlashes, withTrailingSlash } from "./utils.js";
+import { markInternalWrite, restoreExact, swapExactBlock } from "./vault-edit.js";
 
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 export const allCards = (pool) => [...(pool?.card || []), ...(pool?.cloze || [])];
@@ -11,15 +11,20 @@ export const allCards = (pool) => [...(pool?.card || []), ...(pool?.cloze || [])
 export class CardPool {
     constructor(plugin) {
         this.plugin = plugin;
-        this.cache = null;
+        this._cache = null;
+        this._walkPromise = null;
+        this._walkGen = 0;
+    }
+
+    get cache() { return this._cache; }
+    set cache(v) {
+        this._cache = v;
+        if (!v) { this._walkGen++; this._walkPromise = null; }
     }
 
     excludeList() { return split(this.plugin.settings.excludeFolders); }
 
-    privateRe() {
-        const names = split(this.plugin.settings.privateLinks);
-        return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
-    }
+    privateRe() { return buildPrivateRe(this.plugin.settings.privateLinks); }
 
     langOn() { return !!(String(this.plugin.settings.langPattern).trim() || this.plugin.settings.langGuess); }
 
@@ -44,8 +49,21 @@ export class CardPool {
     }
 
     // 卡池：#card 卡片、==挖空== 所在的列表项（连同子项）。全库扫一遍要读文件，结果留 10 分钟
-    async walk() {
-        if (this.cache && Date.now() - this.cache.at < POOL_TTL_MS) return this.cache;
+    walk() {
+        if (this._cache && Date.now() - this._cache.at < POOL_TTL_MS) return Promise.resolve(this._cache);
+        if (this._walkPromise) return this._walkPromise;
+        const gen = this._walkGen;
+        const run = this._walkImpl().then((pool) => {
+            if (gen === this._walkGen) this._cache = pool;
+            return pool;
+        }).finally(() => {
+            if (this._walkPromise === run) this._walkPromise = null;
+        });
+        this._walkPromise = run;
+        return run;
+    }
+
+    async _walkImpl() {
         const p = this.plugin, mc = p.app.metadataCache;
         const ex = this.excludeList(), priv = this.privateRe();
         const inboxDir = trimSlashes(p.settings.inboxFolder || "");
@@ -188,7 +206,6 @@ export class CardPool {
                 }
             }
         }
-        this.cache = pool;
         return pool;
     }
 
@@ -211,6 +228,7 @@ export class CardPool {
         const next = stripCardMarks(it.text, it.kind);
         if (next == null) return { ok: false, reason: "noMark" };
         const vault = this.plugin.app.vault;
+        markInternalWrite(this.plugin);
         const res = await swapExactBlock(vault, it.file, it.line, it.text, next);
         if (!res.ok) return { ok: false, reason: "changed" };
         this.cache = null;
@@ -227,6 +245,7 @@ export class CardPool {
         return {
             ok: true,
             undo: async () => {
+                markInternalWrite(this.plugin);
                 if (!(await restoreExact(vault, it.file, res.after, res.before))) return false;
                 if (schedRes?.undo) {
                     try { await schedRes.undo(); } catch { /* 排程不可达时不影响恢复笔记 */ }

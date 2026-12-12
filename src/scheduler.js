@@ -113,7 +113,7 @@ export class SchedulerRouter {
     get canAnswer() { return this.active().canAnswer; }
     get canSuspendCard() { return this.active().canSuspendCard; }
     init() { return this.isLocal() ? this.local.init() : Promise.resolve(); }
-    flush() { return this.local.loaded ? this.local.flush() : Promise.resolve(); }
+    flush(opts) { return this.local.loaded ? this.local.flush(opts) : Promise.resolve(); }
     noteKey(it) { return this.active().noteKey(it); }
     openNotes(pool) { return this.active().openNotes(pool); }
     hasFreshPacingCache() { return this.active().hasFreshPacingCache(); }

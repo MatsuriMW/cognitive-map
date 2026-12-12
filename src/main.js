@@ -2,7 +2,7 @@ import * as obsidian from "obsidian";
 import { Notice, Platform, Plugin, moment } from "obsidian";
 import { invalidateAlphaCache } from "./alpha-log.js";
 import { DAY_PLAY_DAYS, DEFAULTS, VIEW } from "./constants.js";
-import { buildBeliefTemplate, buildTemplateDraft, classifyQuestion, deltaKey, normalizeLlmDraft, splitBeliefArrow } from "./delta.js";
+import { deltaKey } from "./delta.js";
 import { initI18n, lang, t } from "./i18n.js";
 import { AnkiClient, hasAnkiVaultHint, shouldProbeAnki } from "./anki.js";
 import { SubjectIndex } from "./subjects.js";
@@ -11,14 +11,15 @@ import { ReviewTracker, todayKey } from "./tracker.js";
 import { SchedulerRouter } from "./scheduler.js";
 import { SyncManager } from "./relay.js";
 import { FX, fxVol } from "./fx.js";
-import { ensureDayPlay, normalizeFxPack, recordDayCount, resolvePlayMode } from "./gamify.js";
-import { classifyDeltaVaultEvent, enableDefaultInbox, getCustomRuleSet, invalidateDeltaPulse, peekDeltaPulse, saveInboxDraft } from "./harvest.js";
+import { ensureDayPlay, normalizeFxPack, resolvePlayMode } from "./gamify.js";
+import { buildManualInboxDraft, classifyDeltaVaultEvent, enableDefaultInbox, invalidateDeltaPulse, peekDeltaPulse, saveInboxDraft } from "./harvest.js";
 import { queueTutorItem } from "./inbox.js";
+import { MAP_VIEW, PoolMapView } from "./pool-map-view.js";
 import { CardView } from "./view.js";
 import { runHarvestNow } from "./harvest-view.js";
 import { renderSync } from "./sync-panel.js";
 import { CWSettings } from "./settings.js";
-import { undoNotice } from "./ui-shared.js";
+import { clearLastUndo, commitWithUndo } from "./ui-shared.js";
 
 export default class CardWalk extends Plugin {
     async onload() {
@@ -41,6 +42,8 @@ export default class CardWalk extends Plugin {
         await this.scheduler.init();
         if (this.mobile && !this.scheduler.isLocal()) this.sync.initMobileSnap();
 
+        this.registerView(MAP_VIEW, (leaf) => new PoolMapView(leaf, this));
+        this.addCommand({ id: "open-map", name: t("mapOpen"), callback: () => this.openMap() });
         this.registerView(VIEW, (leaf) => new CardView(leaf, this));
         this.registerHoverLinkSource(VIEW, { display: t("viewTitle"), defaultMod: true });
         this.addSettingTab(new CWSettings(this.app, this));
@@ -49,7 +52,7 @@ export default class CardWalk extends Plugin {
         this.addCommand({
             id: "sync-now", name: t("syncNow"),
             callback: async () => {
-                if (this.scheduler.isLocal()) { await this.scheduler.flush(); new Notice(t("localSaved")); }
+                if (this.scheduler.isLocal()) { await this.scheduler.flush({ force: true }); new Notice(t("localSaved")); }
                 else this.sync.poll(true);
             },
         });
@@ -86,13 +89,10 @@ export default class CardWalk extends Plugin {
                 await this.ensureInboxReady();
                 const res = await queueTutorItem(this, { text: cap.raw, src: cap.src, reason: t("tutorManualAdd"), todayIso: this.tracker.businessDay() });
                 if (res.ok) {
-                    this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
                     this._pendingTutorSummary = res.summary;
-                    undoNotice(t("queuedTutorMsg"), async () => {
-                        const ok = await res.undo();
-                        if (ok) this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-                        this.views().forEach((vw) => vw.render());
-                        return ok;
+                    commitWithUndo(this, {
+                        field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo,
+                        onUndo: () => this.views().forEach((vw) => vw.render()),
                     });
                 } else if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
                     new Notice(t(res.reason, { p: res.targetPath || "" }));
@@ -113,22 +113,12 @@ export default class CardWalk extends Plugin {
                 if (!cap) return;
                 await this.ensureInboxReady();
                 const today = this.tracker.businessDay(), key = deltaKey(`manual\n${cap.src}\n${cap.raw}`);
-                const reasonLabel = t("manualCapture"), isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(cap.raw);
-                const arrow = !isCard ? splitBeliefArrow(cap.raw) : null;
-                const cls = !isCard && !arrow ? classifyQuestion(cap.raw, { mode: "journal", customRules: getCustomRuleSet(this.settings) }) : null;
-                const draft = isCard
-                    ? normalizeLlmDraft(cap.raw, { src: cap.src, key, seen: 1 }, { coolIso: today, reasonLabel })
-                    : arrow
-                        ? buildBeliefTemplate(arrow.before, arrow.after, { coolIso: today, src: cap.src, key, reasonLabel, langCode: lang() })
-                        : buildTemplateDraft({ text: cap.raw, src: cap.src, key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" }, { coolIso: today, style: "card", reasonLabel });
+                const draft = buildManualInboxDraft(cap.raw, { src: cap.src, todayIso: today, key, reasonLabel: t("manualCapture"), settings: this.settings, langCode: lang() });
                 const res = await saveInboxDraft(this, draft, { dateIso: today, key });
                 if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
-                this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-                undoNotice(t("harvestSaved", { p: res.path }), async () => {
-                    const ok = await res.undo();
-                    if (ok) this.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-                    this.views().forEach((vw) => vw.render());
-                    return ok;
+                commitWithUndo(this, {
+                    field: "inboxActed", msg: t("harvestSaved", { p: res.path }), undo: res.undo,
+                    mapEvent: { type: "inboxChanged" }, onUndo: () => this.views().forEach((vw) => vw.render()),
                 });
                 this.local.walkMode = "inbox";
                 this.saveLocal();
@@ -166,11 +156,12 @@ export default class CardWalk extends Plugin {
             this.poolService.cache = null;
             invalidateAlphaCache(this.app.vault);
             invalidateDeltaPulse(this);
-            if (!external || !this.views().length) return;
+            if (!external) return;
             clearTimeout(this._inboxWatchTimer);
             this._inboxWatchTimer = setTimeout(() => {
                 this._inboxWatchTimer = null;
                 if (this._unloaded) return;
+                this.emitMap({ type: "inboxChanged" });
                 for (const vw of this.views()) {
                     if (vw.activeMode === "inbox" || vw.activeMode === "tutor") {
                         if (!vw.isEditingInline()) vw.render();
@@ -218,6 +209,8 @@ export default class CardWalk extends Plugin {
         this._pulseWatchTimer = null;
         this.stopSync();
         this.sync?.stop();
+        clearLastUndo();
+        FX.dispose();
         this.flushPending();
     }
 
@@ -310,12 +303,14 @@ export default class CardWalk extends Plugin {
     onGoalMet(goal, views) {
         const now = Date.now();
         for (const v of views) v.lastGoalFxAt = now;
+        this.emitMap({ type: "goalMet", goal });
         const bar = views.map((v) => v.goalEl).find((g) => g?.isConnected);
         const pack = this.isPlayMode() ? normalizeFxPack(this.settings.fxPack) : "classic";
         if (this.settings.fxAnim && bar) {
             const lamp = bar.querySelector(".cw-trail-lamp");
             const anchor = lamp || bar;
             setTimeout(() => {
+                if (this._unloaded || !anchor.isConnected) return;
                 FX.confetti(anchor.getBoundingClientRect());
                 lamp?.animate?.([{ transform: "translate(-50%, -50%) scale(1)" }, { transform: "translate(-50%, -50%) scale(1.85)", offset: 0.35 }, { transform: "translate(-50%, -50%) scale(1)" }], { duration: 420 });
             }, 250);
@@ -330,6 +325,7 @@ export default class CardWalk extends Plugin {
         this.local.playMode = !!on;
         this.saveLocal();
         for (const v of this.views()) v.applyPlayMode();
+        this.emitMap({ type: "playMode", on: this.isPlayMode() });
     }
 
     recordDayPlay(fn) {
@@ -368,6 +364,17 @@ export default class CardWalk extends Plugin {
 
     saveLocal() { this.lsSet("local", this.local); }
 
+    async openMap() {
+        const ws = this.app.workspace;
+        let leaf = ws.getLeavesOfType(MAP_VIEW)[0];
+        if (!leaf) {
+            leaf = ws.getLeaf("tab");
+            await leaf.setViewState({ type: MAP_VIEW, active: true });
+        } else await leaf.loadIfDeferred?.();
+        await ws.revealLeaf(leaf);
+        ws.setActiveLeaf(leaf, { focus: true });
+    }
+
     async openView(reveal) {
         let leaf = this.app.workspace.getLeavesOfType(VIEW)[0];
         if (!leaf) {
@@ -378,6 +385,49 @@ export default class CardWalk extends Plugin {
             if (leaf.view?.render) await leaf.view.render();
         }
         if (reveal) this.app.workspace.revealLeaf(leaf);
+    }
+
+    mapViews() { return this.app.workspace.getLeavesOfType(MAP_VIEW).map((l) => l.view).filter((v) => v instanceof PoolMapView); }
+    emitMap(evt) { for (const mv of this.mapViews()) mv.onWalkEvent?.(evt); }
+
+    async walkFromMap({ item = null, scope = null, inboxDraft = null } = {}) {
+        const ws = this.app.workspace;
+        if (inboxDraft) {
+            this.local.walkMode = "inbox";
+            this.saveLocal();
+        } else if (item) {
+            const wantLang = !!item.lang;
+            if (wantLang && this.poolService.langOn()) this.local.walkMode = "lang";
+            else if (this.local.walkMode === "inbox" || this.local.walkMode === "tutor" || (this.local.walkMode === "lang") !== wantLang) {
+                this.local.walkMode = "main";
+            }
+            this.saveLocal();
+        } else if (scope && (this.local.walkMode === "inbox" || this.local.walkMode === "tutor")) {
+            this.local.walkMode = "main";
+            this.saveLocal();
+        }
+        let leaf = ws.getLeavesOfType(VIEW)[0];
+        if (!leaf) {
+            leaf = this.mobile ? ws.getLeaf("tab") : ws.getRightLeaf(false);
+            await leaf.setViewState({ type: VIEW, active: true });
+        } else await leaf.loadIfDeferred?.();
+        const vw = leaf.view;
+        if (vw instanceof CardView) {
+            if (inboxDraft) { vw._mapScope = null; vw._pinItem = null; vw._focusDraftUid = `${inboxDraft.file.path}#L${inboxDraft.line}`; }
+            else {
+                vw._mapScope = scope || null;
+                vw._pinItem = item || null;
+            }
+            const done = this.tracker.goalDone(), wantTarget = vw.target > 0 ? vw.target : this.tracker.goalTarget();
+            if (!inboxDraft && done >= wantTarget) {
+                vw.target = done + Math.max(1, scope ? Math.min(10, scope.keys?.size || 1) : 1);
+                vw.targetDay = this.tracker.businessDay();
+            }
+            vw.wrappedUp = false;
+            await vw.render();
+        }
+        ws.revealLeaf(leaf);
+        ws.setActiveLeaf(leaf, { focus: true });
     }
 
     views() { return this.app.workspace.getLeavesOfType(VIEW).map((l) => l.view).filter((v) => v instanceof CardView); }

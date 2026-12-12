@@ -4,7 +4,7 @@ import { GLIDE_EASE, GLIDE_MS } from "./constants.js";
 import { LINE_PREFIX_RE, stripBlockId } from "./card-text.js";
 import { sleep } from "./utils.js";
 
-export const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+export const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
 export function glide(el, dy, from = 28) {
     if (!el?.animate || reducedMotion()) return;

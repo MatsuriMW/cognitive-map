@@ -1,9 +1,8 @@
-import { MarkdownRenderer, Menu, Notice } from "obsidian";
+import { Menu, Notice } from "obsidian";
 import { INBOX_BADGE_CAP, INBOX_STALE_DAYS } from "./constants.js";
 import { diffIsoDays, formatTutorPrompt } from "./card-meta.js";
 import { cardMd } from "./card-text.js";
 import { openAt } from "./dom.js";
-import { recordDayCount } from "./gamify.js";
 import { playTriageFx, tryResolveLeech } from "./gamify-ui.js";
 import { peekDeltaPulse } from "./harvest.js";
 import { t } from "./i18n.js";
@@ -13,8 +12,9 @@ import { deferDraft, dismissDraft, dismissMany, editDraft, keepPlainDraft, moveD
 import { openTutorQueueChat } from "./tutor-chat.js";
 import {
     bindDraftKeys,
-    bindInternalLinks,
+    renderCardMarkdown,
     buildCardTutorPrompt,
+    commitWithUndo,
     copyTutorPrompt,
     dispatchToTutor,
     exitTriageRow,
@@ -36,6 +36,7 @@ const withBusy = (btn, fn) => async (evt) => {
 
 function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const p = view.plugin, card = box.createDiv({ cls: "cw-card cw-triage-card" });
+    card.dataset.draftUid = `${d.file.path}#L${d.line}`;
     card.addEventListener("mousedown", () => view.select(card));
     const meta = card.createDiv({ cls: "cw-triage-meta" });
     if (view._mergeMode) {
@@ -52,16 +53,11 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     if (!d.hasLink) meta.createSpan({ cls: "cw-muted-tag", text: t("noLinkTag") });
     if (d.meta?.reason) meta.createSpan({ cls: "cw-muted-tag", text: d.meta.reason });
 
-    const body = card.createDiv({ cls: "cw-text cw-md markdown-rendered" });
-    bindInternalLinks(view.app, body, d.file.path);
-    MarkdownRenderer.render(view.app, cardMd(d.text), body, d.file.path, view);
+    renderCardMarkdown(view, card, cardMd(d.text), d.file.path);
     renderSrcLink(view, card, d);
 
-    const wrapUndo = (res, msg, field = "inboxActed", delta = 1) => undoNotice(msg, async () => {
-        const ok = await res.undo();
-        if (ok && field) { p.recordDayPlay((dp) => recordDayCount(dp, field, -delta)); for (const v of p.views()) v.updateGoal(); }
-        view.render();
-        return ok;
+    const wrapUndo = (res, msg, field = "inboxActed", delta = 1) => commitWithUndo(p, {
+        field, delta, msg, undo: res.undo, mapEvent: { type: "inboxChanged" }, onUndo: () => view.render(),
     });
     const exitCard = () => exitTriageRow(view, card, INBOX_LIVE_SEL);
     const actions = card.createDiv({ cls: "cw-actions cw-triage-actions" });
@@ -70,8 +66,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
         const rect = bProm.getBoundingClientRect();
         const res = await promoteDraft(p, d, todayIso);
         if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
-        p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        for (const v of p.views()) v.updateGoal();
         playTriageFx(view, rect, "promote");
         wrapUndo(res, t("promotedTo", { p: res.targetPath }));
         exitCard();
@@ -81,8 +75,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
         const rect = bDis.getBoundingClientRect();
         const res = await dismissDraft(p, d, todayIso);
         if (!res.ok) { new Notice(t(res.reason)); return; }
-        p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        for (const v of p.views()) v.updateGoal();
         playTriageFx(view, rect, "dismiss");
         wrapUndo(res, t("dismissedMsg"));
         exitCard();
@@ -92,8 +84,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
         const rect = bTut.getBoundingClientRect();
         const res = await moveDraftToTutor(p, d);
         if (!res.ok) { new Notice(t(res.reason)); return; }
-        p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        for (const v of p.views()) v.updateGoal();
         playTriageFx(view, rect, "draft");
         wrapUndo(res, t("movedTutorMsg"));
         exitCard();
@@ -102,8 +92,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     bDef.onclick = withBusy(bDef, async () => {
         const res = await deferDraft(p, d, todayIso);
         if (!res.ok) { new Notice(t(res.reason)); return; }
-        p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-        for (const v of p.views()) v.updateGoal();
         wrapUndo(res, t("deferredTo", { d: res.cool }));
         exitCard();
     });
@@ -141,8 +129,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
                     new Notice(t(promRes.reason, { p: promRes.targetPath || "" }));
                     return;
                 }
-                p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-                for (const v of p.views()) v.updateGoal();
                 playTriageFx(view, rect, "promote");
                 wrapUndo({
                     undo: async () => {
@@ -161,8 +147,6 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
         menu.addItem((i) => i.setTitle(t("keepPlain")).setIcon("eraser").onClick(async () => {
             const res = await keepPlainDraft(p, d);
             if (!res.ok) { new Notice(t(res.reason)); return; }
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             wrapUndo(res, t("keptPlainMsg"));
             view.render();
         }));
@@ -179,7 +163,7 @@ export function renderInboxTab(view, sec, pool, todayIso) {
             view.harvestState = p._deltaPulse.result;
             view.harvestOpen = p._deltaPulse.count > 0;
         } else {
-            setTimeout(() => { if (view.activeMode === "inbox" && !view.harvestState && !view.harvestBusy) runHarvestNow(view, 1); }, 0);
+            setTimeout(() => { if (!p._unloaded && view.contentEl?.isConnected && view.activeMode === "inbox" && !view.harvestState && !view.harvestBusy) runHarvestNow(view, 1); }, 0);
         }
     }
     renderHarvestPanel(view, sec, todayIso);
@@ -217,18 +201,24 @@ export function renderInboxTab(view, sec, pool, todayIso) {
             evt.preventDefault(); evt.stopPropagation();
             const res = await dismissMany(p, stale, todayIso);
             if (!res.ok) return;
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", res.count || 0));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, disAll, "dismiss");
-            undoNotice(t("dismissedManyMsg", { n: res.count }), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -(res.count || 0))); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed", delta: res.count || 0, msg: t("dismissedManyMsg", { n: res.count }),
+                undo: res.undo, mapEvent: { type: "inboxChanged" }, onUndo: () => view.render(),
             });
             view.render();
         });
         for (const d of stale) renderInboxCard(view, det, d, todayIso);
+    }
+    if (view._focusDraftUid) {
+        const want = view._focusDraftUid;
+        view._focusDraftUid = null;
+        const hit = [...sec.querySelectorAll(".cw-triage-card")].find((el) => el.dataset.draftUid === want);
+        if (hit) {
+            const det = hit.closest("details");
+            if (det) det.open = true;
+            view.select(hit, true);
+        }
     }
 }
 
@@ -252,15 +242,8 @@ export function renderTutorTab(view, sec, pool, todayIso) {
                 new Notice(t(res.reason, { p: res.targetPath || "" }));
                 return;
             }
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             p._pendingTutorSummary = res.summary;
-            undoNotice(t("queuedTutorMsg"), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1)); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
-            });
+            commitWithUndo(p, { field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo, onUndo: () => view.render() });
             view.render();
         } finally { if (addBtn.isConnected) { addBtn.disabled = false; inp.disabled = false; } }
     };
@@ -292,15 +275,8 @@ export function renderTutorTab(view, sec, pool, todayIso) {
             const rect = bDone.getBoundingClientRect();
             const res = await toggleTutorDone(p, it);
             if (!res.ok) { new Notice(t(res.reason)); return; }
-            p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, "promote");
-            undoNotice(t("tutorDoneMsg"), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", -1)); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
-            });
+            commitWithUndo(p, { field: "tutorActed", msg: t("tutorDoneMsg"), undo: res.undo, onUndo: () => view.render() });
             exitTriageRow(view, row, ".cw-tutor-row");
         });
         if (wantOpen && it.summary === wantOpen) { p._pendingTutorSummary = ""; view.select(row); openTutorQueueChat(view, row, it); }
@@ -322,7 +298,7 @@ export function renderWalkTabs(view, title, { mode, subj, hasLang, inboxOn, pool
     const mk = (label, active, m, badge, isPulse = false) => {
         const b = tabs.createEl("button", { text: label, cls: active ? "is-active" : "" });
         if (badge) b.createSpan({ cls: "cw-badge-cap" + (isPulse ? " is-pulse" : ""), text: badge });
-        b.onclick = () => { view._wantSelectIdx = null; p.local.walkMode = m; p.saveLocal(); view.render(); };
+        b.onclick = () => { view._wantSelectIdx = null; view._mapScope = null; p.local.walkMode = m; p.saveLocal(); view.render(); };
         return b;
     };
     mk(t("tabMain"), mode === "main" || !!subj, "main");

@@ -91,6 +91,7 @@ export default [
             "src/gamify.js",
             "src/i18n.js",
             "src/subjects.js",
+            "src/pool-audit.js",
         ],
         rules: {
             "no-restricted-globals": [

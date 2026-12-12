@@ -9,6 +9,7 @@ import {
     classifyQuestion,
     deltaKey,
     extractJournalCandidates,
+    parseBtwFeed,
     parseDeltaLogEntries,
     parseDismissedKeys,
     parseDreamMemoryCandidate,
@@ -16,15 +17,10 @@ import {
     rankAndDedupeCandidates,
     redactText,
 } from "../src/delta.js";
-import { escapeRe, trimSlashes } from "../src/utils.js";
+import { buildPrivateRe, trimSlashes } from "../src/utils.js";
 
 const EMPTY_LABELS = () => ({ promoted: 0, dismissed: 0, pending: 0, unlabeled: 0 });
 const EMPTY_OUTCOMES = () => ({ helped: 0, retired: 0 });
-
-function buildPrivateRe(privateLinks) {
-    const names = String(privateLinks || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-    return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
-}
 
 function walkMarkdown(rootDir, skipTop = "") {
     const out = [];
@@ -71,19 +67,6 @@ function loadInboxLabels(vaultDir, inboxDir) {
     return { promotedKeys, dismissedKeys, pendingKeys, helpedKeys, helpedSrcs, retiredKeys, retiredSrcs, helpedLogTotal, retiredLogTotal, alphaProfile };
 }
 
-function parseBtwFeedJson(raw, startDate, endDate) {
-    const m = /```json\r?\n([\s\S]*?)\r?\n```(?:\s*$)/m.exec(String(raw || ""));
-    if (!m) return [];
-    let rows;
-    try { rows = JSON.parse(m[1]); } catch { return []; }
-    if (!Array.isArray(rows)) return [];
-    return rows.filter((r) => {
-        if (!r || typeof r !== "object" || !String(r.ask || "").trim()) return false;
-        const d = String(r.date || "");
-        return !d || ((!startDate || d >= startDate) && (!endDate || d <= endDate));
-    });
-}
-
 export function collectReplay({
     vaultDir,
     journalDir = "",
@@ -126,7 +109,7 @@ export function collectReplay({
 
     const pushFeedPath = (fp) => {
         if (!fp || !fs.existsSync(fp)) return;
-        for (const r of parseBtwFeedJson(fs.readFileSync(fp, "utf8"), start, end)) {
+        for (const r of parseBtwFeed(fs.readFileSync(fp, "utf8"), { startDate: start, endDate: end })) {
             const cls = classifyQuestion(r.ask, { mode: "transcript", isBtw: true, isSideQuestion: true, customRules });
             if (!cls) continue;
             rawItems.push({

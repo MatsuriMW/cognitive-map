@@ -1,12 +1,12 @@
-# Card Walk
+# Cognitive Map
 
 **English** · [简体中文](./README.zh-CN.md)
 
-> **Vision**: Build a **Cognitive Delta Loop** that turns the information *delta* from human–AI conversations into durable, human-owned *alpha*.
+> **Vision**: **Cognitive Map** unites two core ideas in Obsidian: (1) a **Cognitive Delta Loop** that turns the information *delta* from human–AI conversations into durable, human-owned *alpha*, and (2) an **Architectural Cognitive Map** that embodies cognitive science (FSRS-6 DSR, Method of Loci spatial constancy, Kevin Lynch & Edward Tufte) as a living 2.5D city sandbox.
 
 Review `#card` flashcards and `==cloze==` blocks from your Obsidian notes in a calm sidebar panel: read the prompt, reveal, and rate **Again / Hard / Good / Easy**. Runs completely offline out of the box with a built-in **FSRS-6 / FSRS-5** scheduler (no Anki required), or switches cleanly to **AnkiConnect** mode with optional **Upstash Redis** phone ⇄ computer real-time sync. Includes **Play / Classic** gamification, a built-in **Socratic Tutor**, and **Cognitive Delta** question harvesting.
 
-![Card Walk on a phone: the sync status at the top shows the computer is online with Anki running; each recent answer shows Saved → Uploaded → Anki; below are the cards to review.](https://raw.githubusercontent.com/MatsuriMW/card-walk/main/docs/screenshot.png)
+![Cognitive Map on a phone: the sync status at the top shows the computer is online with Anki running; each recent answer shows Saved → Uploaded → Anki; below are the cards to review.](https://raw.githubusercontent.com/MatsuriMW/cognitive-map/main/docs/screenshot.png)
 
 The interface follows Obsidian's language (`English` or `简体中文`). See [DESIGN.md](./DESIGN.md), [docs/cognitive-delta-spec.md](./docs/cognitive-delta-spec.md), and [docs/card-architecture-visualization-spec.md](./docs/card-architecture-visualization-spec.md) for architecture and specs.
 
@@ -50,22 +50,32 @@ Switch seamlessly in Settings between two scheduling backends with identical car
 
 ## 2.5D Cognitive Map Sandbox & FSRS-6 DSR Geometry
 
-Alongside the sidebar card stream, Card Walk specifies a restrained cool-blue & carbon-black **2.5D Architectural Cognitive Map Sandbox** (full spec in [docs/card-architecture-visualization-spec.md](./docs/card-architecture-visualization-spec.md); standalone showcase sample files in [examples/cognitive-map-showcase/](./examples/cognitive-map-showcase/)).
+Click the map icon in the Cognitive Map header or run **Open Cognitive Map panorama** from the command palette. Your right-sidebar Cognitive Map view remains the sole review console, while the full-width Cognitive Map acts as a live-synced 2.5D city stage and repair workbench: selecting cards, revealing answers, hovering `1–4` ratings, answering, starring `★`, burning, or running Socratic Tutor turns in the sidebar animates pillars, underground roots, walk trails, and skybridges in real time, and any map filter or building can launch straight back into sidebar review.
 
-Instead of a flat, undifferentiated height grid, the sandbox organizes your vault through **secondary concept courtyards & street alleys, directional axonometric sunlit/shaded facades with ground contact shadows, structural cross-bracing, forgetting weathering, and a dual-rail elevation datum ruler**:
+![Live Cognitive Map Overview: pure FSRS-6 0d–180d elevation ruler on the left, spatially anchored subjects with centered ◇ district labels and independent ◆ spires, dashed priority-topic plots along the north edge, and the Vitality / X-Ray / Follow / Guide bar](./docs/cognitive-map-overview.png)
+
+- **Spatial constancy, neighborhood fly-in & Follow mode**: Districts anchor in your configured `subjects` order (preserving a stable Method-of-Loci memory palace rather than shifting quadrants as counts change). Drag to rotate, scroll or pinch to zoom, hold `Shift` to pan, click any centered `◇` district label (or choose **Curated subjects only** / a district from the dropdown) to fly smoothly into 1:200 detail, or enable **Follow** in the bottom-right toolbar to glide into a live close-up for every reviewed card (automatically pausing on manual drag/zoom).
+- **Inbox scaffolds, lights-out Vitality & interactive Field Guide**: Pending `Card Inbox` drafts render as hollow cyan-dashed construction scaffolds in their target districts (with `★` markers for high-Alpha topics) for one-click **Promote / Dismiss / View details**. Toggle **Vitality** to dim dormant slabs and ungrouped noise so active towers, `★` real-hit lighthouses, and Tutor pilings shine; hover or click north priority-topic plots, and click **`?`** in the bottom-right corner anytime for the built-in Field Guide covering building semantics, FSRS-6 geometry, memory-palace growth, Kevin Lynch & Edward Tufte inspirations, and the [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki).
+
+| Follow Close-Up & Live Sidebar Sync | Lights-Out Vitality & `?` Field Guide | In-Place Pool Inspector & Repair |
+| :---: | :---: | :---: |
+| ![With Follow active, revealing the sidebar card syncs post-rating elevation pills on the left ruler and frames the 1:200 neighborhood with cross-district skybridges](./docs/cognitive-map-follow-review.png) | ![Filtering to curated subjects with Vitality active and opening the bottom-right ? Cognitive Map Guide (with FSRS-6, Memory Palace, Lynch/Tufte, and GitHub Wiki link)](./docs/cognitive-map-vitality-guide.png) | ![Clicking any pillar opens the spoiler-safe inspector to review stability/recall, assign uncategorized wikilinks to a subject, fix duplicate ^block-ids, or jump into sidebar review](./docs/cognitive-map-inspector.png) |
+
+- **FSRS upward towers × Tutor downward pilings**: Each active Socratic Tutor round (plus Agent Deck dispatches and adopted rewrites) deepens a card's underground `-Z` foundation piling beneath a frosted-glass ground plane, inspectable with hover X-ray spotlights, downward `↓1 / ↓3 / ↓6` gauge ticks, and a toolbar **X-Ray** toggle. See the [design spec](./docs/card-architecture-visualization-spec.md), [sample vault](./examples/cognitive-map-showcase/), and [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki).
 
 ![Architectural Cognitive Space Comparison](./docs/cognitive-map-architecture-en.svg)
 
-On this sandbox, **the ground plane $(X, Y)$ encodes the semantic topology of your knowledge (`[[wikilink]]` + non-date topic path clustering across Districts → Secondary Concept Courtyards → Street Alleys), while each pillar's vertical elevation, solid-vs-wireframe split, and structural bracing map 1-to-1 onto FSRS-6's DSR triad ($S$ Stability, $R$ Retrievability, $D$ Difficulty)**:
+On this sandbox, **the ground plane $(X, Y)$ encodes the semantic topology of your knowledge (`[[wikilink]]` + non-date topic path clustering across Districts → Secondary Concept Courtyards → Street Alleys), while each pillar's vertical elevation, solid-vs-wireframe split, material consolidation phase, and structural bracing map 1-to-1 onto FSRS-6's DSR triad ($S$ Stability, $R$ Retrievability, $D$ Difficulty)**:
 
 ![2.5D Memory Pillar Anatomy & FSRS-6 DSR Geometric Mapping](./docs/cognitive-map-dsr-anatomy-en.svg)
 
 | Architectural Dimension | Bound FSRS Variable | Cognitive Meaning | Mathematical Mapping |
 | :--- | :--- | :--- | :--- |
-| **Total Crown Height $Z$** | **Stability $S$** + `reps` | Days memory lasts at $R=90\%$ ("highest floor ever poured") | `3.4 px` dormant stake when unreviewed; log-compressed once active: $Z = \min\!\left(74,\; 5.4 + \min(12, 1.85\cdot\text{reps}) + 52\cdot\frac{\log_2(1+S)}{\log_2(366)}\right)$ |
-| **Solid Core vs. Dashed Ghost Top** | **Retrievability $R(\Delta t, S)$** | Recall probability **right now** after $\Delta t$ elapsed days | FSRS-6 power-law decay $R = \left(1 + F\cdot\frac{\Delta t}{S}\right)^{-0.1542}$: below $R < 88\%$, splits into lower $Z\cdot R$ **solid core** and upper $Z\cdot(1-R)$ **weathered wireframe scaffolding** |
-| **Cross-Braced Facade + Stepped Base** | **Difficulty $D \in [1, 10]$** + `lapses` | Inherent cognitive friction and review collapse count (rated `1 Again`) | When $D \ge 7.1$ or `lapses >= 1`, adds a widened carbon-black stepped footing and **seismic X-bracing** across visible facades |
-| **Cool-Blue Value Tier** | **Maturity Tier** ($S$ & rule source) | Distinguishes dormant stakes, fresh sprouts, and consolidated towers | Carbon/graphite/steel rimmed flat stakes ($S=0$) → **glacier cyan** ($0 < S < 3\text{d}$) → **Prussian cobalt** ($S \ge 3\text{d}$) |
+| **Total Crown Height $Z$** | **Stability $S$** | Days memory holds at $R=90\%$ (multi-cloze notes aggregate by median $S$ and calibrate 1:1 with the `0d–180d` ruler) | `3.4 px` dormant stake when unreviewed; pure-$S$ log compression once active: $Z = \min\!\left(74,\; 6 + 66\cdot\frac{\log_2(1+S)}{\log_2(366)}\right)$ |
+| **Solid Core vs. Dashed Ghost Top** | **Retrievability $R(\Delta t, S)$** | Recall probability **right now** after $\Delta t$ elapsed days (multi-cloze alerts on weakest subcard $R$) | FSRS-6 power-law decay $R = \left(1 + F\cdot\frac{\Delta t}{S}\right)^{-0.1542}$: when due ($due \le now$) and $R < 90\%$, splits into a lower solid core and upper weathered scaffolding (with $R \in [70\%, 90\%)$ lit in cyan as the golden restoration window) |
+| **Cross-Braced Facade + 3D Stepped Base** | **Difficulty $D \in [1, 10]$** + `lapses` | Inherent cognitive friction and cumulative lapse count (rated `1 Again`) | When $D \ge 7.1$ or `lapses >= 1`, mounts a 3D stepped footing and **seismic X-bracing** across visible facades |
+| **Glass Curtain-Wall vs. Solid Concrete** | **Consolidation Stage** ($S$ & reps threshold) | Draws from FSRS-7's short/long-term stability distinction (keeping full FSRS-6 compatibility) to separate tentative sprouts from consolidated towers | Translucent **glacier glass + floor ribs** while $S < 7\text{d}$ or `reps <= 2`; cures into **solid Prussian cobalt steel-concrete** beyond that threshold |
+| **Underground `-Z` Pilings & Card Typology** | **Socratic Tutor depth** + `#ct/*` types | Separates deep Socratic inquiry roots from pure recall height and differentiates cognitive forms | Each Tutor round deepens a tapered `-Z` piling ($5 + 11\log_2(1+n)$, capped at `46 px`); `#ct/contrast` renders as twin paired towers, `#ct/correction` as a mid-height stepped fault, and `★` hits add a ground halo + roof star beacon |
 | **Footprint $(W \times H)$ & $(X, Y)$** | **Decoupled from DSR** | Enforces strict `1 card = 1 equal lot` quantity conservation | Placed by `[[wikilink]]` + non-date path sub-courtyards; footprint adapts uniformly to courtyard density |
 
 Logarithmic $\log_2(1 + S)$ damping prevents single-review skyscrapers (`74 px` ceiling) while stratifying pillars across cool-monochrome maturity tiers:
@@ -79,7 +89,7 @@ Logarithmic $\log_2(1 + S)$ damping prevents single-review skyscrapers (`74 px` 
   1. **Elapsed Time Without Review ($\Delta t \uparrow \rightarrow R \downarrow$, $S$ constant)**: Total crown height $Z$ stays fixed, while the solid blue waterline recedes downward and exposes upper-floor dashed scaffolding — shorter young pillars ($S$ small) weather rapidly, whereas tall mature towers ($S = 180\text{d}$) barely erode over 30 days.
   2. **Edge-of-Forgetting Restoration Bonus**: Because FSRS-6 `nextRecallStability` scales growth by $\exp(w_{10}\cdot(1 - R)) - 1$, immediately re-reviewing a fresh tower ($R \approx 100\%$) yields near-zero extra height, whereas successfully reviewing a **weathered tower** ($R \approx 75\%\text{–}85\%$) re-pours the hollow top solid *and* earns a much larger stability surge $\Delta S$ — previewed live on the left **1/2/3/4 elevation prediction rail** and 3D **pre-pour target wireframe ring**.
   3. **Difficulty Damper & Lapse Bracing**: The $(11 - D)$ factor damps per-review height gain on high-friction cards; rating **`1 Again`** drops $S$ via `nextForgetStability` ($-\Delta Z$), immediately mounts **carbon-black seismic cross-bracing**, and boosts restoration priority on your walk.
-- **Free-Movable 3D Rotation Pivot, Skybridges & Persistent Promenade**: Sits on a true `33°` tilted perspective ground plane with directional sunlit/shaded facades, ground contact shadows, a dual-rail `1/2/3/4` elevation prediction ruler, upright district landmark spires (`◇`), parabolic cross-district `[[wikilink]]` skybridges, persistent numbered walk footprints, and a **user-movable vertical rotation axis** (drag the ground pivot ring directly, double-click, `Alt/Option + click`, or snap the pivot onto the active block with zero camera jump).
+- **Free-Movable 3D Rotation Pivot, Landmark Spires, Skybridges & Live Promenade**: Sits on a true `33°` tilted perspective ground plane with directional sunlit/shaded facades, ground contact shadows, a dual-axis elevation gauge (upward `±0d` to `+180d` synced with sidebar `1/2/3/4` rating predictions and 3D pre-pour target rings; downward `↓1 / ↓3 / ↓6` Tutor depth ticks), 3D district landmark spires (`◆`) atop each district's tallest tower, parabolic cross-district `[[wikilink]]` skybridges, live walk footprints seeded from today's `revlog`, and a **user-movable vertical rotation axis** (drag the ground pivot ring, double-click, `Alt/Option + click`, or center on the active block with zero camera jump).
 
 ## Built-in Socratic Tutor
 
@@ -95,7 +105,7 @@ Logarithmic $\log_2(1 + S)$ damping prevents single-review skyscrapers (`74 px` 
 Configure an **Inbox folder** in Settings (organized into collapsible sections, with a one-click **Cognitive Delta preset** for `Card Inbox` + default `#ct/*` types and **custom trigger / ignore rules** supporting `#ct/*: word` and `/regex/iu`). Every item goes through **manual review** — nothing scans automatically in the background, original journals are never edited, and drafts never enter your active deck silently.
 
 - **How scanning runs & sources**: Opening the **Inbox** tab automatically runs a lightweight zero-write daily scan on first visit (and lights a subtle `N✦` pulse badge on the tab when high-signal questions are waiting). You can also pick a window (`1d / 3d / 7d`) and click **Scan questions**, click **Paste AI chat** to extract locally or run BYOK **AI deep extract (1–3)** directly from any ChatGPT / Claude / Gemini conversation, or run `Harvest recent questions to drafts`. Journals automatically skip excluded folders, `private: true` notes, and any list block containing a configured private link.
-  - **4-source [Agent Deck](https://github.com/MatsuriMW/obsidian-agent-deck) integration**: When Agent Deck is installed on desktop, Card Walk combines `api.getRecentQuestions` **in parallel with** the cross-device synced `Agent Deck/记忆/_btw-feed.md` (so mobile `/btw` side-questions are never missed), extracts multi-line body notes from `Agent Deck/记忆/*.md` Dream memories (`verdict: refuted` and `lesson`/`pattern`) as draft answers, and scans explicit hand-markers (`Pin:`, `📌`, `❓`, `术语更正：`, `验收通过：`) inside `Agent Deck/done/*.md` completed task logs. On mobile or offline, `_btw-feed.md`, Dream files, `done` markers, and journal fallbacks continue working seamlessly.
+  - **4-source [Agent Deck](https://github.com/MatsuriMW/obsidian-agent-deck) integration**: When Agent Deck is installed on desktop, Cognitive Map combines `api.getRecentQuestions` **in parallel with** the cross-device synced `Agent Deck/记忆/_btw-feed.md` (so mobile `/btw` side-questions are never missed), extracts multi-line body notes from `Agent Deck/记忆/*.md` Dream memories (`verdict: refuted` and `lesson`/`pattern`) as draft answers, and scans explicit hand-markers (`Pin:`, `📌`, `❓`, `术语更正：`, `验收通过：`) inside `Agent Deck/done/*.md` completed task logs. On mobile or offline, `_btw-feed.md`, Dream files, `done` markers, and journal fallbacks continue working seamlessly.
 - **What gets picked up from journals** (**list items only**; code blocks and lines that already contain `#card` or `==cloze==` are skipped):
   - **Questions, belief reversals & taste redlines**: Conceptual questions, confusion points, comparisons / "why" questions, hypothesis checks (*"what is…"*, *"why…"*, *"difference between…"*, *"trade-off"*, plus inline `/btw`), **belief updates and taste rules without question marks** (*"turns out…"*, *"I used to think…"*, *"never use…"*, *"instead of…"*), while filtering out draft reviews and temporary project chatter.
   - **Explicit markers & custom triggers (captured directly)**: List items starting with `❓`, `📌`, `Pin:` (or Chinese markers `✍️ 答：`, `术语更正：X = Y`, `验收通过：…`) as well as lines matching your custom trigger rules bypass regular filtering.
@@ -118,25 +128,25 @@ Configure an **Inbox folder** in Settings (organized into collapsible sections, 
 
 ## Commands & requirements
 
-- **Commands**: `Open Card Walk` · `Sync / save progress now` · `Toggle Play / Classic mode` · `Harvest recent questions to drafts` · `Send line / selection to Socratic Tutor` · `Save line / selection to Inbox draft`
+- **Commands**: `Open Cognitive Map sidebar` · `Open Cognitive Map panorama` · `Sync / save progress now` · `Toggle Play / Classic mode` · `Harvest recent questions to drafts` · `Send line / selection to Socratic Tutor` · `Save line / selection to Inbox draft`
 - **Requirements**: Obsidian **1.5.0+** (Desktop & Mobile). **No Anki required** in default Local FSRS mode. Anki + AnkiConnect + Flashcards plugin only needed for Anki mode; Upstash Redis only for Anki mobile relay; [Agent Deck](https://github.com/MatsuriMW/obsidian-agent-deck) is optional.
 
 ## Network use & privacy
 
-Card Walk has zero telemetry and only makes network requests you explicitly configure: local AnkiConnect (`http://127.0.0.1:8765`, optional), your Upstash Redis REST URL (optional), or your own BYOK LLM / local Ollama endpoint (optional).
+Cognitive Map has zero telemetry and only makes network requests you explicitly configure: local AnkiConnect (`http://127.0.0.1:8765`, optional), your Upstash Redis REST URL (optional), or your own BYOK LLM / local Ollama endpoint (optional).
 
 ## Install & development
 
-Search **Card Walk** in Settings → Community plugins, use BRAT (`MatsuriMW/card-walk`), or download `main.js`, `manifest.json`, and `styles.css` from [Releases](https://github.com/MatsuriMW/card-walk/releases) into `<vault>/.obsidian/plugins/card-walk/`.
+Search **Cognitive Map** (plugin ID `card-walk`) in Settings → Community plugins, use BRAT (`MatsuriMW/cognitive-map`), or download `main.js`, `manifest.json`, and `styles.css` from [Releases](https://github.com/MatsuriMW/cognitive-map/releases) into `<vault>/.obsidian/plugins/card-walk/`.
 
 ```bash
 npm install
-npm run check        # eslint + node:test (138 tests) + esbuild + node --check
+npm run check        # eslint + node:test + esbuild + node --check
 npm run build:sync   # build and hot-reload into a local vault
 ```
 
 ## Feedback & license
 
-Follow updates or share feedback via [@Matsurimywaifu](https://x.com/Matsurimywaifu) or [GitHub Issues](https://github.com/MatsuriMW/card-walk/issues).
+Follow updates or share feedback via [@Matsurimywaifu](https://x.com/Matsurimywaifu), the [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki), or [GitHub Issues](https://github.com/MatsuriMW/cognitive-map/issues).
 
 [MIT](./LICENSE)

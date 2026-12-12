@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS } from "../src/constants.js";
 import { logHelpedCard } from "../src/alpha-log.js";
 import { buildTemplateDraft } from "../src/delta.js";
-import { classifyDeltaVaultEvent, enableDefaultInbox, harvestDelta, peekDeltaPulse, saveInboxDraft, saveTutorCandidate, dismissCandidate } from "../src/harvest.js";
+import { buildManualInboxDraft, classifyDeltaVaultEvent, enableDefaultInbox, harvestDelta, peekDeltaPulse, saveInboxDraft, saveTutorCandidate, dismissCandidate } from "../src/harvest.js";
 import { promoteDraft } from "../src/inbox.js";
 import { LocalScheduler } from "../src/local-scheduler.js";
 import { CardPool } from "../src/pool.js";
@@ -348,4 +348,16 @@ test("harvestDelta merges desktop getRecentQuestions + cross-device _btw-feed + 
     assert.equal(classifyDeltaVaultEvent(p, "CustomDeck/Archive/2026.md"), "source");
     p.settings.inboxFolder = "";
     assert.equal(classifyDeltaVaultEvent(p, "Agent Deck/记忆/_btw-feed.md"), "");
+});
+
+test("buildManualInboxDraft handles card marks, belief arrows, and plain questions uniformly", () => {
+    const base = { src: "Note.md#L3", todayIso: "2026-12-08", key: "k1", reasonLabel: "Capture", settings: DEFAULTS, langCode: "zh" };
+    const card = buildManualInboxDraft("- Q #card #ct/check\n  - A", base);
+    assert.match(card, /^-\s*Q #ct\/check #card <!-- cw:src=Note\.md#L3;cool=2026-12-08;reason=Capture;key=k1 -->\n\s+- A$/);
+    const belief = buildManualInboxDraft("同步快 -> 异步更稳", base);
+    assert.match(belief, /#ct\/correction #card/);
+    assert.match(belief, /实际：异步更稳/);
+    const q = buildManualInboxDraft("什么是幂等性？", base);
+    assert.match(q, /#ct\/term #card/);
+    assert.match(q, /key=k1/);
 });

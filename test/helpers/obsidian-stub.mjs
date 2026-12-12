@@ -135,3 +135,19 @@ export function moment(input, format, strict) {
     }
     return new MomentStub(new Date(input));
 }
+
+export class ItemView {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+}
+export class Component {
+    addChild(c) { return c; }
+    removeChild(c) { return c; }
+}
+export class Menu {
+    addItem() { return this; }
+    addSeparator() { return this; }
+    showAtMouseEvent() {}
+}
+export const MarkdownRenderer = { render: async () => {} };
+export function setIcon() {}

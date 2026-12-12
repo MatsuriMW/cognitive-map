@@ -1,12 +1,12 @@
-# Card Walk（刷卡）
+# Cognitive Map（认知地图）
 
 [English](./README.md) · **简体中文**
 
-> **愿景**：建立一个 Cognitive Delta Loop（认知增量循环），把人和 AI 沟通过程中获得的信息上的 delta 转变为人自己可以拥有的 alpha。
+> **愿景**：**Cognitive Map（认知地图）** 在 Obsidian 中合二为一两项核心思想：（1）建立 **认知增量循环（Cognitive Delta Loop）**，把人和 AI 沟通过程中获得的信息增量 *delta* 转变为人自己拥有的长期 *alpha*；（2）以 **建筑学认知地图（Cognitive Map）** 呈现认知科学——把 FSRS-6 DSR、空间记忆宫殿（Method of Loci）、凯文·林奇城市意象与爱德华·塔夫特信息密度原则铸成一座实时联动的 2.5D 认知城市。
 
 在 Obsidian 侧栏一张张温和复习笔记里的 `#card` 卡片与 `==挖空==`：先看问题，揭开后按「重来 / 困难 / 良好 / 简单」作答。默认自带独立 **FSRS-6 / FSRS-5** 排程（不装 Anki、手机电脑都能直接离线刷）；也可随时切回 **AnkiConnect** 模式并配合可选的 **Upstash Redis** 实现手机实时进电脑 Anki。内置 **Play / Classic 双模式游戏化**、**Socratic Tutor 追问** 与 **Cognitive Delta 提问收割 / 候诊室工作流**。
 
-![手机上的刷卡面板：顶上的同步状态写着电脑在线、Anki 开着；最近每次作答都有「已记 → 中转 → Anki」三格；下面是要刷的卡。](https://raw.githubusercontent.com/MatsuriMW/card-walk/main/docs/screenshot-zh.png)
+![手机上的认知地图侧栏：顶上的同步状态写着电脑在线、Anki 开着；最近每次作答都有「已记 → 中转 → Anki」三格；下面是要刷的卡。](https://raw.githubusercontent.com/MatsuriMW/cognitive-map/main/docs/screenshot-zh.png)
 
 界面随 Obsidian 语言自动切换（`简体中文` / `English`），详细设计与规范见 [DESIGN.md](./DESIGN.md)、[docs/cognitive-delta-spec.md](./docs/cognitive-delta-spec.md) 与 [docs/card-architecture-visualization-spec.md](./docs/card-architecture-visualization-spec.md)。
 
@@ -49,13 +49,22 @@
 
 ## 认知地图建筑沙盘与 FSRS-6 DSR 几何映射
 
-除侧栏卡片流外，Card Walk 设计了基于冷色调（普鲁士深钴蓝 / 冰川青蓝）与黑色调（碳黑 / 石墨灰）双色克制体系的 **2.5D 认知地图建筑沙盘**（完整规范见 [docs/card-architecture-visualization-spec.md](./docs/card-architecture-visualization-spec.md)，全特性独立示例文件集见 [examples/cognitive-map-showcase/](./examples/cognitive-map-showcase/)）。
+点击认知地图侧栏顶部的地图图标，或在命令面板运行 **打开认知地图全景沙盘**。右侧栏是唯一的刷卡控制台，主区全景地图作为实时联动的 2.5D 认知城市沙盘与体检修缮台：你在侧栏选卡、揭开答案、悬停 `1–4` 评分按钮、作答、`★` 点星或用 Socratic Tutor 追问时，沙盘上的立柱高度、风化层、地下桩基、今日漫步足迹与跨区飞桥都会实时同步变化；同时在地图上筛选范围或点击任意建筑，也可一键推回侧栏「指哪刷哪」。
 
-相比于缺少尺度锚点、无分面光影且无空间层级的均质网格，认知地图借用建筑学中的**城市街坊肌理、轴测受光/背光分面与落影、结构抗震荷载、时间风化与双轨立面标高尺**来组织全库卡片：
+![认知地图实机全景：左侧精确对齐 FSRS-6 稳定度 0d–180d 标高基准，中区展示按学科锚定的 2.5D 街坊肌理、居中街区名牌 ◇ 与独立地标尖塔 ◆，北侧虚线框标出缺卡重点主题，右下角集成活力 / 透视 / 跟随 / 指南入口](./docs/cognitive-map-overview.png)
+
+- **空间恒常性、街坊推镜与「跟随」特写**：大区按设置里配置的 `subjects` 固定顺序锚定空间方位（形成稳定的个人记忆宫殿），不因卡数增减互换象限。拖动旋转，滚轮或双指缩放，按住 `Shift` 拖动平移；点击街区中心名牌 `◇` 或区域下拉框（含「仅看已归类学科」快捷筛选）平滑飞入 1:200 街坊特写；开启右下角 **「跟随」**，切卡即自动推进到当前卡 1:200 近景，手动画布拖拽时自动暂停以免抢手。
+- **待审施工架、熄灯活力视图与城市代谢**：候诊室待审草稿以青蓝虚线脚手架落位到所属街区（高 Alpha 主题草稿同步点亮 `★`），点开即可原地 **「收进 / 跳过 / 查看详情」**。开启 **「活力」** 熄灯压暗休眠地坪与杂音荒地，凸显 `★` 现实高命中 CBD 街坊与活跃大厦；北侧缺卡重点主题虚线地块支持悬停预览与点击跳转，右下角 **`?` 指南气泡**随时速查体块语义、算法原理、记忆宫殿演化与参考思想（含 [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki) 详述）。
+
+| 实机特写与双栏联动 | 熄灯活力与 `?` 指南 | 原地体检与修缮抽屉 |
+| :---: | :---: | :---: |
+| ![开启「跟随」后，右栏揭开答案瞬间与左侧标高尺实时同步（重来/困难/良好/简单精确预报），1:200 街坊中亮起跨区双链飞桥](./docs/cognitive-map-follow-review.png) | ![勾选「仅看已归类学科」+「活力」视图并点开右下角 `?` 认知地图指南（含建筑解读、FSRS-6、记忆宫殿、Kevin Lynch 与 Tufte 参考思想及 GitHub Wiki 链接）](./docs/cognitive-map-vitality-guide.png) | ![点击任意认知块打开防剧透浮层体检面板：查看稳定度与回想率，在原位将无学科双链归入学科、重排重号块 ID、移除误标或直接推回侧栏刷这张](./docs/cognitive-map-inspector.png) |
+
+- **FSRS 向上盖楼 × Tutor 向下打桩**：每一轮实质性的 Socratic Tutor 追问（及派发 Agent Deck / 采纳改写）都会为卡片垂直向下深挖 `-Z` 地下桩基，配合半透明磨砂玻璃地坪、悬停局部 X 光线框、向下 `↓1 / ↓3 / ↓6` 标高刻度与工具栏 **「透视」** 开关。详见[设计规范](./docs/card-architecture-visualization-spec.md)、[示例文件集](./examples/cognitive-map-showcase/) 与 [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki)。
 
 ![从均质高度网格演进为建筑学认知空间沙盘](./docs/cognitive-map-architecture.svg)
 
-在这座认知地图沙盘里，**地面平面 $(X, Y)$ 负责表达知识的语义拓扑，而每一根立柱的竖向尺度、虚实分层与外立面构造，则与 FSRS-6 的 DSR 三元组（$S$ 稳定度、$R$ 可提取性、$D$ 难度）构成严格的一一映射**。每一根柱子都是一座会随时间自然风化、又能在复习时重新浇筑加高的建筑体块：
+在这座认知地图沙盘里，**地面平面 $(X, Y)$ 负责表达知识的语义拓扑，而每一根立柱的竖向尺度、虚实分层、材质固化阶段与外立面构造，则与 FSRS-6 的 DSR 三元组（$S$ 稳定度、$R$ 可提取性、$D$ 难度）构成严格的一一映射**。每一根柱子都是一座会随时间自然风化、又能在复习时重新浇筑加高的建筑体块：
 
 ![单根记忆立柱的 FSRS-6 DSR 三元组建筑几何解剖](./docs/cognitive-map-dsr-anatomy.svg)
 
@@ -63,10 +72,11 @@
 
 | 柱体的建筑学维度 | 绑定的 FSRS 变量 | 物理 / 认知含义 | 沙盘中的精确数学关系 |
 | :--- | :--- | :--- | :--- |
-| **封顶总高度 $Z$** | **稳定度 $S$**（Stability）+ `reps` | 这张卡在 $R=90\%$ 阈值下能维持的天数（代表“这座楼曾建到的最高标高”） | 未刷时为 `3.4 px` 贴地矮桩；开刷后采用对数压缩防爆表：$Z = \min\!\left(74,\; 5.4 + \min(12, 1.85\cdot\text{reps}) + 52\cdot\frac{\log_2(1+S)}{\log_2(366)}\right)$ |
-| **实心层 vs. 顶部虚线框比例** | **可提取性 $R(\Delta t, S)$**（Retrievability） | 距离上次复习过去 $\Delta t$ 天后，**今天此时此刻**还能想起来的概率 | 按 FSRS-6 幂律遗忘曲线 $R = \left(1 + F\cdot\frac{\Delta t}{S}\right)^{-0.1542}$：当 $R < 88\%$ 时，柱体分裂为下部 $Z\cdot R$ **实心玻璃层**与上部 $Z\cdot(1-R)$ **虚线风化脚手架** |
-| **外立面十字斜撑 + 阶梯底座** | **难度 $D \in [1, 10]$**（Difficulty）+ `lapses` | 卡片本身的认知消化阻力，以及在复习期发生坍塌（评 `1 重来`）的次数 | 当 $D \ge 7.1$ 或 `lapses >= 1` 时，底部长出深碳黑加宽阶梯承重基座，可见立面架起**十字抗震斜撑（Cross-Bracing）** |
-| **冷黑双色色阶深浅** | **成熟度分层**（$S$ 区间与未刷规则） | 区分“休眠矮桩”“刚点亮的新苗”与“已跨过短期记忆门槛的稳固柱” | 未刷桩为碳黑/石墨/钢蓝描边平顶桩；刚点亮（$0 < S < 3$ 天）为**冰川青蓝**；稳固期（$S \ge 3$ 天）转为沉稳的**普鲁士深钴蓝** |
+| **封顶总高度 $Z$** | **稳定度 $S$**（Stability） | 这张卡在 $R=90\%$ 阈值下能维持的天数（多子卡按中位 $S$ 聚合，并与左侧 `0d–180d` 标高尺严格 `1:1` 校准） | 未刷时为 `3.4 px` 贴地矮桩；开刷后纯按 $S$ 对数压缩：$Z = \min\!\left(74,\; 6 + 66\cdot\frac{\log_2(1+S)}{\log_2(366)}\right)$ |
+| **实心层 vs. 顶部虚线框比例** | **可提取性 $R(\Delta t, S)$**（Retrievability） | 距离上次复习过去 $\Delta t$ 天后，**今天此时此刻**还能想起来的概率（多子卡按最弱子卡预警） | 按 FSRS-6 幂律遗忘曲线 $R = \left(1 + F\cdot\frac{\Delta t}{S}\right)^{-0.1542}$：到达复习日且 $R < 90\%$ 时分裂为下部实心与上部虚线风化架（$R \in [70\%, 90\%)$ 亮起冰蓝黄金修缮窗） |
+| **外立面十字斜撑 + 立体阶梯基座** | **难度 $D \in [1, 10]$**（Difficulty）+ `lapses` | 卡片本身的认知消化阻力，以及在复习期发生坍塌（评 `1 重来`）的累计次数 | 当 $D \ge 7.1$ 或 `lapses >= 1` 时，底部长出 3D 立体阶梯承重基座，可见立面架起**十字抗震斜撑（Cross-Bracing）** |
+| **短期玻璃幕墙 vs. 长期钢混** | **巩固阶段**（$S$ 与复习次数阈值） | 借鉴 FSRS-7 长/短期记忆区分思想（保持本地 FSRS-6 调度兼容），一眼分辨「临时脚手架」与「固化资产」 | 当 $S < 7\text{ 天}$ 或 `reps <= 2` 时呈半透**冰蓝玻璃幕墙 + 楼层肋线**；跨过长期巩固门槛后固化为**普鲁士深钴蓝实心主楼** |
+| **向下深挖桩基 `-Z` 与认知卡型形态** | **Socratic Tutor 深度** + `#ct/*` 卡型 | 区分纯记忆与经过苏格拉底深挖的理解根基，以及对比/纠偏认知结构 | 每轮 Tutor 追问逐轮加深 `-Z` 地下桩基（$5 + 11\log_2(1+n)$，上限 `46 px`）；`#ct/contrast` 呈现并列双子塔，`#ct/correction` 呈现中段退台错层；`★` 现实命中带底座光晕与屋顶星标 |
 | **底面积 $(W \times H)$ 与坐标 $(X, Y)$** | **不绑定 DSR**（纯语义空间） | 严格保证「1 张卡 = 1 块等权地基」，不因难度或稳定度侵占邻卡面积 | $(X, Y)$ 由 `[[双链]]` 与非日期专题路径切分出的**大区 → 二级街坊院落 → 留白街巷**三级城市肌理决定；底面积仅随街坊内排布密度自适应 |
 
 为避免刷一次卡就突兀暴涨成摩天楼，柱高按半幅克制公式做 $\log_2(1 + S)$ 对数阻尼压缩（满级 `74 px` 封顶），并配合从石墨平桩、冰川青蓝新苗到普鲁士深钴蓝地标塔的冷黑双色成熟度阶位：
@@ -92,8 +102,8 @@ FSRS-6 的精妙之处在于 $D$、$S$、$R$ 不是三个孤立数字，而是�
 
 ### 三、建筑空间交互机制（双轨标高预测尺、可自由移动旋转轴心、跨区飞桥与漫步足迹）
 
-- **`33°` 真实微倾地面透视、双轨标高预测尺与可自由移动的垂直旋转轴心**：沙盘安放在 `33°` 微倾透视地面上，配备左上前向轴测定向光影（受光面 / 背光面明暗转折与柱底接地落影）、每个街区的正向防迷向**地标尖塔（`◇`）**以及左侧**双轨建筑立面标高尺**（主尺显示 `±0d` 至 `+180d` 基准，平行预测副尺实时标出当前选中块在 `1 重来 / 2 困难 / 3 良好 / 4 简单` 四档评分下的精确目标标高，与评分按钮悬停及 3D 柱顶**预浇筑目标标高虚线环**双向联动）。用户可通过**直接拖拽地面轴心锚环、双击任意地块、`Alt/Option + 点击` 或一键「轴心移至当前块」**将垂直旋转中轴自由插到任意认知街坊上（采用刚体投影补偿实现移轴瞬间全图零画面跳变），围绕目标知识簇做 `360°` 环视考察。
-- **Hover 即刻开刷、跨街区 `[[双链]]` 飞桥与持久化漫步足迹**：悬停任意认知块即可在右侧固定刷卡舱渲染完整 Markdown 正反面开刷，同时在空中向其它大区/街坊共享同一 `[[双链]]` 的认知块拉出三维抛物线张力飞桥，并以「街面投影线 + 屋顶实线步序节点」持久化保留整场认知漫步的足迹路线。
+- **`33°` 真实微倾地面透视、双轨标高预测尺与可自由移动的垂直旋转轴心**：沙盘安放在 `33°` 微倾透视地面上，配备左上前向轴测定向光影（受光面 / 背光面明暗转折与柱底接地落影）、每个大区最高建筑顶部的 3D **地标尖塔（`◆`）**以及左侧**双向建筑立面标高尺**（向上标注 `±0d` 至 `+180d` 记忆稳定度并联动右侧栏 `1/2/3/4` 预测刻度与柱顶预浇筑虚线环；向下延伸 `↓1 / ↓3 / ↓6` Tutor 深挖地基刻度）。用户可通过**直接拖拽地面轴心锚环、双击任意地块、`Alt/Option + 点击` 或一键定位**自由移动旋转中轴（采用刚体投影补偿确保移轴瞬间全图零画面跳变），围绕目标知识簇做 `360°` 环视考察。
+- **跨街区 `[[双链]]` 飞桥与实时漫步足迹**：在侧栏刷卡或地图检查任意认知块时，自动向其它大区/街坊共享同一 `[[双链]]` 的认知块拉出三维抛物线张力飞桥，并以「街面投影线 + 屋顶实线步序节点」实时绘制整场认知漫步的足迹路线（打开地图时自动恢复今日已有足迹）。
 
 ## 内置 Socratic Tutor 追问
 
@@ -132,22 +142,22 @@ FSRS-6 的精妙之处在于 $D$、$S$、$R$ 不是三个孤立数字，而是�
 
 ## 命令、依赖与网络
 
-- **常用命令**：`打开刷卡` · `立即保存 / 同步` · `切换 Play / Classic 模式` · `扫描近期提问并制卡` · `将当前行 / 选中内容加入 Tutor 追问` · `将当前行 / 选中内容存为候诊室草稿`
+- **常用命令**：`打开认知地图侧栏` · `打开认知地图全景沙盘` · `立即保存 / 同步` · `切换 Play / Classic 模式` · `扫描近期提问并制卡` · `将当前行 / 选中内容加入 Tutor 追问` · `将当前行 / 选中内容存为候诊室草稿`
 - **依赖要求**：Obsidian **1.5.0+**（桌面端 / 移动端通用）。默认本地 FSRS 模式**无需任何外部软件**；仅 Anki 模式需要 Anki + AnkiConnect + Flashcards 插件，Anki 手机同步需要自建 Upstash Redis，提问增强推荐配合 [Agent Deck](https://github.com/MatsuriMW/obsidian-agent-deck)。
 - **网络与隐私**：零遥测。插件仅按你的显式配置请求本机 AnkiConnect（默认 `http://127.0.0.1:8765`）、你自己填的 Upstash Redis REST 地址，或你配置的 BYOK 模型 / 本机 Ollama 接口。
 
 ## 安装与本地开发
 
-在 Obsidian「设置 → 第三方插件」搜索 **Card Walk**，使用 BRAT（`MatsuriMW/card-walk`），或从 [Releases](https://github.com/MatsuriMW/card-walk/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放进 `<你的库>/.obsidian/plugins/card-walk/`。
+在 Obsidian「设置 → 第三方插件」搜索 **Cognitive Map**（插件目录 ID 为 `card-walk`），使用 BRAT（`MatsuriMW/cognitive-map`），或从 [Releases](https://github.com/MatsuriMW/cognitive-map/releases) 下载 `main.js`、`manifest.json`、`styles.css` 放进 `<你的库>/.obsidian/plugins/card-walk/`。
 
 ```bash
 npm install
-npm run check        # eslint + node:test（138 项单测）+ esbuild + node --check
+npm run check        # eslint + node:test + esbuild + node --check
 npm run build:sync   # 构建并热重载进本机主库
 ```
 
 ## 反馈与协议
 
-欢迎通过 Twitter [@Matsurimywaifu](https://x.com/Matsurimywaifu) 或 [GitHub Issues](https://github.com/MatsuriMW/card-walk/issues) 交流反馈。
+欢迎通过 Twitter [@Matsurimywaifu](https://x.com/Matsurimywaifu)、[GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki) 或 [GitHub Issues](https://github.com/MatsuriMW/cognitive-map/issues) 交流反馈。
 
 [MIT](./LICENSE)

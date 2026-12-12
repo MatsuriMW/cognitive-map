@@ -1,35 +1,38 @@
 import { shiftIsoDay, stripCognitiveMarks } from "./card-meta.js";
 import {
+    PRIVATE_LOG_HEADER,
     buildAlphaProfile,
+    buildBeliefTemplate,
     buildConsolidatePrompt,
     buildCustomRuleSet,
     buildDeepDeltaPrompt,
     buildDeltaCardPrompt,
+    buildTemplateDraft,
     buildTutorQueueLine,
     classifyQuestion,
     deltaKey,
     extractJournalCandidates,
+    formatDeltaLogLine,
     normalizeLlmDraft,
+    parseBtwFeed,
     parseDismissedKeys,
     parseDreamMemoryCandidate,
     parseMultiDraftReply,
     parsePendingKeys,
     rankAndDedupeCandidates,
     redactText,
+    splitBeliefArrow,
 } from "./delta.js";
 import { allCards } from "./pool.js";
 import { callTutorLlm } from "./tutor-llm.js";
 import { trimSlashes, withTrailingSlash } from "./utils.js";
-import { appendLine } from "./vault-edit.js";
+import { appendLine, invalidateVaultCaches, markInternalWrite } from "./vault-edit.js";
 
 const PULSE_TTL_MS = 5 * 60 * 1000;
+export { parseBtwFeed };
 
 export function invalidateDeltaPulse(plugin) {
-    if (plugin) plugin._deltaPulse = null;
-}
-
-function markSelfWrite(plugin) {
-    if (plugin) plugin._internalWriteAt = Date.now();
+    invalidateVaultCaches(plugin, { pool: false, pulse: true });
 }
 
 export function getAgentDeckPlugin(plugin) {
@@ -88,20 +91,19 @@ export function classifyDeltaVaultEvent(plugin, filePath) {
     return "";
 }
 
-export function parseBtwFeed(raw, { startDate = "", endDate = "" } = {}) {
-    const m = /```json\r?\n([\s\S]*?)\r?\n```(?:\s*$)/m.exec(String(raw || ""));
-    if (!m) return [];
-    let rows;
-    try { rows = JSON.parse(m[1]); } catch { return []; }
-    if (!Array.isArray(rows)) return [];
-    return rows.filter((r) => {
-        if (!r || typeof r !== "object" || !String(r.ask || "").trim()) return false;
-        const d = String(r.date || "");
-        return !d || ((!startDate || d >= startDate) && (!endDate || d <= endDate));
-    });
-}
-
 export const getCustomRuleSet = (settings) => buildCustomRuleSet(settings?.deltaCustomTriggers, settings?.deltaCustomIgnore);
+
+export function buildManualInboxDraft(raw, { src = "", todayIso = "", key = "", reasonLabel = "", settings = null, langCode = "zh" } = {}) {
+    const isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(raw);
+    if (isCard) return normalizeLlmDraft(raw, { src, key, seen: 1 }, { coolIso: todayIso, reasonLabel });
+    const arrow = splitBeliefArrow(raw);
+    if (arrow) return buildBeliefTemplate(arrow.before, arrow.after, { coolIso: todayIso, src, key, reasonLabel, langCode });
+    const cls = classifyQuestion(raw, { mode: "journal", customRules: getCustomRuleSet(settings) });
+    return buildTemplateDraft(
+        { text: raw, src, key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" },
+        { coolIso: todayIso, style: "card", reasonLabel },
+    );
+}
 
 function pushTranscriptQuestion(rawItems, r, endDate, fallbackPrefix = "agent", customRules = null) {
     const cls = classifyQuestion(r?.ask, { mode: "transcript", isBtw: !!r?.isBtw, isSideQuestion: !!r?.isSideQuestion, customRules });
@@ -245,16 +247,15 @@ export async function saveInboxDraft(plugin, blockText, { dateIso, key = "" } = 
         if (cur.includes(clean)) return { ok: false, reason: "dupTarget", targetPath };
     }
     const line = existing && cur.trim() ? `\n${clean}` : clean;
-    markSelfWrite(plugin);
+    markInternalWrite(plugin);
     const res = await appendLine(vault, targetPath, "", line, "");
-    plugin.poolService.cache = null;
-    invalidateDeltaPulse(plugin);
+    invalidateVaultCaches(plugin, { pool: true, pulse: true });
     return {
         ok: true, path: targetPath,
         undo: async () => {
-            markSelfWrite(plugin);
+            markInternalWrite(plugin);
             const ok = await res.undo();
-            if (ok) { plugin.poolService.cache = null; invalidateDeltaPulse(plugin); }
+            if (ok) invalidateVaultCaches(plugin, { pool: true, pulse: true });
             return ok;
         },
     };
@@ -271,16 +272,15 @@ export async function saveTutorCandidate(plugin, cand, todayIso, reasonLabel = "
         if (cand?.key && cur.includes(`key=${cand.key}`)) return { ok: false, reason: "harvestDupKey" };
         if (cur.includes(line)) return { ok: false, reason: "dupTarget" };
     }
-    markSelfWrite(plugin);
+    markInternalWrite(plugin);
     const res = await appendLine(vault, targetPath, "", line, "");
-    plugin.poolService.cache = null;
-    invalidateDeltaPulse(plugin);
+    invalidateVaultCaches(plugin, { pool: true, pulse: true });
     return {
         ok: true,
         undo: async () => {
-            markSelfWrite(plugin);
+            markInternalWrite(plugin);
             const ok = await res.undo();
-            if (ok) { plugin.poolService.cache = null; invalidateDeltaPulse(plugin); }
+            if (ok) invalidateVaultCaches(plugin, { pool: true, pulse: true });
             return ok;
         },
     };
@@ -296,16 +296,16 @@ export async function dismissCandidate(plugin, cand, todayIso) {
     }
     const linkM = stripCognitiveMarks(cand.text || "").match(/\[\[([^\]|#\n]+)/);
     const topic = linkM ? linkM[1].trim() : (cand.projects?.[0] || "");
-    const line = `- ${todayIso} \`${cand.key}\`` + (topic ? ` [[${topic}]]` : "");
-    markSelfWrite(plugin);
-    const res = await appendLine(vault, targetPath, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n");
-    invalidateDeltaPulse(plugin);
+    const line = formatDeltaLogLine({ day: todayIso, key: cand.key, topic });
+    markInternalWrite(plugin);
+    const res = await appendLine(vault, targetPath, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
+    invalidateVaultCaches(plugin, { pool: false, pulse: true });
     return {
         ok: true,
         undo: async () => {
-            markSelfWrite(plugin);
+            markInternalWrite(plugin);
             const ok = await res.undo();
-            if (ok) invalidateDeltaPulse(plugin);
+            if (ok) invalidateVaultCaches(plugin, { pool: false, pulse: true });
             return ok;
         },
     };

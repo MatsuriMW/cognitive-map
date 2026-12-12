@@ -328,7 +328,7 @@ export function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, rec
     const r = hasSession ? recap : fallback || recap || { answered: 0, ms: 0, rescued: 0, milestones: 0, burned: 0, helped: 0, leeches: 0, subjects: {}, oldest: null };
     const card = box.createDiv({ cls: "cw-recap" + (met ? " is-met" : "") });
     const head = card.createDiv({ cls: "cw-recap-head" });
-    head.createSpan({ cls: "cw-recap-stamp", text: `Card Walk · ${today}` });
+    head.createSpan({ cls: "cw-recap-stamp", text: `${t("viewTitle")} · ${today}` });
     const steps = r.answered || done, mins = r.ms > 0 ? Math.max(1, Math.round(r.ms / 60000)) : 0;
     const statsText = mins ? t("recapStats", { n: steps, m: mins }) : t("recapStepsOnly", { n: steps });
     head.createSpan({ cls: "cw-recap-stats", text: statsText });
@@ -373,7 +373,7 @@ export function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, rec
     btns.createEl("button", { text: t("more10") }).onclick = () => onMore(10);
     if (wrappedUp && !met && onResumeGoal) btns.createEl("button", { text: t("resumeGoal") }).onclick = onResumeGoal;
     btns.createEl("button", { text: t("recapCopy"), cls: "cw-btn-quiet" }).onclick = async () => {
-        const text = formatRecapCopy({ header: `Card Walk · ${today} (${title})`, stats: statsText, highlights: hiTexts, oldest: oldestText });
+        const text = formatRecapCopy({ header: `${t("viewTitle")} · ${today} (${title})`, stats: statsText, highlights: hiTexts, oldest: oldestText });
         try {
             await window.navigator?.clipboard?.writeText(text);
             new Notice(t("recapCopied"));

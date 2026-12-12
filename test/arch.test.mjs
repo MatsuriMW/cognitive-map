@@ -17,6 +17,7 @@ const LAYERS = {
     "gamify.js": 0,
     "i18n.js": 0,
     "subjects.js": 0,
+    "pool-audit.js": 0,
     "alpha-log.js": 1,
     "anki.js": 1,
     "harvest.js": 1,
@@ -43,6 +44,11 @@ const LAYERS = {
     "triage-view.js": 2,
     "tutor-chat.js": 2,
     "ui-shared.js": 2,
+    "pool-map-canvas.js": 2,
+    "pool-map-inspector.js": 2,
+    "pool-map-overlays.js": 2,
+    "pool-map-shapes.js": 2,
+    "pool-map-view.js": 2,
     "view.js": 2,
     "walk-card.js": 2,
     "main.js": 3,
@@ -138,6 +144,12 @@ test("styles.css declares all referenced --cw-* custom properties and preserves 
     const referenced = [...css.matchAll(/var\(\s*(--cw-[a-z0-9-]+)/gi)].map((m) => m[1]);
     const undef = [...new Set(referenced.filter((v) => !declared.has(v)))];
     assert.deepEqual(undef, [], `Undefined --cw-* CSS variables: ${undef.join(", ")}`);
+
+    const mapCss = css.split("/* Cognitive map */")[1] || "";
+    const mapDecl = new Set([...mapCss.matchAll(/(--cw-[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+    const mapRef = [...mapCss.matchAll(/var\(\s*(--cw-[a-z0-9-]+)/gi)].map((m) => m[1]).filter((v) => !v.startsWith("--cw-card") || mapCss.includes(v));
+    const mapUndef = [...new Set(mapRef.filter((v) => !mapDecl.has(v)))];
+    assert.deepEqual(mapUndef, [], `Undefined --cw-* CSS variables in Cognitive Map: ${mapUndef.join(", ")}`);
 
     for (const sel of [".cw-view .cw-actions button.mod-cta", ".cw-view button.cw-src-link", ".cw-view button.cw-harvest-parent"]) {
         assert.ok(css.includes(sel), `styles.css must keep explicit override for ${sel}`);

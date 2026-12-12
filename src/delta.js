@@ -6,6 +6,7 @@ import {
     deltaKey,
     findExistingCardMatch,
     indexExistingCards,
+    jaccard,
     matchCustomRule,
     redactText,
     scoreAlphaSignal,
@@ -375,13 +376,7 @@ export function rankAndDedupeCandidates(rawItems, { dismissedKeys = new Set(), p
     filtered.sort(cmp);
     const deduped = [];
     for (const it of filtered) {
-        const dup = deduped.find((ex) => {
-            if (ex.key === it.key) return true;
-            if (it._tok.size < 2 || !ex._tok.size) return false;
-            let inter = 0;
-            for (const t of it._tok) if (ex._tok.has(t)) inter++;
-            return inter / (it._tok.size + ex._tok.size - inter) >= 0.65;
-        });
+        const dup = deduped.find((ex) => ex.key === it.key || (it._tok.size >= 2 && ex._tok.size > 0 && jaccard(it._tok, ex._tok) >= 0.65));
         if (!dup) { deduped.push(it); continue; }
         dup.isBtw = Boolean(dup.isBtw || it.isBtw);
         for (const r of it.reasons || []) if (!dup.reasons.includes(r)) dup.reasons.push(r);
@@ -420,9 +415,10 @@ export function rankAndDedupeCandidates(rawItems, { dismissedKeys = new Set(), p
 }
 
 export {
-    ALPHA_TOPIC_BONUS, BELIEF_UPDATE_RE, TASTE_CHECK_RE, buildAlphaProfile, buildCustomRuleSet, countRecentEntries,
-    deltaKey, extractPastedChatCandidates, findExistingCardMatch, indexExistingCards, matchCustomRule,
-    parseCustomRules, parseDeltaLogEntries, redactText, scoreAlphaSignal,
+    ALPHA_TOPIC_BONUS, BELIEF_UPDATE_RE, PRIVATE_LOG_HEADER, TASTE_CHECK_RE, buildAlphaProfile,
+    buildCustomRuleSet, countRecentEntries, deltaKey, extractPastedChatCandidates, findExistingCardMatch,
+    formatDeltaLogLine, indexExistingCards, matchCustomRule, parseBtwFeed, parseCustomRules,
+    parseDeltaLogEntries, redactText, scoreAlphaSignal,
 } from "./delta-rules.js";
 
 export {

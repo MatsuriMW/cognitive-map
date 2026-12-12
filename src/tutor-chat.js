@@ -1,8 +1,8 @@
-import { MarkdownRenderer, Notice } from "obsidian";
+import { Component, MarkdownRenderer, Notice } from "obsidian";
+import { bumpTutorDepth } from "./alpha-log.js";
 import { splitFenceSegments, stripCognitiveMarks } from "./card-meta.js";
 import { LIST_PREFIX_RE, cardMd, cardText, stripBlockId } from "./card-text.js";
 import { deltaKey, normalizeLlmDraft } from "./delta.js";
-import { recordDayCount } from "./gamify.js";
 import { playTriageFx, tryResolveLeech } from "./gamify-ui.js";
 import { saveInboxDraft } from "./harvest.js";
 import { promoteBlockDirect, replaceCardBlock, toggleTutorDone } from "./inbox.js";
@@ -15,7 +15,7 @@ import {
     normalizeTutorProvider,
     resolveTutorEngine,
 } from "./tutor-llm.js";
-import { bindDraftKeys, bindInternalLinks, buildCardTutorPrompt, copyTutorPrompt, dispatchToTutor, exitTriageRow, getTutorDelegator, undoNotice } from "./ui-shared.js";
+import { bindDraftKeys, bindInternalLinks, buildCardTutorPrompt, commitWithUndo, copyTutorPrompt, dispatchToTutor, exitTriageRow, getTutorDelegator } from "./ui-shared.js";
 import { trimSlashes } from "./utils.js";
 
 export function tutorEngineLabel(v) {
@@ -49,6 +49,7 @@ export async function openCardTutor(view, cardEl, st, btn, { scenarioCheck = fal
         if (btn) btn.disabled = true;
         try {
             if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+                if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
                 tryResolveLeech(view, cardEl, st, btn?.getBoundingClientRect?.());
             }
         } finally {
@@ -170,36 +171,48 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
     const hbtns = head.createSpan({ cls: "cw-tutor-head-btns" });
     const contentBox = drawer.createDiv({ cls: "cw-tutor-body" });
 
-    const finishTutorAction = async (btnEl, fxKind, mainUndo, msgText, finishQueue = false) => {
+    const finishTutorAction = async (btnEl, fxKind, mainUndo, msgText, finishQueue = false, mapEvent = null) => {
         const rect = btnEl.getBoundingClientRect();
         let qDone = null;
         if (finishQueue && st.isTutorQueue && st.queueItem && !st.queueCompleted) {
             const dr = await toggleTutorDone(p, st.queueItem);
             if (dr.ok) { qDone = dr; st.queueCompleted = true; }
         }
-        p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", 1));
-        for (const v of p.views()) v.updateGoal();
+        if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
         playTriageFx(view, rect, fxKind);
-        undoNotice(msgText, async () => {
-            let ok = await mainUndo();
-            if (qDone?.undo) {
-                if (await qDone.undo()) st.queueCompleted = false;
-                else ok = false;
-            }
-            if (ok) {
-                p.recordDayPlay((dp) => recordDayCount(dp, "tutorActed", -1));
-                for (const v of p.views()) v.updateGoal();
-            }
-            if (qDone) view.render();
-            return ok;
+        commitWithUndo(p, {
+            field: "tutorActed",
+            msg: msgText,
+            mapEvent,
+            undo: async () => {
+                let ok = await mainUndo();
+                if (qDone?.undo) {
+                    if (await qDone.undo()) st.queueCompleted = false;
+                    else ok = false;
+                }
+                return ok;
+            },
+            onUndo: (ok) => {
+                if (ok && !st.isTutorQueue) bumpTutorDepth(p, st.it, -1);
+                if (qDone) view.render();
+            },
         });
         if (qDone && st.rowEl?.isConnected) exitTriageRow(view, st.rowEl, ".cw-tutor-row");
     };
 
+    const disposeMsgsOwner = () => {
+        if (!st._msgsOwner) return;
+        (view.renderOwner || view).removeChild?.(st._msgsOwner);
+        st._msgsOwner = null;
+    };
+    st._tutorDispose = disposeMsgsOwner;
+
     const renderBody = () => {
+        disposeMsgsOwner();
         contentBox.empty();
         hbtns.empty();
         const ready = hasTutorCredentials(p.settings);
+        st._msgsOwner = ready ? ((view.renderOwner || view).addChild?.(new Component()) || view) : null;
         if (ready) {
             const jt = hbtns.createEl("button", { text: t("tutorJustTell"), cls: "cw-btn-quiet" });
             jt.onclick = () => sendMessage(t("tutorJustTellPrompt"));
@@ -208,6 +221,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
             const dk = hbtns.createEl("button", { text: t("tutorToDeck"), cls: "cw-btn-quiet" });
             dk.onclick = async () => {
                 if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+                    if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
                     tryResolveLeech(view, cardEl, st, dk.getBoundingClientRect());
                 }
             };
@@ -246,6 +260,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
                 const db = acts.createEl("button", { text: t("dispatchTutor") });
                 db.onclick = async () => {
                     if (await dispatchToTutor(view, st.it, buildCardTutorPrompt(st.it, reason))) {
+                        if (!st.isTutorQueue) bumpTutorDepth(p, st.it, 1);
                         tryResolveLeech(view, cardEl, st, db.getBoundingClientRect());
                     }
                 };
@@ -260,7 +275,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
             const bubble = msgsEl.createDiv({ cls: `cw-tutor-msg cw-md markdown-rendered is-${m.role}` });
             if (m.role === "assistant") {
                 bindInternalLinks(view.app, bubble, st.it.file.path);
-                MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, view);
+                MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, st._msgsOwner || view);
                 if (hasInbox || !st.isTutorQueue) {
                     const detected = extractCardFromReply(m.content);
                     const saveBtn = bubble.createEl("button", {
@@ -291,7 +306,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
                                     const res = await saveInboxDraft(p, ta.value, { dateIso: today, key: draftKey });
                                     if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
                                     box.remove();
-                                    await finishTutorAction(commitBtn, "draft", res.undo, t("harvestSaved", { p: res.path }), true);
+                                    await finishTutorAction(commitBtn, "draft", res.undo, t("harvestSaved", { p: res.path }), true, { type: "inboxChanged" });
                                 } finally { setBusy(false); }
                             };
                             const promBtn = sActs.createEl("button", {
@@ -305,7 +320,7 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
                                     const res = await promoteBlockDirect(p, ta.value, { key: draftKey, src, todayIso: today });
                                     if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
                                     box.remove();
-                                    await finishTutorAction(promBtn, "promote", res.undo, t("promotedTo", { p: res.targetPath }), true);
+                                    await finishTutorAction(promBtn, "promote", res.undo, t("promotedTo", { p: res.targetPath }), true, { type: "inboxChanged" });
                                 } finally { setBusy(false); }
                             };
                         }
@@ -372,7 +387,9 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
         try {
             const apiMsgs = sess.messages.map((m) => ({ role: m.role, content: m.content }));
             const reply = await callTutorLlm(p.settings, buildSystem(view, st), apiMsgs);
+            const lastUser = [...sess.messages].reverse().find((m) => m.role === "user");
             sess.messages.push({ role: "assistant", content: reply });
+            if (!st.isTutorQueue && lastUser && !lastUser.hidden) bumpTutorDepth(p, st.it, 1);
             tryResolveLeech(view, cardEl, st, drawer.getBoundingClientRect());
         } catch (e) {
             sess.error = e?.message || String(e);

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { bumpTutorDepth } from "../src/alpha-log.js";
 import { DEFAULTS } from "../src/constants.js";
 import { DAY_MS, FSRS5_DEFAULTS, FSRS6_DEFAULTS, reviewCard } from "../src/fsrs.js";
 import { initI18n, t } from "../src/i18n.js";
@@ -370,4 +371,34 @@ test("LocalScheduler.nudgeNoteDue pulls future card due today without mutating s
     assert.equal(await res.undo(), true);
     assert.equal(sched.state.cards[cid].due, futureDue);
     assert.equal(sched.state.cards[cid].buriedDay, "2026-12-08");
+});
+
+test("LocalScheduler.flush skips clean disk I/O, serializes concurrent flushes, preserves tutor undo, and picks up new settings", async () => {
+    const p = makePlugin();
+    let writes = 0, reads = 0;
+    const origWrite = p.app.vault.adapter.write, origRead = p.app.vault.adapter.read;
+    p.app.vault.adapter.write = async (path, data) => { writes++; return origWrite(path, data); };
+    p.app.vault.adapter.read = async (path) => { reads++; return origRead(path); };
+
+    const sched = new LocalScheduler(p);
+    await sched.init();
+    await sched.flush();
+    assert.equal(writes, 0, "clean flush must not write disk");
+    assert.equal(reads, 0, "clean flush must not read disk");
+
+    p.scheduler = { local: sched };
+    const it = { file: { path: "Notes/T.md" }, line: 0, kind: "card", text: "- Tutor card #card ^t1\n  - Ans" };
+    bumpTutorDepth(p, it, 1);
+    await Promise.all([sched.flush(), sched.flush()]);
+    assert.equal(writes, 1, "concurrent flushes must serialize and coalesce clean follow-up");
+
+    bumpTutorDepth(p, it, -1);
+    await sched.flush();
+    const saved = JSON.parse(p._disk.get("vault-cfg/plugins/card-walk/fsrs-state.json"));
+    assert.equal(saved.tutor?.[sched.noteKey(it)], undefined, "decremented tutor depth must not resurrect on disk merge");
+
+    p.settings.fsrsWeights = FSRS5_DEFAULTS.join(", ");
+    assert.equal(sched.resolveWeights()[19], 0);
+    p.settings.fsrsWeights = FSRS6_DEFAULTS.join(", ");
+    assert.equal(sched.resolveWeights()[20], FSRS6_DEFAULTS[20]);
 });

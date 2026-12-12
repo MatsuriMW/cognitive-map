@@ -1,4 +1,4 @@
-import { Keymap, MarkdownRenderer, Notice } from "obsidian";
+import { Component, Keymap, MarkdownRenderer, Notice } from "obsidian";
 import { logRetiredCard, readHelpedCount } from "./alpha-log.js";
 import { BURN_MIN_DAYS, GOAL_FX_SUPPRESS_MS, MATURE_SCENARIO_MIN_DAYS } from "./constants.js";
 import { SELF_MARK, cardMd, clozeMask, clozeReveal, ctxMd, listEnds, plain } from "./card-text.js";
@@ -25,7 +25,7 @@ import { attachFocusSwipe } from "./swipe.js";
 import { showWalkCardMenu } from "./triage-view.js";
 import { openCardTutor } from "./tutor-chat.js";
 import { resolveTutorEngine } from "./tutor-llm.js";
-import { bindInternalLinks, getTutorDelegator, undoNotice } from "./ui-shared.js";
+import { bindInternalLinks, commitWithUndo, getTutorDelegator } from "./ui-shared.js";
 import { trimSlashes } from "./utils.js";
 
 function createCardState(it, prev, full, hidden, done) {
@@ -100,6 +100,12 @@ export function renderWalkCard(view, parent, it, depth) {
     const leechLimit = () => Math.max(0, Number(p.settings.leechThreshold) || 0);
     const refreshFrames = () => applyCardFrames(c, st, lateOf(), p.isPlayMode(), leechLimit(), p.isPlayMode() ? p.scheduler.ghostOf(st.card) : null);
 
+    let paintOwner = null;
+    const disposePaintOwner = () => {
+        if (!paintOwner) return;
+        (view.renderOwner || view).removeChild?.(paintOwner);
+        paintOwner = null;
+    };
     const paint = async () => {
         const seq = (st.paintSeq = (st.paintSeq || 0) + 1), m = st.revealed ? full : hiddenOf(st.target ?? null, st.reverse), x = st.level != null && it.ctx[st.level];
         let out = m;
@@ -109,8 +115,10 @@ export function renderWalkCard(view, parent, it, depth) {
             if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) { new Notice(t("ctxStale")); st.level = null; crumbs(); }
             else out = ctxMd(L, x.line, end, it, !st.revealed && it.kind === "card" ? lines[0] + (lines.length > 1 ? "\n\t- …" : "") : m);
         }
+        disposePaintOwner();
+        paintOwner = (view.renderOwner || view).addChild?.(new Component()) || view;
         body.empty();
-        await MarkdownRenderer.render(view.app, out, body, it.file.path, view);
+        await MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
         if (seq !== st.paintSeq || out === m) return;
         const tw = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let n;
         while ((n = tw.nextNode()) && !n.data.includes(SELF_MARK));
@@ -150,8 +158,9 @@ export function renderWalkCard(view, parent, it, depth) {
         full = clozeReveal(md);
         paint();
     };
+    const dispose = () => { disposePaintOwner(); st._tutorDispose?.(); };
     if (prev) {
-        c.cwState = { st, refill: () => {}, refreshMode: refreshFrames, cycleCrumb };
+        c.cwState = { st, refill: () => {}, refreshMode: refreshFrames, cycleCrumb, dispose };
         refreshFrames();
         const foot = c.createDiv({ cls: "cw-prev-foot" });
         foot.createDiv({ cls: "cw-anki is-done", text: `${t("ease" + prev.ease)} · ${prev.label}` });
@@ -169,17 +178,16 @@ export function renderWalkCard(view, parent, it, depth) {
         const res = await p.poolService.uncard(it);
         if (!res.ok) { new Notice(t(res.reason)); return; }
         const ret = mode === "obsolete" ? await logRetiredCard(p, it, { tag: "obsolete" }) : null;
-        p.recordDayPlay((dp) => recordDayCount(dp, "pruned", 1));
         tryResolveLeech(view, c, st);
-        for (const v of p.views()) v.updateGoal();
-        undoNotice(mode === "obsolete" ? t("retiredObsoleteMsg") : t("uncarded", { f: it.file.basename }), async () => {
-            const ok = await res.undo();
-            if (ok) {
-                if (ret?.undo) await ret.undo();
-                p.recordDayPlay((dp) => recordDayCount(dp, "pruned", -1));
-                for (const v of p.views()) v.updateGoal();
-            }
-            return ok;
+        commitWithUndo(p, {
+            field: "pruned",
+            msg: mode === "obsolete" ? t("retiredObsoleteMsg") : t("uncarded", { f: it.file.basename }),
+            mapEvent: { type: "uncard", it },
+            undo: async () => {
+                const ok = await res.undo();
+                if (ok && ret?.undo) await ret.undo();
+                return ok;
+            },
         });
         if (p.settings.fxSound) FX.erase(fxVol(p.settings), packNow());
         view.dismissWalk(c);
@@ -199,25 +207,25 @@ export function renderWalkCard(view, parent, it, depth) {
             row.empty(); c.querySelector(".cw-leech")?.remove();
             if (statusEl) { statusEl.removeClass("is-off"); statusEl.addClass("is-done"); statusEl.setText(t("burnFloat")); }
             recordSessionBurn(view.recap, 1);
-            p.recordDayPlay((dp) => recordDayCount(dp, "burned", 1));
             const pack = normalizeFxPack(p.settings.fxPack), vol = fxVol(p.settings);
             if (p.settings.fxSound) FX.burn(vol, pack);
             if (p.settings.fxAnim) { FX.burst(rect, true, true, "burn"); FX.float(rect, t("burnFloat"), "is-burn"); FX.cardReact(c, "big"); }
             tryResolveLeech(view, c, st, rect, 260);
-            for (const v of p.views()) v.updateGoal();
             if (p.settings.fxAnim) {
                 const target = view.goalEl?.querySelector(".cw-trail-walker, .cw-trail-lamp, .cw-goal-text");
                 if (target?.isConnected) FX.sparkTo(rect, target.getBoundingClientRect(), { color: "#e5a93c", gold: true, onArrive: () => FX.hopWalker(view.goalEl) });
             }
             flashCardSweep(c);
-            undoNotice(t("burnedOne"), async () => {
-                const ok = await res.undo();
-                if (ok) {
+            p.emitMap?.({ type: "burn", it, card: st.card });
+            commitWithUndo(p, {
+                field: "burned",
+                msg: t("burnedOne"),
+                undo: res.undo,
+                onUndo: (ok) => {
+                    if (!ok) return;
                     recordSessionBurn(view.recap, -1);
-                    p.recordDayPlay((dp) => recordDayCount(dp, "burned", -1));
-                    for (const v of p.views()) v.updateGoal();
-                }
-                return ok;
+                    p.emitMap?.({ type: "burn", it, card: st.card, undone: true });
+                },
             });
             setTimeout(() => st.done?.(), 650);
         } catch (e) {
@@ -253,6 +261,7 @@ export function renderWalkCard(view, parent, it, depth) {
         st.revealed = true; paint();
         if (p.settings.fxSound) FX.reveal(fxVol(p.settings), packNow());
         p.tracker.spend(st); p.tracker.tick(st, "look"); syncButtons();
+        if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "reveal" });
         if (p.isPlayMode() && p.settings.fxAnim) FX.cardReveal(c, body, row);
     };
     if (hiddenOf(null, false) !== full) {
@@ -282,8 +291,9 @@ export function renderWalkCard(view, parent, it, depth) {
         statusEl.setText(res.statusText);
         statusEl.toggleClass("is-off", !!res.off);
         refreshFrames(); syncButtons(); syncScenarioBtn();
+        if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "refill" });
     };
-    c.cwState = { st, refill, refreshMode: () => { refreshFrames(); syncButtons(); }, cycleCrumb };
+    c.cwState = { st, refill, refreshMode: () => { refreshFrames(); syncButtons(); }, cycleCrumb, dispose };
     refreshFrames();
     if (statusEl) refill();
     attachFocusSwipe(view, c, st);
@@ -309,6 +319,8 @@ function answerButtons(view, row, el, st, cardEl) {
         if (!p.mobile) top.createEl("kbd", { cls: "cw-kbd", text: ease === 3 && p.settings.simpleRating ? "␣" : String(ease) });
         const ivlHint = st.card?._preview?.[ease];
         if (ivlHint) b.createSpan({ cls: "cw-ease-ivl", text: ivlHint });
+        b.onmouseenter = b.onfocus = () => p.emitMap?.({ type: "hint", it: st.it, ease });
+        b.onmouseleave = b.onblur = () => p.emitMap?.({ type: "hint", it: st.it, ease: null });
         b.onclick = async (evt) => {
             evt.stopPropagation();
             const rect = b.getBoundingClientRect();
@@ -387,6 +399,7 @@ function answerButtons(view, row, el, st, cardEl) {
                     }
                 }
                 if (ease >= 3) tryResolveLeech(view, cardEl, st, rect, hasAnswerFloat ? 260 : 0);
+                p.emitMap?.({ type: "answer", it: st.it, ease, card: st.card, res, stageHit, rescued, ghostCleared, flow: view.flow });
                 if (trackPlay) for (const v of p.views()) v.updateGoal();
                 if (isPlay) {
                     FX.pulsePill(view.goalEl?.querySelector(".cw-flow-pill"));

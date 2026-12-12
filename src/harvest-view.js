@@ -1,7 +1,6 @@
 import { Notice } from "obsidian";
 import { setCwCool, shiftIsoDay } from "./card-meta.js";
 import { buildBatchDeltaPrompt, buildTemplateDraft } from "./delta.js";
-import { recordDayCount } from "./gamify.js";
 import { playTriageFx } from "./gamify-ui.js";
 import {
     dismissCandidate,
@@ -17,7 +16,7 @@ import { lang, t } from "./i18n.js";
 import { allCards } from "./pool.js";
 import { openWildLapseTutor } from "./tutor-chat.js";
 import { hasTutorCredentials } from "./tutor-llm.js";
-import { bindDraftKeys, copyTutorPrompt, exitTriageRow, formatSrcLabel, getTutorDelegator, openMetaSrc, undoNotice } from "./ui-shared.js";
+import { bindDraftKeys, commitWithUndo, copyTutorPrompt, exitTriageRow, formatSrcLabel, getTutorDelegator, openMetaSrc, undoNotice } from "./ui-shared.js";
 import { trimSlashes } from "./utils.js";
 
 const REASON_KEY = {
@@ -156,19 +155,14 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
         try {
             const res = await fn();
             if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, fxKind);
             onSaved();
-            undoNotice(fmtMsg(res), async () => {
-                const ok = await res.undo();
-                if (ok) {
-                    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-                    for (const v of p.views()) v.updateGoal();
-                    if (view.harvestState?.candidates && !view.harvestState.candidates.includes(cand)) view.harvestState.candidates.unshift(cand);
-                }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed", msg: fmtMsg(res), undo: res.undo, mapEvent: { type: "inboxChanged" },
+                onUndo: (ok) => {
+                    if (ok && view.harvestState?.candidates && !view.harvestState.candidates.includes(cand)) view.harvestState.candidates.unshift(cand);
+                    view.render();
+                },
             });
             exitTriageRow(view, row);
         } finally { setBusy(false); }
@@ -244,18 +238,10 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
             const res = await fn(draft);
             if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
             const idx = dropCand();
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, fxKind);
-            undoNotice(fmtMsg(res), async () => {
-                const ok = await res.undo();
-                if (ok) {
-                    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1));
-                    for (const v of p.views()) v.updateGoal();
-                    restoreCand(idx);
-                }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed", msg: fmtMsg(res), undo: res.undo, mapEvent: { type: "inboxChanged" },
+                onUndo: (ok) => { if (ok) restoreCand(idx); view.render(); },
             });
             exitRow();
         } finally { if (btn.isConnected) btn.disabled = false; }
@@ -296,14 +282,10 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
             const res = await saveTutorCandidate(p, cSend, todayIso, rLabel);
             if (!res.ok) { new Notice(t(res.reason)); return; }
             const idx = dropCand();
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, "draft");
-            undoNotice(t("movedTutorMsg"), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1)); for (const v of p.views()) v.updateGoal(); restoreCand(idx); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed", msg: t("movedTutorMsg"), undo: res.undo, mapEvent: { type: "inboxChanged" },
+                onUndo: (ok) => { if (ok) restoreCand(idx); view.render(); },
             });
             exitRow();
         } finally { if (tutorBtn.isConnected) tutorBtn.disabled = false; }
@@ -316,14 +298,10 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
             const res = await dismissCandidate(p, cand, todayIso);
             if (!res.ok) { new Notice(t(res.reason)); return; }
             const idx = dropCand();
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, "dismiss");
-            undoNotice(t("harvestDismissed"), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1)); for (const v of p.views()) v.updateGoal(); restoreCand(idx); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed", msg: t("harvestDismissed"), undo: res.undo, mapEvent: { type: "inboxChanged" },
+                onUndo: (ok) => { if (ok) restoreCand(idx); view.render(); },
             });
             exitRow();
         } finally { if (disBtn.isConnected) disBtn.disabled = false; }

@@ -19,6 +19,7 @@ const PALETTES = {
 };
 
 const STAGES = new WeakMap();
+const ACTIVE_STAGES = new Set();
 
 function drawStar(g, x, y, r, rot) {
     g.save();
@@ -43,9 +44,10 @@ function ensureStage() {
         const cv = doc.createElement("canvas");
         cv.className = "cw-fx";
         doc.body.appendChild(cv);
-        st = { cv, g: cv.getContext("2d"), ps: [], rings: [], comets: [], raf: null, last: 0, W: 0, H: 0, dpr: 1 };
+        st = { doc, win, cv, g: cv.getContext("2d"), ps: [], rings: [], comets: [], raf: null, last: 0, W: 0, H: 0, dpr: 1 };
         STAGES.set(doc, st);
     }
+    ACTIVE_STAGES.add(st);
     const dpr = win.devicePixelRatio || 1, W = win.innerWidth, H = win.innerHeight;
     if (st.W !== W || st.H !== H || st.dpr !== dpr) {
         st.W = W; st.H = H; st.dpr = dpr;
@@ -151,13 +153,14 @@ function ensureStage() {
             }
 
             if (st.ps.length || st.rings.length || st.comets.length) {
-                st.raf = requestAnimationFrame(step);
+                st.raf = win.requestAnimationFrame(step);
             } else {
                 st.raf = null;
+                ACTIVE_STAGES.delete(st);
                 st.cv.remove();
             }
         };
-        st.raf = requestAnimationFrame(step);
+        st.raf = win.requestAnimationFrame(step);
     }
     return st;
 }
@@ -179,6 +182,17 @@ export const FX = {
     halfway: (vol, pack = "marimba") => AudioFX.halfway(vol, pack),
     goal: (vol, pack = "classic") => AudioFX.goal(vol, pack),
     preview: (vol, pack = "marimba") => AudioFX.preview(vol, pack),
+    dispose() {
+        for (const st of ACTIVE_STAGES) {
+            if (st.raf != null) st.win.cancelAnimationFrame(st.raf);
+            st.raf = null;
+            st.ps.length = st.rings.length = st.comets.length = 0;
+            st.cv.remove();
+            STAGES.delete(st.doc);
+        }
+        ACTIVE_STAGES.clear();
+        AudioFX.dispose();
+    },
 
     _lastFloatAt: 0,
     _lastFloatY: 0,

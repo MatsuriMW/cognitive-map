@@ -29,6 +29,11 @@ export function normalizeWeights(raw) {
     return [...FSRS6_DEFAULTS];
 }
 
+function resolveReviewWeights(w) {
+    if (Array.isArray(w) && w.length === 21 && typeof w[0] === "number" && Number.isFinite(w[20])) return w;
+    return normalizeWeights(w);
+}
+
 export function isValidWeightsInput(raw) {
     if (Array.isArray(raw)) return (raw.length === 19 || raw.length === 21) && raw.every(Number.isFinite);
     const s = String(raw ?? "").trim();
@@ -126,7 +131,7 @@ const hardDelay = (steps, step) => {
 
 export function reviewCard(card, rating, nowMs, opts = {}) {
     const g = clamp(Number(rating) || 3, 1, 4);
-    const w = normalizeWeights(opts.w);
+    const w = resolveReviewWeights(opts.w);
     const ret = clamp(Number(opts.retention) || 0.9, 0.7, 0.97);
     const maxI = Math.max(1, Math.round(Number(opts.maxInterval) || 36500));
     const learn = opts.learnSteps ?? [60000, 600000];

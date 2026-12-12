@@ -1,7 +1,7 @@
-# Card Walk × Play Mode & Socratic Tutor 设计 Spec
+# Cognitive Map × Play Mode & Socratic Tutor 设计 Spec
 
-- **版本与状态**：`Card Walk v1.6.1`（40 个 `src/*.js` 模块、`138/138` 单测、`main.js` `521.7kb`），**双模式游戏化刷卡（Play 默认开启 / Classic 无损切换）+ 极低摩擦全键盘交互（单手 Space 连刷 / `C` 展开母块 / `Z` 多步即时撤销 / 轻点揭开 / 外置 `★` 金星暴击 / 收割+候诊+Tutor 全页签键盘贯通）+ 双引擎 Socratic Tutor** 完整落地运行。
-- **关联文档**：[DESIGN.md](../DESIGN.md)（插件总览、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步）、[cognitive-delta-spec.md](./cognitive-delta-spec.md)（Cognitive Delta Loop 工作流、四源融合、Alpha 反哺排序与质量门禁）。
+- **版本与状态**：`Cognitive Map v1.7.0`（46 个 `src/*.js` 模块），**双模式游戏化刷卡（Play 默认开启 / Classic 无损切换）+ 极低摩擦全键盘交互（单手 Space 连刷 / `C` 展开母块 / `Z` 多步即时撤销 / 轻点揭开 / 外置 `★` 金星暴击 / 收割+候诊+Tutor 全页签键盘贯通）+ 双引擎 Socratic Tutor + 2.5D 认知地图联动反馈** 完整落地运行。
+- **关联文档**：[DESIGN.md](../DESIGN.md)（插件总览、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步）、[cognitive-delta-spec.md](./cognitive-delta-spec.md)（Cognitive Delta Loop 工作流、四源融合、Alpha 反哺排序与质量门禁）、[card-architecture-visualization-spec.md](./card-architecture-visualization-spec.md)（2.5D 认知地图架构与 Play 非惩罚联动可视化）。
 - **定位**：面向 Obsidian 窄侧栏（280–360px）与移动端标签页的 **Classic（正常模式）/ Play（游戏模式）双模式**刷卡体验；Play 主题为 **手感牌桌（Tactile Deck）× 散步手账（Walk Journal）**，零新增磁盘文件、零外部音画资源、低长期维护成本。
 
 ---
@@ -26,7 +26,7 @@
    - Classic 与 Play 共用同一套卡池（`pool.js`）、排程（`scheduler.js`）、目标统计（`tracker.js`）、同步（`relay.js`）、回看历史与撤卡逻辑。
    - 当 `gamifyEnabled === false` 时，顶栏不渲染切换按钮，零额外 DOM、零弹窗、零写入 `local.dayPlay`。
 4. **独立产品边界 & 公开插件硬约束**：
-   - Card Walk 是完全独立的产品，与 Agent Deck 等外部插件仅保持可选数据与派发互通，不继承其约束。
+   - Cognitive Map 是完全独立的产品，与 Agent Deck 等外部插件仅保持可选数据与派发互通，不继承其约束。
    - 所有音效由 Web Audio 现场合成，所有图形由 Obsidian 原生 `createSvg()` / Canvas / CSS 渲染；零 Node / Electron API；严禁 `innerHTML` / `outerHTML` / `insertAdjacentHTML` 或硬编码 `.obsidian` 路径（见 [eslint.config.mjs](../eslint.config.mjs)）；`STR.zh` 与 `STR.en` 严格对称。Socratic Tutor 为一等内置能力，未配置密钥时零外网请求。
 5. **候诊室与 Tutor 隔离**：
    - `inbox`（待审）与 `tutor` 页签不触发 `goalTick()` 与 `reviewLog` 计时，禁用聚焦与刷卡 `1–4` 评分快捷键（`inbox` 页签拥有独立的 `mapInboxKey` 全键盘分诊热键，见 [src/view.js](../src/view.js)），在 Play 模式下为收割/收进动作提供专属盖章音画反馈并将动作记入当日轻委托进度。
@@ -184,7 +184,7 @@ flowchart LR
 
 ### 4.9 收工明信片（Session Recap）与顺手收割桥
 Play 模式下 `walkFinished(box)` 区分 **3 种收工状态**（今日达标 / 优雅收尾 / 卡池抽空），仅渲染非零真实数据：
-- **邮戳头**：`Card Walk · YYYY-MM-DD` + 本轮步数与专注分钟数；
+- **邮戳头**：`认知地图 · YYYY-MM-DD`（`Cognitive Map · YYYY-MM-DD`）+ 本轮步数与专注分钟数；
 - **高光徽标行**：`拾回 N` · `跨阶 N` · `毕业 N` · `现实命中 N` · `化解顽固 N` · `轻委托 X/Y`；
 - **最久重逢卡**与**学科分布色带**（跨 `>= 2` 学科时展示）；
 - **认知增量直达桥（`.cw-delta-bridge`）**：当 `peekDeltaPulse` 检测到今日未收割高信号提问（`✦ 今日有 N 条高信号提问待收割 →`）或候诊室有待审草稿时，渲染一键直达按钮切入 `inbox` 页签；
@@ -229,7 +229,7 @@ Play 模式下 `walkFinished(box)` 区分 **3 种收工状态**（今日达标 /
 ### 6.1 设置项与本机状态
 [src/constants.js](../src/constants.js) `DEFAULTS` 总计 **61 项**（Play Mode 与 Socratic Tutor 占 **13 项**，保持零破坏向后兼容）。`plugin.local.dayPlay` 按业务日滚动记录 7 天（含 `rescued`、`milestones`、`burned`、`pruned`、`helped`、`leechIds`、`ctxExpanded`、`inboxActed`、`tutorActed`、`focusAnswered`、`reunionHit`、`subjects`、`oldest`）。
 
-### 6.2 模块分层与 `<= 450` 行预算（全库 40 模块，合计 10,494 行）
+### 6.2 模块分层与 `<= 450` 行预算（全库 46 模块，合计 12,659 行）
 
 | 模块文件 | 层级 | 职责 | 行数 |
 |---|---|---|---|
@@ -241,23 +241,24 @@ Play 模式下 `walkFinished(box)` 区分 **3 种收工状态**（今日达标 /
 | `src/gamepad.js` | **L2** | 蓝牙小手柄（Gamepad API）轮询映射（跨窗口焦点安全） | `126` |
 | `src/interlude.js` | **L2** | 本地图库 / 语录夹页渲染 | `83` |
 | `src/tutor-llm.js` | **L1** | Tutor 引擎路由、`OpenAI`/`Claude`/`Gemini`/本机 Ollama 请求适配，以及 4 分支自适应提示词构建 | `165` |
-| `src/tutor-chat.js` | **L2** | 刷卡 / 成熟卡场景 / 旧卡复发 / 队列内联 Socratic Tutor 抽屉、自动识卡 `✦ 存草稿`、一键「收进并完成」自动毕业与原位替换原卡 | `408` |
-| `src/walk-card.js` | **L2** | 轻点揭开、`C` 键母块循环展开、微键帽提示、外置 `.cw-star-btn`（`S` 键）金星暴击、`applyCardFrames()`、`simpleRating`、`Burn`、成熟卡「场景考我」 | `431` |
-| `src/view.js` | **L2** | 统一 `handleViewKey` 路由、增量脉搏徽标 `✦N` 局部刷新、`isEditingInline` 编辑保护、`✦` 无损热切换、`Wrap-up` 截断 | `439` |
-| `src/triage-view.js` | **L2** | 候诊室自动首扫、收割+待审+Tutor 全页签焦点接力、原地编辑与保存收进、14 天放凉折叠、Tutor 顶部快捷新增 | `377` |
-| `src/harvest-view.js` | **L2** | 四源提问收割面板、`#ct/*` 与 `★ 高效用域` 标签、一键 `⚡ 入候诊` / `直接收进`（`P` 键）、旧卡复发回炉 / 提前复习 | `412` |
-| `src/inbox-tools.js` | **L2** | 水蛭提醒栏、现实命中共享触发、Inbox 快捷新增、7 天周预算+`★ 累计命中 N`、粘贴 AI 对话深挖、多卡合并 | `422` |
-| `src/ui-shared.js` | **L2** | 统一键盘路由 `handleViewKey`、`springClick` 微弹回馈、30s/10 步 LIFO `Z` 撤销栈、焦点接力 `exitTriageRow`、`⌘/Ctrl+Enter` 绑定与芯片栏 | `268` |
+| `src/tutor-chat.js` | **L2** | 刷卡 / 成熟卡场景 / 旧卡复发 / 队列内联 Socratic Tutor 抽屉、自动识卡 `✦ 存草稿`、一键「收进并完成」自动毕业、原位替换原卡，并按实质追问通知认知地图深挖 `-Z` 桩基 | `414` |
+| `src/walk-card.js` | **L2** | 轻点揭开并同步地图预测、`C` 键母块循环展开、微键帽提示、外置 `.cw-star-btn`（`S` 键）金星暴击、`applyCardFrames()`、`simpleRating`、`Burn`、成熟卡「场景考我」 | `437` |
+| `src/view.js` | **L2** | 统一 `handleViewKey` 路由、增量脉搏徽标 `✦N` 局部刷新、`isEditingInline` 编辑保护、`✦` 无损热切换并同步地图、`Wrap-up` 截断 | `447` |
+| `src/triage-view.js` | **L2** | 候诊室自动首扫、收割+待审+Tutor 全页签焦点接力、原地编辑与保存收进、14 天放凉折叠、Tutor 顶部快捷新增并触发地图联动刷新 | `388` |
+| `src/harvest-view.js` | **L2** | 四源提问收割面板、`#ct/*` 与 `★ 高效用域` 标签、一键 `⚡ 入候诊` / `直接收进`（`P` 键）、旧卡复发回炉 / 提前复习 | `411` |
+| `src/inbox-tools.js` | **L2** | 水蛭提醒栏、现实命中共享触发并派发地图 `helped` 脉冲、Inbox 快捷新增、7 天周预算+`★ 累计命中 N`、粘贴 AI 对话深挖、多卡合并 | `423` |
+| `src/ui-shared.js` | **L2** | 统一键盘路由 `handleViewKey`、`springClick` 微弹回馈、30s/10 步 LIFO `Z` 撤销栈、焦点接力、`⌘/Ctrl+Enter` 绑定与地图漫步范围横幅 | `361` |
 | `src/settings.js` | **L2** | 5 组可折叠 `<details>` 设置面板、一键开启默认 Cognitive Delta 预设（`enableDefaultInbox`）、Play 与 Tutor BYOK 配置 | `308` |
-| `src/i18n.js` | **L0** | 中英双语静态词条映射（保持无未用键与双语 100% 对称） | `427` |
-| `src/local-scheduler.js` | **L1** | 独立 FSRS-6 排程与 `nudgeNoteDue()` | `440` |
-| `src/main.js` | **L3** | `setPlayMode()`、实时 Vault 增量监听与防抖刷新、多视图同步与 6 条命令注册 | `391` |
-| 其余核心与认知增量模块（21 个） | L0–L1/L2 | L0：`constants` (122)、`utils` (70)、`card-meta` (186)、`card-text` (132)、`delta` (433)、`delta-draft` (141)、`delta-rules` (243)、`fsrs` (297)、`subjects` (167)；L1：`alpha-log` (104)、`anki` (346)、`harvest` (341)、`inbox` (315)、`pool` (240)、`relay` (359)、`scheduler` (155)、`tracker` (160)、`vault-edit` (110)；L2：`dom` (118)、`focus` (138)、`sync-panel` (74) | 均 `<= 433` 行 |
-| `styles.css` | CSS | Play 视觉（`.cw-view.cw-play-mode`）、微键帽、金星按钮、三页签键盘聚焦框、脉搏徽标、收割桥、Tutor 识卡高亮 | `687` |
+| `src/i18n.js` | **L0** | 中英双语静态词条映射（含认知地图与 `?` 折叠指南文案，保持无未用键与双语 100% 对称） | `448` |
+| `src/local-scheduler.js` | **L1** | 独立 FSRS-6 排程、`nudgeNoteDue()` 与 `fsrs-state.json.tutor` 桩基深度合并 | `441` |
+| `src/pool-audit.js` + `src/pool-map-*.js` | **L0 / L2** | 2.5D 认知地图 6 模块（`pool-audit` `253`、`canvas` `439`、`inspector` `304`、`overlays` `325`、`shapes` `165`、`view` `447`）：无惩罚反馈 `grow`/`checkin`/`milestone`/`rescue`/`burn`/`star`/`dig`、心流轨迹光晕与达标漫步波 | 均 `<= 447` |
+| `src/main.js` | **L3** | `setPlayMode()`、`emitMap()`/`walkFromMap()` 多视图同步、实时 Vault 增量监听与 7 条命令注册 | `447` |
+| 其余核心与认知增量模块（21 个） | L0–L1/L2 | L0：`constants`、`utils`、`card-meta`、`card-text`、`delta`、`delta-draft`、`delta-rules`、`fsrs`、`subjects`；L1：`alpha-log` (`192`)、`anki`、`harvest`、`inbox`、`pool`、`relay`、`scheduler`、`tracker`、`vault-edit`；L2：`dom`、`focus`、`sync-panel` | 均 `<= 448` 行 |
+| `styles.css` | CSS | Play 视觉（`.cw-view.cw-play-mode`）、微键帽、金星按钮、三页签键盘聚焦框、认知地图舞台与 `?` 折叠指南样式 | `872` |
 
 ### 6.3 构建、Lint 与架构契约
-1. **扁平注册**：全部模块位于一级 `src/*.js` 并声明于 [test/arch.test.mjs](../test/arch.test.mjs) 的 `LAYERS`，严格有向无环且单文件 `<= 450` 行。
-2. **L0 纯净度禁令**：所有 11 个 L0 模块均列入 [eslint.config.mjs](../eslint.config.mjs) 的 `no-restricted-globals`，禁止触碰任何浏览器/DOM 全局对象。
+1. **扁平注册**：全部 46 个模块位于一级 `src/*.js` 并声明于 [test/arch.test.mjs](../test/arch.test.mjs) 的 `LAYERS`，严格有向无环且单文件 `<= 450` 行。
+2. **L0 纯净度禁令**：所有 12 个 L0 模块均列入 [eslint.config.mjs](../eslint.config.mjs) 的 `no-restricted-globals`，禁止触碰任何浏览器/DOM 全局对象。
 3. **浏览器全局与 DOM 安全**：仅通过 `window.navigator?.clipboard` / `vibrate` / `getGamepads` 访问浏览器能力；全部 SVG 与节点用 `createSvg()` / `createDiv()` / `createSpan()` 构建，禁止 `innerHTML` 与硬编码 `.obsidian`。
 4. **i18n 零漏键**：通过显式静态映射表引用词条，保证 `STR.zh` 与 `STR.en` 键完全对称且零死键。
 5. **外部兼容门面**：[src/main.js](../src/main.js) 的 `anki()`、`pool`、`walkPool()` 保持签名与行为稳定，供外部插件与校验脚本调用。
@@ -266,9 +267,9 @@ Play 模式下 `walkFinished(box)` 区分 **3 种收工状态**（今日达标 /
 
 ## 七、质量门禁与验证清单
 
-1. **自动化全量门禁（`v1.6.1`）**：
-   - `npm run check`：ESLint + **138/138** Node 单测（**21** 套件，覆盖 `gamify`、`audio-fx`、`tutor-llm`、`delta-rules`、`delta`、`harvest`、`alpha-log`、`e2e-delta-loop`、`local-scheduler`、`tracker`、`arch` 等）+ `esbuild` 打包 `main.js`（`521.7kb`）+ `node --check main.js`。
-   - `/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`：**66** 文件 0 告警、0 报错。
+1. **自动化全量门禁（`v1.7.0`）**：
+   - `npm run check`：ESLint + Node 单测（覆盖 `gamify`、`audio-fx`、`tutor-llm`、`delta-rules`、`delta`、`harvest`、`alpha-log`、`pool-audit`、`pool-map`、`e2e-delta-loop`、`local-scheduler`、`tracker`、`arch` 等）+ `esbuild` 打包 `main.js` + `node --check main.js`。
+   - `/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`：**74** 文件 0 告警、0 报错。
    - `python3 ~/claude/obsidian-plugins/redact.py . --check`：0 隐私泄露。
 2. **实库运行态核查**：
    - `npm run build:sync` 后运行 `obsidian vault=<vault> dev:errors` 确认零报错；

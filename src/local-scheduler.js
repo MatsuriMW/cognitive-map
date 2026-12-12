@@ -1,6 +1,6 @@
 import { FSRS_REVLOG_CAP, FSRS_REVLOG_FILE, FSRS_SAVE_DEBOUNCE_MS, FSRS_STATE_FILE, PACING_TTL_MS } from "./constants.js";
 import { DAY_MS, clamp, createNewCard, formatRevlogCsv, isoDayNum, memoryStateFromSm2, normalizeWeights, parseEasyDays, parseSteps, parseSubjectWeights, previewRatings, reviewCard } from "./fsrs.js";
-import { cardText, clozeNumbers, extractBlockId, isReversedCard } from "./card-text.js";
+import { cardText, clozeNumbers, isReversedCard, rankedBlockIds } from "./card-text.js";
 import { lang, t } from "./i18n.js";
 import { allCards } from "./pool.js";
 import { fnv, rng, trimSlash } from "./utils.js";
@@ -23,7 +23,9 @@ export function mergeState(disk, local) {
         if (Array.isArray(row) && row.length >= 4) seen.set(`${row[0]}:${row[1]}`, row);
     }
     const revlog = [...seen.values()].sort((x, y) => x[0] - y[0]).slice(-FSRS_REVLOG_CAP);
-    return { v: 1, updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0), cards, byDay, revlog };
+    const tutor = { ...a.tutor };
+    for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
+    return { v: 1, updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0), cards, byDay, revlog, ...(Object.keys(tutor).length ? { tutor } : {}) };
 }
 
 export class LocalScheduler {
@@ -37,7 +39,18 @@ export class LocalScheduler {
         this.saveTimer = null;
         this.pacingCache = null;
         this._keyCache = new WeakMap();
+        this._dirty = false;
+        this._flushChain = Promise.resolve();
+        this._tutorOverridden = new Set();
+        this._cfgCache = {};
     }
+
+    _cached(key, raw, parse) {
+        const hit = this._cfgCache[key];
+        if (hit && hit.raw === raw) return hit.val;
+        return (this._cfgCache[key] = { raw, val: parse(raw) }).val;
+    }
+    markDirty() { this._dirty = true; this.state.updatedAt = Date.now(); this.scheduleSave(); }
 
     statePath() {
         const dir = trimSlash(this.plugin.manifest?.dir || "");
@@ -62,43 +75,53 @@ export class LocalScheduler {
         this.saveTimer = setTimeout(() => this.flush().catch((e) => console.warn("[card-walk] 保存 FSRS 状态", e)), FSRS_SAVE_DEBOUNCE_MS);
     }
 
-    async flush() {
+    async flush({ force = false } = {}) {
         clearTimeout(this.saveTimer);
         this.saveTimer = null;
-        const ad = this.plugin.app?.vault?.adapter, p = this.statePath();
-        if (!ad?.write) return;
-        const dir = p.includes("/") ? p.split("/").slice(0, -1).join("/") : "";
-        if (dir && ad.exists && !(await ad.exists(dir))) await ad.mkdir?.(dir);
-        if (ad.exists && ad.read && (await ad.exists(p))) {
-            try { this.state = mergeState(JSON.parse(await ad.read(p)), this.state); } catch { /* 磁盘损坏按当前内存覆写 */ }
-        }
-        this.state.updatedAt = Date.now();
-        await ad.write(p, JSON.stringify(this.state));
+        const run = async () => {
+            if (!force && !this._dirty) return;
+            const ad = this.plugin.app?.vault?.adapter, p = this.statePath();
+            if (!ad?.write) return;
+            const dir = p.includes("/") ? p.split("/").slice(0, -1).join("/") : "";
+            if (dir && ad.exists && !(await ad.exists(dir))) await ad.mkdir?.(dir);
+            const overrides = new Set(this._tutorOverridden), localTutor = this.state.tutor || {};
+            this._dirty = false;
+            if (ad.exists && ad.read && (await ad.exists(p))) {
+                try { this.state = mergeState(JSON.parse(await ad.read(p)), this.state); } catch { /* 磁盘损坏按当前内存覆写 */ }
+            }
+            if (overrides.size) {
+                this.state.tutor ||= {};
+                for (const k of overrides) {
+                    const n = Number(localTutor[k]) || 0;
+                    if (n > 0) this.state.tutor[k] = n; else delete this.state.tutor[k];
+                    this._tutorOverridden.delete(k);
+                }
+                if (!Object.keys(this.state.tutor).length) delete this.state.tutor;
+            }
+            this.state.updatedAt = Date.now();
+            await ad.write(p, JSON.stringify(this.state));
+        };
+        return (this._flushChain = this._flushChain.then(run, run));
     }
 
     resolveWeights(subject = "") {
         const s = this.plugin.settings;
         if (subject) {
-            const bySubj = parseSubjectWeights(s.fsrsSubjectWeights);
+            const bySubj = this._cached("subjW", s.fsrsSubjectWeights, parseSubjectWeights);
             if (bySubj.has(subject)) return bySubj.get(subject);
         }
-        return normalizeWeights(s.fsrsWeights);
+        return this._cached("w", s.fsrsWeights, normalizeWeights);
     }
 
     buildDayCost(todayBiz, day0, activeCardId) {
-        const s = this.plugin.settings;
         const counts = new Map();
         for (const [cid, rec] of Object.entries(this.state.cards)) {
             if (cid === activeCardId || rec?.q !== 2 || rec.buriedDay === todayBiz) continue;
             const off = Math.round((rec.due - day0) / DAY_MS);
             counts.set(off, (counts.get(off) || 0) + 1);
         }
-        const todayNum = isoDayNum(todayBiz);
-        const easyDays = parseEasyDays(s.fsrsEasyDays);
-        return (d) => {
-            const dow = new Date((todayNum + d) * DAY_MS).getUTCDay();
-            return ((counts.get(d) || 0) + 1) / (easyDays.has(dow) ? 0.5 : 1);
-        };
+        const todayNum = isoDayNum(todayBiz), easyDays = this._cached("easyDays", this.plugin.settings.fsrsEasyDays, parseEasyDays);
+        return (d) => ((counts.get(d) || 0) + 1) / (easyDays.has(new Date((todayNum + d) * DAY_MS).getUTCDay()) ? 0.5 : 1);
     }
 
     fsrsOpts(nowMs = Date.now(), cardId = "", reps = 0, withFuzz = false, subject = "") {
@@ -110,8 +133,8 @@ export class LocalScheduler {
             w: this.resolveWeights(subject),
             retention: s.fsrsRetention ?? 0.9,
             maxInterval: s.fsrsMaxInterval ?? 36500,
-            learnSteps: parseSteps(s.fsrsLearnSteps, [60000, 600000]),
-            relearnSteps: parseSteps(s.fsrsRelearnSteps, [600000]),
+            learnSteps: this._cached("learn", s.fsrsLearnSteps, (v) => parseSteps(v, [60000, 600000])),
+            relearnSteps: this._cached("relearn", s.fsrsRelearnSteps, (v) => parseSteps(v, [600000])),
             nextDayDueMs: (days) => day0 + days * DAY_MS,
             dayDiff: (fromMs, toMs) => Math.max(0, isoDayNum(tr.businessDay(toMs)) - isoDayNum(tr.businessDay(fromMs))),
             fuzzRand: useFuzz ? rng(`${cardId}#${reps}#${biz}`) : null,
@@ -123,13 +146,7 @@ export class LocalScheduler {
         const c = this.plugin.app?.metadataCache?.getFileCache(it.file) || null;
         const hit = this._keyCache.get(it);
         if (hit && hit.c === c) return hit.key;
-        const end = it.end ?? it.line, cand = [];
-        it.text.split("\n").forEach((l, i) => { const id = extractBlockId(l); if (id) cand.push({ id, line: it.line + i }); });
-        for (const [id, b] of Object.entries(c?.blocks || {})) {
-            if (b.position.start.line >= it.line && b.position.start.line <= end + 1) cand.push({ id, line: b.position.start.line });
-        }
-        const rank = (x) => (x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2);
-        cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
+        const cand = rankedBlockIds(it, c);
         const key = cand[0]?.id ? `b:${it.file.path}#${cand[0].id.toLowerCase()}` : `h:${it.file.path}#${fnv(cardText(it.text))}`;
         this._keyCache.set(it, { c, key });
         return key;
@@ -220,7 +237,7 @@ export class LocalScheduler {
         }
         this.state.byDay[biz] = (this.state.byDay[biz] || 0) + 1;
         this.state.revlog.push([now, card.cardId, ease, Math.round(durSec * 1000), res.ivlDays, clean.q === 0 ? 1 : clamp(clean.q, 1, 3)]);
-        this.scheduleSave();
+        this.markDirty();
         return { label: res.isReview ? t("nextDays", { n: res.ivlDays }) : t("soon"), prevIvl: clean.ivl, nextIvl: res.isReview ? res.ivlDays : 0, prevLast: clean.last, prevQueue: clean.q };
     }
 
@@ -230,15 +247,12 @@ export class LocalScheduler {
             const rec = (this.state.cards[sc.cardId] ||= createNewCard(Date.now(), biz));
             if (rec.q !== -1) { prevs.push([sc.cardId, rec.q]); rec.pq = rec.q; rec.q = -1; rec.last = Date.now(); }
         }
-        if (prevs.length) this.scheduleSave();
+        if (prevs.length) this.markDirty();
         return {
             suspendedIds: prevs.map((x) => x[0]),
             undo: async () => {
-                for (const [cid, pq] of prevs) {
-                    const rec = this.state.cards[cid];
-                    if (rec && rec.q === -1) { rec.q = rec.pq ?? pq; delete rec.pq; rec.last = Date.now(); }
-                }
-                if (prevs.length) this.scheduleSave();
+                for (const [cid, pq] of prevs) { const r = this.state.cards[cid]; if (r?.q === -1) { r.q = r.pq ?? pq; delete r.pq; r.last = Date.now(); } }
+                if (prevs.length) this.markDirty();
                 return true;
             },
         };
@@ -248,28 +262,15 @@ export class LocalScheduler {
         const biz = this.plugin.tracker.businessDay(), rec = (this.state.cards[cardId] ||= createNewCard(Date.now(), biz));
         const pq = rec.q === -1 ? (rec.pq ?? 0) : rec.q;
         rec.pq = pq; rec.q = -1; rec.last = Date.now();
-        this.scheduleSave();
-        return {
-            undo: async () => {
-                const cur = this.state.cards[cardId];
-                if (cur && cur.q === -1) { cur.q = cur.pq ?? pq; delete cur.pq; cur.last = Date.now(); this.scheduleSave(); }
-                return true;
-            },
-        };
+        this.markDirty();
+        return { undo: async () => { const cur = this.state.cards[cardId]; if (cur?.q === -1) { cur.q = cur.pq ?? pq; delete cur.pq; cur.last = Date.now(); this.markDirty(); } return true; } };
     }
 
     async buryCard(cardId) {
-        const biz = this.plugin.tracker.businessDay(), rec = (this.state.cards[cardId] ||= createNewCard(Date.now(), biz));
-        const prev = rec.buriedDay || "";
+        const biz = this.plugin.tracker.businessDay(), rec = (this.state.cards[cardId] ||= createNewCard(Date.now(), biz)), prev = rec.buriedDay || "";
         rec.buriedDay = biz;
-        this.scheduleSave();
-        return {
-            undo: async () => {
-                const cur = this.state.cards[cardId];
-                if (cur) { if (prev) cur.buriedDay = prev; else delete cur.buriedDay; this.scheduleSave(); }
-                return true;
-            },
-        };
+        this.markDirty();
+        return { undo: async () => { const cur = this.state.cards[cardId]; if (cur) { if (prev) cur.buriedDay = prev; else delete cur.buriedDay; this.markDirty(); } return true; } };
     }
 
     async nudgeNoteDue(it) {
@@ -285,7 +286,7 @@ export class LocalScheduler {
             rec.last = now;
         }
         if (!snaps.length) return { ok: false, count: 0, undo: async () => true };
-        this.scheduleSave();
+        this.markDirty();
         return {
             ok: true, count: snaps.length,
             undo: async () => {
@@ -295,7 +296,7 @@ export class LocalScheduler {
                     cur.due = due; cur.last = last;
                     if (bDay) cur.buriedDay = bDay; else delete cur.buriedDay;
                 }
-                this.scheduleSave();
+                this.markDirty();
                 return true;
             },
         };
@@ -433,7 +434,8 @@ export class LocalScheduler {
             const byDay = await ac.anki("getNumCardsReviewedByDay");
             for (const [day, cnt] of byDay || []) this.state.byDay[day] = Math.max(this.state.byDay[day] || 0, Number(cnt) || 0);
         } catch { /* 忽略无历史接口 */ }
-        await this.flush();
+        this._dirty = true;
+        await this.flush({ force: true });
         return { imported, skipped };
     }
 }

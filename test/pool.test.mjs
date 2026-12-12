@@ -253,3 +253,27 @@ test("CardPool separates inbox & tutor from main pool, parses card types, and al
     const wTerm = weigh({ ...pool.cloze[0], at: Date.now() });
     assert.ok(Math.abs(wTerm - 0.5) < 0.01, `expected ~0.5, got ${wTerm}`);
 });
+
+test("CardPool.walk deduplicates concurrent scans and discards stale scan when invalidated mid-flight", async () => {
+    let reads = 0;
+    const plugin = createVaultHarness({
+        "A.md": { content: "- Q1 #card\n  - A1" },
+        "B.md": { content: "- Q2 #card\n  - A2" },
+    });
+    const origRead = plugin.app.vault.cachedRead;
+    plugin.app.vault.cachedRead = async (f) => {
+        reads++;
+        await new Promise((r) => setTimeout(r, 10));
+        return origRead(f);
+    };
+    const poolService = new CardPool(plugin);
+    const [p1, p2] = await Promise.all([poolService.walk(), poolService.walk()]);
+    assert.equal(p1, p2);
+    assert.equal(reads, 2);
+
+    poolService.cache = null;
+    const inflight = poolService.walk();
+    poolService.cache = null;
+    await inflight;
+    assert.equal(poolService.cache, null, "stale in-flight scan must not overwrite invalidation");
+});

@@ -1,7 +1,7 @@
 import { Notice, requestUrl } from "obsidian";
 import { ANKI_LIVE, ANKI_PROBE_TIMEOUT_MS, ANKI_SYNC_TIMEOUT_MS, ANKI_TIMEOUT_MS, DUE_TTL_MS, PACING_TTL_MS, REVIEW_DAYS_TTL_MS, SYNC_DEBOUNCE_MS } from "./constants.js";
 import { t } from "./i18n.js";
-import { extractBlockId } from "./card-text.js";
+import { rankedBlockIds } from "./card-text.js";
 import { trimSlash, withTimeout } from "./utils.js";
 
 export const ANKI_PLUGIN_IDS = ["flashcards-obsidian", "obsidian-to-anki"];
@@ -162,18 +162,7 @@ export class AnkiClient {
         const fc = c?.frontmatter?.flashcards;
         let nid = null;
         if (fc && typeof fc === "object") {
-            const end = it.end ?? it.line;
-            const cand = [];
-            it.text.split("\n").forEach((l, i) => {
-                const id = extractBlockId(l);
-                if (id) cand.push({ id, line: it.line + i });
-            });
-            for (const [id, b] of Object.entries(c.blocks || {})) {
-                if (b.position.start.line >= it.line && b.position.start.line <= end + 1) cand.push({ id, line: b.position.start.line });
-            }
-            const rank = (x) => (x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2);
-            cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
-            for (const x of cand) {
+            for (const x of rankedBlockIds(it, c)) {
                 const e = fc[x.id] || fc[x.id.toLowerCase()];
                 if (e?.nid) { nid = Number(e.nid); break; }
             }

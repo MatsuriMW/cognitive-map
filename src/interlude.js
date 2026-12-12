@@ -5,13 +5,14 @@ import { t } from "./i18n.js";
 import { trimSlashes, withTrailingSlash } from "./utils.js";
 
 const IMG_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"]);
-let cache = null;
+const cacheMap = new WeakMap();
 
 export async function loadInterludes(plugin) {
-    const s = plugin.settings;
+    const s = plugin.settings, vault = plugin.app?.vault;
     const target = trimSlashes(s.interludeFolder || "");
-    if (!target) return [];
+    if (!target || !vault) return [];
     const cacheKey = `${target}|${s.excludeFolders || ""}|${s.privateLinks || ""}`;
+    const cache = cacheMap.get(vault);
     if (cache && cache.key === cacheKey && Date.now() - cache.at < POOL_TTL_MS) return cache.items;
 
     const ex = plugin.poolService.excludeList();
@@ -20,7 +21,7 @@ export async function loadInterludes(plugin) {
     const mc = plugin.app.metadataCache;
     const items = [];
 
-    for (const f of plugin.app.vault.getFiles()) {
+    for (const f of vault.getFiles()) {
         const fp = f.path;
         if (fp !== target && fp !== `${target}.md` && !fp.startsWith(`${target}/`)) continue;
         if (isEx(fp) || f.basename.startsWith("_")) continue;
@@ -29,13 +30,13 @@ export async function loadInterludes(plugin) {
             items.push({ kind: "img", key: fp, file: f, line: 0 });
         } else if (ext === "md") {
             if (mc.getFileCache(f)?.frontmatter?.private === true) continue;
-            const raw = await plugin.app.vault.cachedRead(f);
+            const raw = await vault.cachedRead(f);
             for (const q of parseInterludeQuotes(raw, privRe)) {
                 items.push({ kind: "quote", key: `${fp}:${q.line}`, file: f, line: q.line, text: q.text });
             }
         }
     }
-    cache = { key: cacheKey, at: Date.now(), items };
+    cacheMap.set(vault, { key: cacheKey, at: Date.now(), items });
     return items;
 }
 

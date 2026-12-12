@@ -145,6 +145,26 @@ export function findExistingCardMatch(cand, candTokens, indexed) {
 
 export const ALPHA_TOPIC_BONUS = 12;
 const OBSOLETE_TOPIC_PENALTY = 10;
+export const PRIVATE_LOG_HEADER = "---\nprivate: true\n---\n\n";
+
+export function formatDeltaLogLine({ day, key, tag = "", topic = "", src = "" }) {
+    const cleanTopic = String(topic || "").trim();
+    const cleanSrc = String(src || "").replace(/[\r\n]+/g, " ").trim();
+    return `- ${day} \`${key}\`` + (tag ? ` [${tag}]` : "") + (cleanTopic ? ` [[${cleanTopic}]]` : "") + (cleanSrc ? ` · ${cleanSrc}` : "");
+}
+
+export function parseBtwFeed(raw, { startDate = "", endDate = "" } = {}) {
+    const m = /```json\r?\n([\s\S]*?)\r?\n```(?:\s*$)/m.exec(String(raw || ""));
+    if (!m) return [];
+    let rows;
+    try { rows = JSON.parse(m[1]); } catch { return []; }
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((r) => {
+        if (!r || typeof r !== "object" || !String(r.ask || "").trim()) return false;
+        const d = String(r.date || "");
+        return !d || ((!startDate || d >= startDate) && (!endDate || d <= endDate));
+    });
+}
 
 export function parseDeltaLogEntries(raw) {
     const out = [];

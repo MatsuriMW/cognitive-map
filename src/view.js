@@ -1,4 +1,4 @@
-import { ItemView, Notice, Scope, moment } from "obsidian";
+import { Component, ItemView, Notice, Scope, moment, setIcon } from "obsidian";
 import { GLIDE_EASE, INBOX_STALE_DAYS, LIVE_SEL, REST_PASS_EVERY, REST_PASS_MAX, SESSION_IDLE_MS, VIEW, WALK_RANGES } from "./constants.js";
 import { t } from "./i18n.js";
 import { diffIsoDays, parseCardTypes, shiftIsoDay } from "./card-meta.js";
@@ -33,7 +33,7 @@ import { GamepadController } from "./gamepad.js";
 import { renderSync } from "./sync-panel.js";
 import { renderInboxSetupCard, runHarvestNow } from "./harvest-view.js";
 import { renderInboxTab, renderTutorTab, renderWalkTabs } from "./triage-view.js";
-import { handleViewKey, renderPacingSlot, renderSubjectChips, renderTypeChips } from "./ui-shared.js";
+import { applyMapWalkPlan, handleViewKey, renderMapScopeBanner, renderPacingSlot, renderSubjectChips, renderTypeChips } from "./ui-shared.js";
 import { renderWalkCard } from "./walk-card.js";
 
 export class CardView extends ItemView {
@@ -44,30 +44,24 @@ export class CardView extends ItemView {
         this.focus = new FocusController(this);
         this.flow = { count: 0, lastAt: 0 };
         this.recap = createSessionRecap();
-        this.recapDay = "";
-        this.wrappedUp = false;
-        this.lastGoalFxAt = 0;
-        this.lastLate = null;
-        this.finishBox = null;
-        this.wrapBtn = null;
-        this.playBtn = null;
-        this.styleBtn = null;
-        this.tabsTitleEl = null;
-        this._tabsMeta = null;
-        this.questsOpen = false;
-        this._seenQuestsDay = "";
-        this._seenQuests = new Set();
+        this.recapDay = ""; this.wrappedUp = false; this.lastGoalFxAt = 0; this.lastLate = null;
+        this.finishBox = this.wrapBtn = this.playBtn = this.styleBtn = this.tabsTitleEl = this._tabsMeta = this.renderOwner = null;
+        this.questsOpen = false; this._seenQuestsDay = ""; this._seenQuests = new Set();
         this.gamepad = new GamepadController(this, CardView);
-        this.interludeCount = 0;
-        this.lastInterludeKey = "";
-        this.harvestState = null;
-        this.harvestDays = 1;
-        this.showInboxSetup = false;
+        this.interludeCount = 0; this.lastInterludeKey = "";
+        this.harvestState = null; this.harvestDays = 1; this.showInboxSetup = false;
     }
     getViewType() { return VIEW; }
     getDisplayText() { return t("viewTitle"); }
     getIcon() { return "layers"; }
-    async onClose() { this.plugin.viewClosed(); }
+    resetRenderOwner() {
+        if (this.renderOwner) this.removeChild?.(this.renderOwner);
+        this.renderOwner = this.addChild?.(new Component()) || null;
+    }
+    async onClose() {
+        if (this.renderOwner) { this.removeChild?.(this.renderOwner); this.renderOwner = null; }
+        this.plugin.viewClosed();
+    }
 
     async onOpen() {
         this.registerDomEvent(document, "keydown", (evt) => this.onKey(evt));
@@ -120,6 +114,7 @@ export class CardView extends ItemView {
         if (this.selected && this.selected !== c) this.selected.removeClass("is-selected");
         this.selected = c || null;
         if (c) { c.addClass("is-selected"); if (scroll) c.scrollIntoView({ block: "nearest" }); }
+        this.plugin.emitMap?.({ type: "select", it: c?.cwState?.st?.it || null, st: c?.cwState?.st || null, flow: this.flow });
     }
 
     async render() {
@@ -127,11 +122,15 @@ export class CardView extends ItemView {
         const el = this.contentEl, p = this.plugin, today = p.tracker.businessDay();
         if (this.recapDay !== today) { this.recap = createSessionRecap(); this.recapDay = today; }
         this.finishBox = null; this.wrapBtn = null; this.styleBtn = null; this.tabsTitleEl = null; this._tabsMeta = null;
+        this.resetRenderOwner();
         el.empty(); el.addClass("cw-view"); el.toggleClass("cw-swipe-on", isSwipeEnabled(p.settings.swipeGesture, p.mobile));
         this.selected = null; this.focus.bindKeys();
         if (p.settings.gamifyEnabled) checkQuestFx(this, today, true);
         const top = el.createDiv({ cls: "cw-top" }), head = top.createDiv({ cls: "cw-head" }), btns = (head.createEl("b", { text: t("head", { date: today }) }), head.createSpan({ cls: "cw-head-btns" }));
         this.backEls = [];
+        const map = btns.createEl("button", { cls: "cw-open-map", attr: { "aria-label": t("mapOpen") } });
+        setIcon(map, "map");
+        map.onclick = () => p.openMap();
         this.backBtn = btns.createEl("button", { text: "↶", attr: { "aria-label": t("backTip") } });
         this.backBtn.onclick = () => this.back(); this.backBtn.disabled = !this.history?.length;
         this.focusBtn = btns.createEl("button", { text: "◎", cls: "cw-focus-btn", attr: { "aria-label": t("focusTip") } });
@@ -308,7 +307,7 @@ export class CardView extends ItemView {
         const mode = want === "main" || (want === "lang" && hasLang) || ((want === "inbox" || want === "tutor") && inboxOn) || setupInbox || (want?.startsWith("s:") && (subs.some((x) => "s:" + x.name === want) || want === "s:" + t("other"))) ? want : "main";
         this.activeMode = mode;
         const triage = mode === "inbox" || mode === "tutor";
-        if (triage && this.focus.focused) this.focus.exit();
+        if (triage) { this._mapScope = null; if (this.focus.focused) this.focus.exit(); }
         if (this.focusBtn) this.focusBtn.disabled = triage;
         if (this.backBtn) this.backBtn.disabled = triage || !this.history?.length;
 
@@ -369,6 +368,11 @@ export class CardView extends ItemView {
             const can = (it) => notes.open.has(p.scheduler.noteKey(it));
             order.splice(0, order.length, ...order.filter(can), ...order.filter((it) => !can(it)));
         }
+        if (this._mapScope || this._pinItem) {
+            order.splice(0, order.length, ...applyMapWalkPlan(order, { pinItem: this._pinItem, scope: this._mapScope, allItems: allCards(pool) }));
+            this._pinItem = null;
+        }
+        if (this._mapScope) renderMapScopeBanner(this, s);
         if (!order.length) {
             const held = allCards(pool).some(inScope);
             s.createDiv({ cls: "cw-hint", text: held ? t("emptyDue") : lang ? t("emptyLang") : typeFilter ? t("emptyType") : subj ? t("emptySubj", { s: subj }) : days ? t("emptyRange", { n: days }) : t("emptyAll") });
@@ -392,6 +396,7 @@ export class CardView extends ItemView {
         const inFocus = this.focus.focused && c.hasClass("is-focus");
         const finish = () => {
             const box = c.parentElement, wasSel = this.selected === c, at = box ? [...box.querySelectorAll(".cw-walk:not(.is-prev)")].indexOf(c) : -1;
+            c.cwState?.dispose?.();
             c.remove();
             const next = box === this.walkBox ? this.walkQueue?.shift() : null;
             if (next) {

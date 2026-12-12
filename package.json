@@ -1,7 +1,7 @@
 {
-  "name": "card-walk",
-  "version": "1.6.1",
-  "description": "Review #card flashcards and ==cloze== blocks with built-in FSRS-6 scheduling, AnkiConnect/Upstash sync, Socratic Tutor, and Cognitive Delta harvesting.",
+  "name": "cognitive-map",
+  "version": "1.7.0",
+  "description": "Cognitive Map (认知地图): Cognitive Delta Loop + 2.5D architectural FSRS-6 memory palace in Obsidian, with Socratic Tutor, Play/Classic review, and optional AnkiConnect/Upstash sync.",
   "type": "module",
   "main": "main.js",
   "license": "MIT",

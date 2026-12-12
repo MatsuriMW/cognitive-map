@@ -53,4 +53,12 @@ test("alpha-log records _helped.md, _retired.md, counts weekly promoted, and sup
     await logHelpedCard(p, { file: { path: "Concepts/HTTP.md" }, line: 2, text: "- [[HTTP]] 幂等 #card" }, "2026-12-09");
     assert.ok(p._internalWriteAt > 0);
     assert.deepEqual(await readAlphaSummary(p, "2026-12-09"), { weeklyPromoted: 2, totalHelped: 2 });
+
+    let reads = 0;
+    const origRead = p.app.vault.cachedRead;
+    p.app.vault.cachedRead = async (f) => { reads++; return origRead(f); };
+    // readAlphaSummary above populated the cache, so readHelpedCount hits cache with 0 reads
+    assert.equal(await readHelpedCount(p, item), 1);
+    assert.equal(await readHelpedCount(p, item), 1);
+    assert.equal(reads, 0, "cached lookup avoids rescanning _helped.md");
 });

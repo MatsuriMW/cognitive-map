@@ -1,7 +1,7 @@
-# Card Walk × Cognitive Delta：认知增量工作流与卡片分类 Spec
+# Cognitive Map × Cognitive Delta：认知增量工作流与卡片分类 Spec
 
-- **版本与状态**：`Card Walk v1.6.1`（40 个 `src/*.js` 模块、`138/138` 单测、`main.js` `521.7kb`），**Cognitive Delta Loop（认知增量循环）** 全链条已完整落地并可用（独立运行或与 Agent Deck / `daily-delta` 协作）。
-- **与 `DESIGN.md` 的关系**：[DESIGN.md](../DESIGN.md) 概括插件整体能力、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步；本文定义面向认知债务治理的分类契约、跨源收集、Alpha 正负效用反哺排序、候诊室极低摩擦分诊、独立排程规格、性能基线与验证门禁。
+- **版本与状态**：`Cognitive Map v1.7.0`（46 个 `src/*.js` 模块），**Cognitive Delta Loop（认知增量循环）** 全链条已完整落地并可用（独立运行或与 Agent Deck / `daily-delta` 协作），并在 2.5D 认知地图中直接呈现 Inbox 施工架、`_helped.md` Alpha CBD 照明与 `_retired.md` 城市更新计数。
+- **与 `DESIGN.md` 的关系**：[DESIGN.md](../DESIGN.md) 概括插件整体能力、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步；[card-architecture-visualization-spec.md](./card-architecture-visualization-spec.md) 定义 2.5D 认知地图可视化与建筑映射；本文定义面向认知债务治理的分类契约、跨源收集、Alpha 正负效用反哺排序、候诊室极低摩擦分诊、独立排程规格、性能基线与验证门禁。
 
 ---
 
@@ -18,7 +18,7 @@
 | **丢弃内容** | 通用概念、用户科普追问过程 | 一次性调试噪音、琐碎静态配置 |
 
 ### 1.2 五条硬原则
-1. **独立产品、仅数据互通**：Card Walk 是独立 Obsidian 插件，不继承任何上游工具的内部限制；与 Agent Deck 等外部插件仅保留可选数据与派发互通（消费标准 Markdown 契约、可选调用 `api.delegate` / `api.getRecentQuestions` / `api.openSession`）。
+1. **独立产品、仅数据互通**：Cognitive Map 是独立 Obsidian 插件，不继承任何上游工具的内部限制；与 Agent Deck 等外部插件仅保留可选数据与派发互通（消费标准 Markdown 契约、可选调用 `api.delegate` / `api.getRecentQuestions` / `api.openSession`）。
 2. **核心离线 + 可选 BYOK 内置 AI**：收割、规则分类、Alpha 画像排序、候诊室分诊、本地 FSRS-6 排程与抽卡全部完全离线运行；同时针对深挖 AI 对话、多卡合并与原地苏格拉底追问，原生支持自填 Key（BYOK）内联 AI 对话与本机免 Key Ollama，未配置时平滑回退本地模板与剪贴板 Prompt。
 3. **Markdown-first**：只使用 Obsidian 原生列表、表格、双链、标签、块 ID 与 HTML 注释。
 4. **人工审批不可绕过**：AI 与预筛脚本只生成草稿或待审队列，绝不静默写入正式卡片与主牌组。
@@ -52,7 +52,7 @@
 | `#ct/tutor` | 追问 / Tutor | 仅用于 `inboxFolder` 内 `- [ ]` 队列项 | 不进 SRS | 仅在暴露真实认知断点时存草稿回流 |
 
 - **用户自定义规则叠加**：支持通过 `deltaCustomTriggers` 编写 `#ct/<type>: 关键词` 或 `/regex/iu` 正则，匹配时直接定权并赋指定 `#ct/*` 标签；`deltaCustomIgnore` 作为最高优先级熔断规则，命中即整条忽略。
-- **原生 Anki 与兼容表现**：Flashcards 同步剥离 `#card` 而保留 `#ct/*`；Card Walk 正文隐藏 `#ct/*` 并展示对应角标；未标注的存量旧卡维持默认权重 `1.0`。
+- **原生 Anki 与兼容表现**：Flashcards 同步剥离 `#card` 而保留 `#ct/*`；Cognitive Map 正文隐藏 `#ct/*` 并展示对应角标；未标注的存量旧卡维持默认权重 `1.0`。
 
 ---
 
@@ -98,7 +98,7 @@ flowchart LR
 ## 四、`Cognitive Delta v1` 纯 Markdown 开放契约
 
 ### 4.1 目录隔离与控制文件
-- 将 `inboxFolder`（默认推荐名 `Card Inbox`，配置项默认留空即关闭）加入 Flashcards `syncScope.excludedFolders`（若使用 Agent Deck，建议加入 `delegate.excludedDirs`）；**不要**加入 Card Walk `excludeFolders`。
+- **将 `inboxFolder`**（默认推荐名 `Card Inbox`，配置项默认留空即关闭）加入 Flashcards `syncScope.excludedFolders`（若使用 Agent Deck，建议加入 `delegate.excludedDirs`）；**不要**加入 Cognitive Map `excludeFolders`。
 - `walkPool()` 在 `excludeFolders` 之前优先识别 `isInbox()`，自动跳过 `inboxFolder` 下全部 `_*.md` 文件；主卡池（`all` / `due` / `new`）与手机快照 `buildSnapshot()` 均不含 `inboxFolder` 内容。
 - **4 个下划线生命周期日志**（frontmatter 固定包含 `private: true`，行结构为 `- YYYY-MM-DD \`<key>\` [tag] [[主题]] · <src>`，缺省字段自动省略）：
   - `Card Inbox/_dismissed.md`：记录主动「放过」或合并清理源草稿时的去重 `key`（超过 90 天自动修剪）。
@@ -121,7 +121,7 @@ flowchart LR
 - [[Redis]] 为什么手机端重发状态更新要用 `HSETNX` 而不是 `SET`？ #ct/correction #card <!-- cw:src=日记/2026_12_07.md#L88;cool=2026-12-08;reason=反直觉坑点 -->
   - `HSETNX` 仅在字段不存在时写入，避免重发把电脑端已改成的 `applied` 覆写回 `queued`。
 
-- [ ] [[Card Walk/同步状态机]] 端到端离线队列与快照版本号的竞态边界 #ct/tutor <!-- cw:src=日记/2026_12_07.md#L120;cool=2026-12-07;reason=高风险决策 -->
+- [ ] [[Cognitive Map/同步状态机]] 端到端离线队列与快照版本号的竞态边界 #ct/tutor <!-- cw:src=日记/2026_12_07.md#L120;cool=2026-12-07;reason=高风险决策 -->
 ```
 
 > **问答卡标签顺序**：列表卡片扫描正则匹配行内 `#card`，部分解析器仅在行尾以 `#card` 结尾时才清洗主标签，因此 `#ct/*` 必须放在 `#card` **之前**。
@@ -159,7 +159,7 @@ flowchart LR
 
 ### 5.2 四方隔离矩阵
 
-| 库内 / 本地源 | Flashcards | Agent Deck | Card Walk | `daily-delta` |
+| 库内 / 本地源 | Flashcards | Agent Deck | Cognitive Map | `daily-delta` |
 |---|---|---|---|---|
 | 本地会话 Transcript / `_btw-feed.md` | 不扫描 | 生成摘要 / 旁问记录 | `api.getRecentQuestions` **+** 始终合并 `_btw-feed.md` | **主输入源**（知识型追问与回答前 400 字；过滤派活确认） |
 | `日记/YYYY_MM_DD.md` | 扫描正式卡 | 写入 `🤖`，Dream 采样 | 抽正式卡、收割补源、默认晋升目标 | **主输入源**（`昨天的问题`、手写问句+缩进回答、显式手标） |
@@ -192,7 +192,7 @@ flowchart LR
 
 ---
 
-## 六、下游规格：`Card Walk` 插件实现
+## 六、下游规格：Cognitive Map 插件实现
 
 ### 6.1 `DEFAULTS` 设置（`src/constants.js`，全量 `61` 项中的认知增量与排程部分）
 
@@ -227,12 +227,12 @@ flowchart LR
 | `fsrsBurySiblings` | `boolean` | `false` | 作答同笔记某张子卡后，自动将未暂停兄弟卡搁置到明天 |
 | `fsrsFuzz` | `boolean` | `true` | 开启负载均衡随机扰动（Fuzz） |
 
-### 6.2 分层架构（40 个 `src/*.js` 模块，全部 `<= 450` 行）与核心能力
+### 6.2 分层架构（46 个 `src/*.js` 模块，全部 `<= 450` 行）与核心能力
 - **严格四层架构（[test/arch.test.mjs](../test/arch.test.mjs) 强制校验模块清单、有向无环、零 Node/Electron API、双语键完全对称且无未用键）**：
-  - **L0 纯逻辑（11）**：`constants.js`、`utils.js`、`card-meta.js`、`card-text.js`、`delta.js`、`delta-draft.js`、`delta-rules.js`、`fsrs.js`、`gamify.js`、`i18n.js`、`subjects.js`。
+  - **L0 纯逻辑（12）**：`constants.js`、`utils.js`、`card-meta.js`、`card-text.js`、`delta.js`、`delta-draft.js`、`delta-rules.js`、`fsrs.js`、`gamify.js`、`i18n.js`、`subjects.js`、`pool-audit.js`。
   - **L1 服务层（11）**：`alpha-log.js`、`anki.js`、`harvest.js`、`inbox.js`、`local-scheduler.js`、`pool.js`、`relay.js`、`scheduler.js`、`tracker.js`、`tutor-llm.js`、`vault-edit.js`。
-  - **L2 视图与交互（17）**：`audio-fx.js`、`dom.js`、`focus.js`、`fx.js`、`gamepad.js`、`gamify-ui.js`、`harvest-view.js`、`inbox-tools.js`、`interlude.js`、`settings.js`、`swipe.js`、`sync-panel.js`、`triage-view.js`、`tutor-chat.js`、`ui-shared.js`、`view.js`、`walk-card.js`。
-  - **L3 入口（1）**：`main.js`（注册 `open`、`sync-now`、`toggle-play-mode`、`harvest-delta`、`send-to-tutor`、`send-to-inbox` 6 条命令）。
+  - **L2 视图与交互（22）**：`audio-fx.js`、`dom.js`、`focus.js`、`fx.js`、`gamepad.js`、`gamify-ui.js`、`harvest-view.js`、`inbox-tools.js`、`interlude.js`、`pool-map-canvas.js`、`pool-map-inspector.js`、`pool-map-overlays.js`、`pool-map-shapes.js`、`pool-map-view.js`、`settings.js`、`swipe.js`、`sync-panel.js`、`triage-view.js`、`tutor-chat.js`、`ui-shared.js`、`view.js`、`walk-card.js`。
+  - **L3 入口（1）**：`main.js`（注册 `open`、`open-map`、`sync-now`、`toggle-play-mode`、`harvest-delta`、`send-to-tutor`、`send-to-inbox` 7 条命令）。
 
 1. **卡型识别、清洗与不越界加权**：[src/card-text.js](../src/card-text.js) 与 [src/pool.js](../src/pool.js) 统一剥离 `#ct/*` 与 `<!-- cw:... -->`，避免英文标签拉高语言判定误伤并保持 `ctxMd()` 与学科索引兼容。`walkPool()` 沿缩进父链继承 `#ct/*`（自身优先、同行按 `cardTypes` 取首项）；`drawWeigher()` 对 `typeBoost` 放开至 `0.1`，`due` 始终优先于 `new`。
 2. **四源提问收割、一键入候诊与「粘贴 AI 对话」（`delta*` + `harvest.js` + `harvest-view.js` + `inbox-tools.js`）**：
@@ -253,7 +253,7 @@ flowchart LR
 
 ### 6.3 独立 FSRS-6 排程与 `fsrs-rs v6.6.2` 对齐规格
 - **统一排程与零干扰切换（`SchedulerRouter`）**：在 `AnkiScheduler` 与 `LocalScheduler` 间无缝切换；处于 `"anki"` 模式时 `flush()` 为空操作，绝不误建 `fsrs-state.json` 或 `fsrs-revlog.csv`。
-- **持久化与多端同步合并**：状态存 `${manifest.dir}/fsrs-state.json`（不硬编码 `.obsidian`），1.5s 防抖 read-merge-write；`mergeState()` 对卡片按 `last` / `reps` 做 LWW 合并、`byDay` 取较大值、`revlog` 去重并上限保留 50,000 条。
+- **持久化与多端同步合并**：状态存 `${manifest.dir}/fsrs-state.json`（不硬编码 `.obsidian`），1.5s 防抖 read-merge-write；`mergeState()` 对卡片按 `last` / `reps` 做 LWW 合并、`byDay` 取较大值、`tutor` 追问轮次按卡键取较大值、`revlog` 去重并上限保留 50,000 条。
 - **卡槽与算法精度**：
   - `noteKey()` 优先级 `b:<path>#<blockId>` > `h:<path>#<fnv>`；独立展开多挖空与 `#card-reverse` / `#reversed`；提供 `nudgeNoteDue()` 支持「旧卡复发」一键提前到期；
   - 21 权重 `FSRS6_DEFAULTS` + 19 权重 FSRS-5 兼容；`MIN_S = 0.001` / `MAX_S = 36500`；精确对齐 Anki `26.9.4` / `fsrs-rs v6.6.2` 黄金测试向量（误差 `< 1e-4`）；
@@ -281,17 +281,17 @@ flowchart LR
 ## 八、架构边界、非目标与验证门禁
 
 ### 8.1 架构边界与已知限制
-- **插件隔离边界**：Card Walk 所有运行时代码位于 `src/*.js`（零 Node/Electron API）；与外部插件之间仅通过公开配置排除目录与运行期可选 API 交互。
-- **上游限制**：`agent-deck` 若未带项目前缀而直接输出纯时间戳 `🤖 HH:MM-HH:MM [[proj]] ->` 摘要行时，上游行解析可能漏提项目名；Card Walk 侧通过四源扫描与会话原文兜底缓解该问题。
+- **插件隔离边界**：Cognitive Map 所有运行时代码位于 `src/*.js`（零 Node/Electron API）；与外部插件之间仅通过公开配置排除目录与运行期可选 API 交互。
+- **上游限制**：`agent-deck` 若未带项目前缀而直接输出纯时间戳 `🤖 HH:MM-HH:MM [[proj]] ->` 摘要行时，上游行解析可能漏提项目名；Cognitive Map 侧通过四源扫描与会话原文兜底缓解该问题。
 
 ### 8.2 长期非目标
 - 不在插件内嵌 Rust/WASM FSRS 梯度下降训练器或模拟器（通过导出 `revlog.csv` + 粘贴权重闭环）；
 - 暂不合入未进入 Anki 正式版的实验性 FSRS-7；
 - 永不静默写卡直入正式牌组、不自造非 Markdown 私有语法、不批量回标历史存量旧卡、不引入焦虑向惩罚指标。
 
-### 8.3 质量门禁（v1.6.1）
-- **构建与单测**：`npm run check`（ESLint + **138/138** Node 单测，共 **21** 套件，含 `delta-rules`、`delta`、`harvest`、`gamify`、`audio-fx`、`alpha-log`、`e2e-delta-loop`、`arch`、`fsrs` 等 + `esbuild` 产出 `main.js` `521.7kb` + `node --check main.js`）。
-- **静态扫描**：`/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`（**66** 文件 0 告警、0 报错）。
+### 8.3 质量门禁（v1.7.0）
+- **构建与单测**：`npm run check`（ESLint + Node 单测 + `esbuild` 打包 `main.js` + `node --check main.js`）。
+- **静态扫描**：`/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`（**74** 文件 0 告警、0 报错）。
 - **脱敏检查**：`python3 ~/claude/obsidian-plugins/redact.py . --check`（0 隐私词或路径泄露）。
-- **体积约束**：全部 40 个 `src/*.js` 模块单文件严格 `<= 450` 行。
+- **体积约束**：全部 46 个 `src/*.js` 模块单文件严格 `<= 450` 行。
 - **实库与脚本冒烟**：`npm run build:sync` 后在运行态执行 `obsidian vault=<vault> dev:errors`（零 `card-walk` 报错），以及 `node scripts/replay-delta.mjs --days 7 --json` 离线回放零报错。

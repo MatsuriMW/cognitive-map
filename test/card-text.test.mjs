@@ -14,6 +14,7 @@ import {
     isReversedCard,
     listEnds,
     plain,
+    rankedBlockIds,
     stripBlockId,
     stripCardMarks,
     unCloze,
@@ -94,4 +95,17 @@ test("clozeNumbers and isReversedCard parse multi-cloze numbers and reverse card
     assert.equal(isReversedCard("- prompt #card/reverse"), true);
     assert.equal(isReversedCard("- prompt #reversed"), true);
     assert.equal(isReversedCard("- prompt #card"), false);
+});
+
+test("rankedBlockIds prioritizes own line > trailing end+1 > child line", () => {
+    const it = { line: 4, end: 6, text: "- stem\n  - child ^child-id\n  - body" };
+    const fc = {
+        blocks: {
+            "child-id": { position: { start: { line: 5 } } },
+            "trail-id": { position: { start: { line: 7 } } },
+            "own-id": { position: { start: { line: 4 } } },
+        },
+    };
+    assert.deepEqual(rankedBlockIds(it, fc).map((x) => x.id), ["own-id", "trail-id", "child-id", "child-id"]);
+    assert.equal(rankedBlockIds({ line: 4, end: 6, text: "- stem\n  - child ^child-id" }, { blocks: { "trail-id": { position: { start: { line: 7 } } } } })[0].id, "trail-id");
 });

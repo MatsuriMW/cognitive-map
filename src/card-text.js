@@ -21,6 +21,22 @@ export const isBlockIdLine = (l) => BLOCK_ID_LINE_RE.test(l);
 export const stripBlockId = (l) => String(l).replace(BLOCK_ID_END_RE, "");
 export const extractBlockId = (l) => String(l).match(BLOCK_ID_CAPTURE_RE)?.[1] || null;
 
+export function rankedBlockIds(it, fileCache = null) {
+    const end = it.end ?? it.line, cand = [];
+    String(it.text || "").split("\n").forEach((l, i) => {
+        const id = extractBlockId(l);
+        if (id) cand.push({ id, line: it.line + i });
+    });
+    for (const [id, b] of Object.entries(fileCache?.blocks || {})) {
+        if (b.position.start.line >= it.line && b.position.start.line <= end + 1) {
+            cand.push({ id, line: b.position.start.line });
+        }
+    }
+    const rank = (x) => (x.line === it.line ? 0 : x.line === end + 1 ? 1 : 2);
+    cand.sort((a, b) => rank(a) - rank(b) || a.line - b.line);
+    return cand;
+}
+
 export const cardText = (s) => stripCognitiveMarks(String(s).replace(CARD_TAG_STRIP_RE, ""));
 
 // 显示用：去掉列表前缀、块 ID、双链语法

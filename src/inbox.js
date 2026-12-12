@@ -1,12 +1,8 @@
 import { parseCwMeta, setCwCool, shiftIsoDay, stripCognitiveMarks, stripCwMeta } from "./card-meta.js";
 import { CARD_TAG_STRIP_RE, plain, unCloze } from "./card-text.js";
-import { buildCwComment, parseDismissedKeys } from "./delta.js";
+import { PRIVATE_LOG_HEADER, buildCwComment, formatDeltaLogLine, parseDismissedKeys } from "./delta.js";
 import { trimSlashes } from "./utils.js";
-import { appendLine, removeExactBlock, removeExactBlockText, restoreExact, swapExactBlock } from "./vault-edit.js";
-
-function markSelf(plugin) {
-    if (plugin) plugin._internalWriteAt = Date.now();
-}
+import { appendLine, invalidateVaultCaches, markInternalWrite, removeExactBlock, removeExactBlockText, restoreExact, swapExactBlock } from "./vault-edit.js";
 
 function insertIntoTarget(data, cleaned, beforeRe) {
     const L = data.split("\n");
@@ -41,9 +37,8 @@ async function logPromotedKey(vault, inboxDir, key, text, src, day) {
     const existingLog = vault.getAbstractFileByPath(logPath);
     if (existingLog && parseDismissedKeys(await vault.cachedRead(existingLog)).has(key)) return null;
     const linkM = stripCognitiveMarks(text).match(/\[\[([^\]|#\n]+)/);
-    const cleanSrc = String(src || "").replace(/[\r\n]+/g, " ").trim();
-    const line = `- ${day} \`${key}\`` + (linkM ? ` [[${linkM[1].trim()}]]` : "") + (cleanSrc ? ` · ${cleanSrc}` : "");
-    return (await appendLine(vault, logPath, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n")).undo;
+    const line = formatDeltaLogLine({ day, key, topic: linkM?.[1] || "", src });
+    return (await appendLine(vault, logPath, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER)).undo;
 }
 
 export async function promoteDraft(plugin, draft, todayIso = "") {
@@ -60,7 +55,7 @@ export async function promoteDraft(plugin, draft, todayIso = "") {
 
     const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
     let beforeTarget = "", afterTarget = "";
-    markSelf(plugin);
+    markInternalWrite(plugin);
     await vault.process(targetFile, (data) => { beforeTarget = data; afterTarget = insertIntoTarget(data, cleaned, beforeRe); return afterTarget; });
 
     const srcDel = await removeExactBlock(vault, draft.file, draft.line, draft.text);
@@ -70,20 +65,18 @@ export async function promoteDraft(plugin, draft, todayIso = "") {
     const day = todayIso || plugin.tracker?.businessDay?.() || new Date().toISOString().slice(0, 10);
     const logUndo = await logPromotedKey(vault, trimSlashes(plugin.settings.inboxFolder || ""), meta.key, draft.text, meta.src, day);
 
-    plugin.poolService.cache = null;
-    plugin._deltaPulse = null;
+    invalidateVaultCaches(plugin, { pool: true, pulse: true });
     return {
         ok: true, targetPath,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             if (!(await restoreExact(vault, draft.file, srcDel.after, srcDel.before))) return false;
             if (!(await restoreExact(vault, targetFile, afterTarget, beforeTarget))) {
                 await restoreExact(vault, draft.file, srcDel.before, srcDel.after);
                 return false;
             }
             if (logUndo) await logUndo();
-            plugin.poolService.cache = null;
-            plugin._deltaPulse = null;
+            invalidateVaultCaches(plugin, { pool: true, pulse: true });
             return true;
         },
     };
@@ -101,22 +94,20 @@ export async function promoteBlockDirect(plugin, blockText, { key = "", src = ""
 
     const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
     let beforeTarget = "", afterTarget = "";
-    markSelf(plugin);
+    markInternalWrite(plugin);
     await vault.process(targetFile, (data) => { beforeTarget = data; afterTarget = insertIntoTarget(data, cleaned, beforeRe); return afterTarget; });
 
     const day = todayIso || plugin.tracker?.businessDay?.() || new Date().toISOString().slice(0, 10);
     const logUndo = await logPromotedKey(vault, trimSlashes(plugin.settings.inboxFolder || ""), key || meta.key, raw, src || meta.src, day);
 
-    plugin.poolService.cache = null;
-    plugin._deltaPulse = null;
+    invalidateVaultCaches(plugin, { pool: true, pulse: true });
     return {
         ok: true, targetPath,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             if (!(await restoreExact(vault, targetFile, afterTarget, beforeTarget))) return false;
             if (logUndo) await logUndo();
-            plugin.poolService.cache = null;
-            plugin._deltaPulse = null;
+            invalidateVaultCaches(plugin, { pool: true, pulse: true });
             return true;
         },
     };
@@ -126,16 +117,16 @@ export async function editDraft(plugin, draft, nextText) {
     const clean = String(nextText || "").trimEnd();
     if (!clean.trim()) return { ok: false, reason: "changed" };
     if (clean === draft.text) return { ok: true, text: clean, unchanged: true, undo: async () => true };
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, clean);
     if (!res.ok) return { ok: false, reason: "changed" };
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true, text: clean, unchanged: false,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };
@@ -143,7 +134,7 @@ export async function editDraft(plugin, draft, nextText) {
 
 export async function dismissDraft(plugin, draft, todayIso) {
     const vault = plugin.app.vault;
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const srcDel = await removeExactBlock(vault, draft.file, draft.line, draft.text);
     if (!srcDel.ok) return { ok: false, reason: "changed" };
 
@@ -151,20 +142,18 @@ export async function dismissDraft(plugin, draft, todayIso) {
     const key = draft.meta?.key, inboxDir = trimSlashes(plugin.settings.inboxFolder || "");
     if (key && inboxDir) {
         const linkM = stripCognitiveMarks(draft.text).match(/\[\[([^\]|#\n]+)/);
-        const line = `- ${todayIso} \`${key}\`` + (linkM ? ` [[${linkM[1].trim()}]]` : "");
-        logUndo = (await appendLine(vault, `${inboxDir}/_dismissed.md`, "---\nprivate: true\n---\n\n", line, "---\nprivate: true\n---\n\n")).undo;
+        const line = formatDeltaLogLine({ day: todayIso, key, topic: linkM?.[1] || "" });
+        logUndo = (await appendLine(vault, `${inboxDir}/_dismissed.md`, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER)).undo;
     }
 
-    plugin.poolService.cache = null;
-    plugin._deltaPulse = null;
+    invalidateVaultCaches(plugin, { pool: true, pulse: true });
     return {
         ok: true,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             if (!(await restoreExact(vault, draft.file, srcDel.after, srcDel.before))) return false;
             if (logUndo) await logUndo();
-            plugin.poolService.cache = null;
-            plugin._deltaPulse = null;
+            invalidateVaultCaches(plugin, { pool: true, pulse: true });
             return true;
         },
     };
@@ -192,16 +181,16 @@ export async function deferDraft(plugin, draft, todayIso) {
     const nextCool = shiftIsoDay(base, 1), lines = draft.text.split("\n");
     const idx = Math.max(0, lines.findIndex((l) => /<!--\s*cw:/.test(l)));
     lines[idx] = setCwCool(lines[idx], nextCool);
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, lines.join("\n"));
     if (!res.ok) return { ok: false, reason: "changed" };
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true, cool: nextCool,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };
@@ -216,19 +205,19 @@ export async function moveDraftToTutor(plugin, draft) {
     let summary = plain(firstRaw.replace(CARD_TAG_STRIP_RE, "")) || plain(draft.text);
     if (summary.length > 120) summary = summary.slice(0, 119) + "…";
     const meta = Object.keys(draft.meta || {}).length ? draft.meta : parseCwMeta(draft.text);
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const tgt = await appendLine(vault, `${inboxDir}/Tutor Queue.md`, "", `- [ ] ${summary} #ct/tutor${fmtCw(meta)}`);
 
     const srcDel = await removeExactBlock(vault, draft.file, draft.line, draft.text);
     if (!srcDel.ok) { await tgt.undo(); return { ok: false, reason: "changed" }; }
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             if (!(await restoreExact(vault, draft.file, srcDel.after, srcDel.before))) return false;
             await tgt.undo();
-            plugin.poolService.cache = null;
+            invalidateVaultCaches(plugin, { pool: true });
             return true;
         },
     };
@@ -236,16 +225,16 @@ export async function moveDraftToTutor(plugin, draft) {
 
 export async function keepPlainDraft(plugin, draft) {
     const next = stripCognitiveMarks(unCloze(draft.text.replace(CARD_TAG_STRIP_RE, "")));
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, next);
     if (!res.ok) return { ok: false, reason: "changed" };
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, draft.file, res.after, res.before);
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };
@@ -254,16 +243,16 @@ export async function keepPlainDraft(plugin, draft) {
 export async function toggleTutorDone(plugin, item) {
     const next = item.text.replace(/^(\s*-\s+\[)\s(\])/, "$1x$2");
     if (next === item.text) return { ok: false, reason: "changed" };
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, item.file, item.line, item.text, next);
     if (!res.ok) return { ok: false, reason: "changed" };
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, item.file, res.after, res.before);
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };
@@ -285,15 +274,15 @@ export async function queueTutorItem(plugin, { text = "", src = "", reason = "",
         if (key && cur.includes(`key=${key}`)) return { ok: false, reason: "harvestDupKey", targetPath, summary };
         if (cur.includes(`- [ ] ${summary} #ct/tutor`)) return { ok: false, reason: "dupTarget", targetPath, summary };
     }
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await appendLine(vault, targetPath, "", line, "");
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true, path: targetPath, line, summary,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await res.undo();
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };
@@ -313,16 +302,16 @@ export async function replaceCardBlock(plugin, item, nextRaw) {
     }
     cleaned = nextLines.join("\n");
     if (cleaned === item.text) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
-    markSelf(plugin);
+    markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, item.file, item.line, item.text, cleaned);
     if (!res.ok) return { ok: false, reason: "changed" };
-    plugin.poolService.cache = null;
+    invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true, text: cleaned, unchanged: false,
         undo: async () => {
-            markSelf(plugin);
+            markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, item.file, res.after, res.before);
-            if (ok) plugin.poolService.cache = null;
+            if (ok) invalidateVaultCaches(plugin, { pool: true });
             return ok;
         },
     };

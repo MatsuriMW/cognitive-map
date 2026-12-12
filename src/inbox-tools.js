@@ -7,37 +7,28 @@ import {
     buildConsolidatePrompt,
     buildConsolidateTemplate,
     buildDeepDeltaPrompt,
-    buildTemplateDraft,
     classifyQuestion,
     deltaKey,
     extractPastedChatCandidates,
-    normalizeLlmDraft,
     rankAndDedupeCandidates,
     redactText,
-    splitBeliefArrow,
 } from "./delta.js";
 import { FX } from "./fx.js";
-import { recordDayCount, recordSessionHelped } from "./gamify.js";
+import { recordSessionHelped } from "./gamify.js";
 import { flashCardSweep, playTriageFx, tryResolveLeech } from "./gamify-ui.js";
-import { consolidateWithLlm, extractDeepDeltaWithLlm, getCustomRuleSet, saveInboxDraft } from "./harvest.js";
+import { buildManualInboxDraft, consolidateWithLlm, extractDeepDeltaWithLlm, getCustomRuleSet, saveInboxDraft } from "./harvest.js";
 import { lang, t } from "./i18n.js";
 import { dismissMany, promoteBlockDirect, queueTutorItem } from "./inbox.js";
 import { allCards } from "./pool.js";
 import { hasTutorCredentials } from "./tutor-llm.js";
-import { bindDraftKeys, buildCardTutorPrompt, copyTutorPrompt, dispatchToTutor, getTutorDelegator, undoNotice } from "./ui-shared.js";
+import { bindDraftKeys, buildCardTutorPrompt, commitWithUndo, copyTutorPrompt, dispatchToTutor, getTutorDelegator } from "./ui-shared.js";
 import { trimSlashes } from "./utils.js";
 
 export async function queueWalkCard(view, it, reason) {
     const p = view.plugin;
     const res = await queueTutorItem(p, { text: it.text, src: `${it.file.path}#L${it.line + 1}`, reason, todayIso: p.tracker.businessDay() });
     if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return false; }
-    p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-    for (const v of p.views()) v.updateGoal();
-    undoNotice(t("queuedTutorMsg"), async () => {
-        const ok = await res.undo();
-        if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1)); for (const v of p.views()) v.updateGoal(); }
-        return ok;
-    });
+    commitWithUndo(p, { field: "inboxActed", msg: t("queuedTutorMsg"), undo: res.undo });
     return true;
 }
 
@@ -47,22 +38,22 @@ export async function triggerMarkHelped(view, it, cardEl, anchorEl, { badgeEl = 
     if (!res.ok) return false;
     await onChanged?.();
     recordSessionHelped(view.recap, 1);
-    p.recordDayPlay((dp) => recordDayCount(dp, "helped", 1));
-    for (const v of p.views()) v.updateGoal();
+    p.emitMap?.({ type: "helped", it, delta: 1 });
     playTriageFx(view, anchorEl || cardEl, "star");
     if (p.isPlayMode()) {
         if (cardEl) flashCardSweep(cardEl);
         if (badgeEl) FX.pulsePill(badgeEl);
     }
-    undoNotice(t("markedHelpedMsg"), async () => {
-        const ok = await res.undo();
-        if (ok) {
+    commitWithUndo(p, {
+        field: "helped",
+        msg: t("markedHelpedMsg"),
+        undo: res.undo,
+        onUndo: async (ok) => {
+            if (!ok) return;
             await onChanged?.();
             recordSessionHelped(view.recap, -1);
-            p.recordDayPlay((dp) => recordDayCount(dp, "helped", -1));
-            for (const v of p.views()) v.updateGoal();
-        }
-        return ok;
+            p.emitMap?.({ type: "helped", it, delta: -1 });
+        },
     });
     return true;
 }
@@ -100,14 +91,8 @@ export function renderLeechBar(view, cardEl, st, onUncard) {
             try {
                 const res = await p.scheduler.suspendCard(st.card.cardId);
                 if (!p.scheduler.isLocal()) p.sync.snapSoon();
-                p.recordDayPlay((dp) => recordDayCount(dp, "pruned", 1));
                 tryResolveLeech(view, cardEl, st, r);
-                for (const v of p.views()) v.updateGoal();
-                undoNotice(t("suspendedOne"), async () => {
-                    const ok = await res.undo();
-                    if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "pruned", -1)); for (const v of p.views()) v.updateGoal(); }
-                    return ok;
-                });
+                commitWithUndo(p, { field: "pruned", msg: t("suspendedOne"), undo: res.undo });
                 st.done?.();
             } catch (e) { new Notice(t("notRecorded", { e: e.message || e })); }
         };
@@ -156,16 +141,7 @@ export function renderInboxQuickAdd(view, sec, todayIso) {
             const raw = singleInp.value.trim();
             if (!raw) return;
             key = deltaKey(`manual\n${today}\n${raw}`);
-            const arrow = splitBeliefArrow(raw);
-            if (arrow) {
-                draft = buildBeliefTemplate(arrow.before, arrow.after, { coolIso: today, key, reasonLabel, langCode: lc });
-            } else {
-                const isCard = /(?:^|\s)#(?:card|flashcard|reversed)\b|==[^=\n]+==/i.test(raw);
-                const cls = classifyQuestion(raw, { mode: "journal", customRules: getCustomRuleSet(p.settings) });
-                draft = isCard
-                    ? normalizeLlmDraft(raw, { src: "", key, seen: 1 }, { coolIso: today, reasonLabel })
-                    : buildTemplateDraft({ text: raw, src: "", key, seen: 1, conceptHint: cls?.conceptHint || "", query: cls?.queryHint || "", suggestedType: cls?.suggestedType || "#ct/term" }, { coolIso: today, style: "card", reasonLabel });
-            }
+            draft = buildManualInboxDraft(raw, { todayIso: today, key, reasonLabel, settings: p.settings, langCode: lc });
         }
         addBtn.disabled = true;
         const rect = addBtn.getBoundingClientRect();
@@ -173,14 +149,13 @@ export function renderInboxQuickAdd(view, sec, todayIso) {
             const res = await saveInboxDraft(p, draft, { dateIso: today, key });
             if (!res.ok) { new Notice(t(res.reason, { p: res.targetPath || "" })); return; }
             beforeInp.value = ""; afterInp.value = ""; singleInp.value = "";
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, "draft");
-            undoNotice(t("harvestSaved", { p: res.path }), async () => {
-                const ok = await res.undo();
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -1)); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed",
+                msg: t("harvestSaved", { p: res.path }),
+                undo: res.undo,
+                mapEvent: { type: "inboxChanged" },
+                onUndo: () => view.render(),
             });
             view.render();
         } finally { if (addBtn.isConnected) addBtn.disabled = false; }
@@ -298,16 +273,19 @@ export function renderPasteExtractBox(view, box, todayIso) {
                 if (lastErr) new Notice(t(lastErr, { p: lastPath }));
                 return;
             }
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", undos.length));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, "draft");
             view._pasteAiCards = [];
-            undoNotice(t("harvestSaved", { p: targetPath }), async () => {
-                let ok = true;
-                for (const fn of [...undos].reverse()) if (!(await fn())) ok = false;
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -undos.length)); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed",
+                delta: undos.length,
+                msg: t("harvestSaved", { p: targetPath }),
+                mapEvent: { type: "inboxChanged" },
+                undo: async () => {
+                    let ok = true;
+                    for (const fn of [...undos].reverse()) if (!(await fn())) ok = false;
+                    return ok;
+                },
+                onUndo: () => view.render(),
             });
             view.render();
         } finally { if (saveAll.isConnected) saveAll.disabled = false; }
@@ -395,16 +373,19 @@ export function renderMergePanel(view, sec, drafts, todayIso) {
                     }
                 }
             }
-            p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", 1));
-            for (const v of p.views()) v.updateGoal();
             playTriageFx(view, rect, direct ? "promote" : "draft");
             view._mergeCards = []; view._mergeDraftIds?.clear(); view._mergePreview = ""; view._mergeMode = false;
-            undoNotice(t("mergeDoneMsg"), async () => {
-                let ok = true;
-                for (const fn of [...undos].reverse()) if (!(await fn())) ok = false;
-                if (ok) { p.recordDayPlay((dp) => recordDayCount(dp, "inboxActed", -undos.length)); for (const v of p.views()) v.updateGoal(); }
-                view.render();
-                return ok;
+            commitWithUndo(p, {
+                field: "inboxActed",
+                delta: 1,
+                msg: t("mergeDoneMsg"),
+                mapEvent: { type: "inboxChanged" },
+                undo: async () => {
+                    let ok = true;
+                    for (const fn of [...undos].reverse()) if (!(await fn())) ok = false;
+                    return ok;
+                },
+                onUndo: () => view.render(),
             });
             view.render();
         } finally {

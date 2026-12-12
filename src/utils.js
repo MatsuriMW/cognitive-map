@@ -22,6 +22,11 @@ export const split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim(
 
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+export function buildPrivateRe(privateLinks) {
+    const names = split(privateLinks);
+    return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
+}
+
 export const trimSlash = (s) => String(s || "").replace(/\/+$/, "");
 export const trimSlashes = (s) => String(s || "").replace(/^\/+|\/+$/g, "");
 export const withTrailingSlash = (s) => String(s || "").replace(/\/?$/, "/");

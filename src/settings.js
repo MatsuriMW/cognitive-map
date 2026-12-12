@@ -29,9 +29,10 @@ export class CWSettings extends PluginSettingTab {
             });
             return det.createDiv({ cls: "cw-set-body" });
         };
-        const text = (host, name, desc, key) => new Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key] ?? "")).onChange(async (v) => { s[key] = v; await save(); }));
+        const POOL_DIRTY_KEYS = new Set(["journalFolder", "excludeFolders", "privateLinks", "langPattern", "langExcept", "langGuess", "knowledgeFolders"]);
+        const text = (host, name, desc, key) => new Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key] ?? "")).onChange(async (v) => { s[key] = v; if (POOL_DIRTY_KEYS.has(key)) p.poolService.cache = null; await save(); }));
         const num = (host, name, desc, key, min = 1, float = false) => new Setting(host).setName(name).setDesc(desc || "").addText((x) => x.setValue(String(s[key])).onChange(async (v) => { const n = float ? parseFloat(v) : parseInt(v); if (n >= min) { s[key] = n; await save(); } }));
-        const tog = (host, name, desc, key) => new Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => { s[key] = v; await save(); }));
+        const tog = (host, name, desc, key) => new Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => { s[key] = v; if (POOL_DIRTY_KEYS.has(key)) p.poolService.cache = null; await save(); }));
         const area = (host, name, desc, key, rows) => {
             let ta;
             new Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
@@ -258,7 +259,7 @@ export class CWSettings extends PluginSettingTab {
                     if (!res.count) { new Notice(t("exportRevlogEmpty")); return; }
                     if (!p.mobile && typeof URL?.createObjectURL === "function") {
                         const url = URL.createObjectURL(new Blob([res.csv], { type: "text/csv;charset=utf-8" }));
-                        const a = document.body.createEl("a", { attr: { href: url, download: `card-walk-revlog-${p.tracker.businessDay()}.csv` } });
+                        const a = document.body.createEl("a", { attr: { href: url, download: `cognitive-map-revlog-${p.tracker.businessDay()}.csv` } });
                         a.click(); a.remove();
                         setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }
@@ -273,6 +274,7 @@ export class CWSettings extends PluginSettingTab {
                         const res = await p.scheduler.local.importFromAnki();
                         new Notice(t("importAnkiOk", res));
                         p.views().forEach((vw) => vw.render());
+                        for (const mv of p.mapViews()) mv.loadMap(false, { keepCamera: true });
                     } catch (e) { new Notice(t("importAnkiFail", { e: e?.message || e })); }
                     finally { b.setDisabled(false); }
                 }));
