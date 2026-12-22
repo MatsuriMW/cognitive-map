@@ -126,8 +126,14 @@ test("LocalScheduler selective suspendNote, suspendCard, buryCard, overdue tiers
     assert.equal(sched.state.cards[`${nk}:0`].q, 2);
     assert.equal(sched.state.cards[`${nk}:1`].q, -1);
 
-    const recent = await sched.recentAddedCount({ card: [], cloze: [it] });
-    assert.equal(recent, 1);
+    const realNow = Date.now;
+    Date.now = () => day0 + 12 * 3600000;
+    try {
+        const recent = await sched.recentAddedCount({ card: [], cloze: [it] });
+        assert.equal(recent, 1);
+    } finally {
+        Date.now = realNow;
+    }
 });
 
 test("LocalScheduler.mergeState reconciles cards by latest timestamp, max byDay, and revlog union", () => {
