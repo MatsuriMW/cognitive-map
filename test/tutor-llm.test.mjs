@@ -44,6 +44,10 @@ test("normalizeProviderUrl handles defaults and custom endpoints", () => {
     assert.equal(normalizeProviderUrl("anthropic", "https://proxy.example", ""), "https://proxy.example/v1/messages");
 
     assert.equal(
+        normalizeProviderUrl("gemini", "", ""),
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent",
+    );
+    assert.equal(
         normalizeProviderUrl("gemini", "", "gemini-2.5-flash"),
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
     );
@@ -150,12 +154,19 @@ test("buildTutorRequest and parseTutorResponse support openai, anthropic, and ge
 
     const gm = buildTutorRequest({ tutorProvider: "gemini", tutorApiKey: "gk-1" }, "sys", msgs);
     assert.equal(gm.headers["x-goog-api-key"], "gk-1");
+    assert.match(gm.url, /\/models\/gemini-helium:generateContent$/);
     assert.doesNotMatch(gm.url, /gk-1/);
     assert.equal(JSON.parse(gm.body).contents[1].role, "model");
 
     assert.equal(parseTutorResponse("openai", 200, { choices: [{ message: { content: " Q1? " } }] }), "Q1?");
     assert.equal(parseTutorResponse("anthropic", 200, { content: [{ type: "text", text: "A" }, { type: "text", text: "B" }] }), "A\nB");
     assert.equal(parseTutorResponse("gemini", 200, { candidates: [{ content: { parts: [{ text: "G1" }] } }] }), "G1");
+    assert.equal(
+        parseTutorResponse("gemini", 200, {
+            candidates: [{ content: { parts: [{ thought: true, text: "internal reasoning" }, { text: "G1" }] } }],
+        }),
+        "G1",
+    );
     assert.throws(() => parseTutorResponse("openai", 401, { error: { message: "bad key" } }), /bad key/);
 
     setRequestUrl(async (req) => {

@@ -9,7 +9,7 @@ export const TUTOR_PROVIDERS = ["openai", "anthropic", "gemini"];
 export const TUTOR_DEFAULTS = {
     openai: { url: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini" },
     anthropic: { url: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-4-20250514" },
-    gemini: { url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash" },
+    gemini: { url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-helium" },
 };
 
 export const normalizeTutorProvider = (v) => (TUTOR_PROVIDERS.includes(v) ? v : "openai");
@@ -146,7 +146,10 @@ export function parseTutorResponse(provider, status, json, text = "") {
     if (prov === "anthropic") {
         reply = (json?.content || []).filter((b) => b?.type === "text" && b.text).map((b) => b.text).join("\n");
     } else if (prov === "gemini") {
-        reply = (json?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || "").join("\n");
+        reply = (json?.candidates?.[0]?.content?.parts || [])
+            .filter((p) => p?.thought !== true && p?.text)
+            .map((p) => p.text)
+            .join("\n");
     } else {
         const c = json?.choices?.[0]?.message?.content;
         reply = typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => b?.text || "").join("\n") : "";
