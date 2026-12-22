@@ -1,0 +1,21 @@
+pre-commit:
+  parallel: true
+  commands:
+    eslint-staged:
+      glob:
+        - "src/*.{js,mjs}"
+        - "src/**/*.{js,mjs}"
+        - "test/*.{js,mjs}"
+        - "test/**/*.{js,mjs}"
+        - "scripts/*.{js,mjs}"
+        - "scripts/**/*.{js,mjs}"
+      run: npx eslint {staged_files}
+    diff-whitespace:
+      run: git diff --cached --check
+    secrets:
+      run: gitleaks protect --staged --no-banner
+
+pre-push:
+  commands:
+    check:
+      run: npm run lint && npm test
