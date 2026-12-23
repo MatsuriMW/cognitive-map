@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS } from "../src/constants.js";
-import { deferDraft, dismissDraft, dismissMany, editDraft, keepPlainDraft, moveDraftToTutor, promoteBlockDirect, promoteDraft, queueTutorItem, replaceCardBlock, toggleTutorDone } from "../src/inbox.js";
-import { appendLine } from "../src/vault-edit.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { deferDraft, dismissDraft, dismissMany, editDraft, keepPlainDraft, moveDraftToTutor, promoteBlockDirect, promoteDraft, queueTutorItem, replaceCardBlock, toggleTutorDone } from "../src/host/inbox.js";
+import { appendLine } from "../src/host/vault-edit.js";
 
 function makePlugin(fileContents = {}, opts = {}) {
     const files = new Map();

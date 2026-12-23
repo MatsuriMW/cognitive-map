@@ -19,7 +19,7 @@ import {
     stripCardMarks,
     unCloze,
     clozeNumbers,
-} from "../src/card-text.js";
+} from "../src/core/card-text.js";
 
 test("block id helpers strip, detect, and extract cleanly", () => {
     assert.equal(isBlockIdLine("  ^q-abc123  "), true);

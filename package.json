@@ -9,7 +9,8 @@
     "build": "node esbuild.config.mjs",
     "watch": "node esbuild.config.mjs --watch",
     "build:sync": "node esbuild.config.mjs --sync-vault --reload",
-    "lint": "eslint src test scripts esbuild.config.mjs eslint.config.mjs",
+    "lint": "eslint src test scripts esbuild.config.mjs eslint.config.mjs && npm run lint:arch",
+    "lint:arch": "node scripts/lint-arch.mjs",
     "test": "node --import ./test/helpers/register-obsidian.mjs --test test/*.test.mjs",
     "check": "npm run lint && npm test && npm run build && node --check main.js"
   },

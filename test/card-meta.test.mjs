@@ -13,8 +13,8 @@ import {
     stripCognitiveMarks,
     stripCtTags,
     stripCwMeta,
-} from "../src/card-meta.js";
-import { isForeignText } from "../src/card-text.js";
+} from "../src/core/card-meta.js";
+import { isForeignText } from "../src/core/card-text.js";
 
 test("parseCardTypes parses Chinese/ASCII colons and normalizes tags", () => {
     const rules = parseCardTypes("术语：#ct/term\n\n辨析: ct/Contrast\n纠错：#ct/correction\nbadline");

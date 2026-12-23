@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AudioFX, fxVol } from "../src/audio-fx.js";
-import { DEFAULTS } from "../src/constants.js";
+import { AudioFX, fxVol } from "../src/ui/audio-fx.js";
+import { AUDIO_MASTER_GAIN, isSoundEnabled, normalizeVolume, resolveSoundPack, setVolumeState, toggleSoundState } from "../src/core/audio-policy.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { playSoundCue, stopPendingSounds } from "../src/ui/sound-controller.js";
 
 function makeMockAudio() {
     const param = () => {
@@ -136,5 +138,86 @@ test("AudioFX.stamp, AudioFX.star, and AudioFX.halfway synthesize tactile cues v
         assert.ok(m.oscs.length + m.sources.length > afterStar, "halfway synthesizes 3-step arpeggio");
     } finally {
         AudioFX.audio = origAudio;
+    }
+});
+
+test("audio policy lowers default volume, enforces fxSound mute, and trims master bus gain", () => {
+    assert.equal(DEFAULTS.fxVolume, 25);
+    assert.equal(AUDIO_MASTER_GAIN, 0.55);
+    assert.equal(normalizeVolume(120), 100);
+    assert.equal(normalizeVolume(-5), 0);
+    assert.equal(normalizeVolume(""), 25);
+    assert.equal(fxVol({ fxSound: false, fxVolume: 80 }), 0);
+    assert.equal(isSoundEnabled({ fxSound: false, fxVolume: 80 }), false);
+    assert.equal(isSoundEnabled({ fxSound: true, fxVolume: 0 }), false);
+    assert.equal(isSoundEnabled({ fxSound: true, fxVolume: 25 }), true);
+
+    assert.deepEqual(toggleSoundState({ fxSound: true, fxVolume: 45 }), { fxSound: false, fxVolume: 45 });
+    assert.deepEqual(toggleSoundState({ fxSound: false, fxVolume: 45 }), { fxSound: true, fxVolume: 45 });
+    assert.deepEqual(toggleSoundState({ fxSound: true, fxVolume: 0 }), { fxSound: true, fxVolume: 25 });
+    assert.deepEqual(setVolumeState({ fxSound: true, fxVolume: 45 }, 0), { fxVolume: 0, fxSound: false });
+    assert.deepEqual(setVolumeState({ fxSound: false, fxVolume: 0 }, 30), { fxVolume: 30, fxSound: true });
+
+    assert.equal(resolveSoundPack({ fxPack: "chime" }, false), "classic");
+    assert.equal(resolveSoundPack({ fxPack: "chime" }, true), "chime");
+    assert.equal(resolveSoundPack({ fxPack: "paper" }, false, { forcePlay: true }), "paper");
+    assert.equal(resolveSoundPack({ fxPack: "paper" }, true, { pack: "marimba" }), "marimba");
+
+    const m = makeMockAudio();
+    m.ac.destination = m.dest;
+    const comps = [];
+    m.ac.createDynamicsCompressor = () => {
+        const c = {
+            threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+            links: [], connect(t) { this.links.push(t); },
+        };
+        comps.push(c);
+        return c;
+    };
+    const bus = AudioFX.bus(m.ac);
+    assert.equal(comps.length, 1);
+    assert.equal(bus.dry, comps[0]);
+    const masterGain = comps[0].links[0];
+    assert.equal(masterGain.kind, "gain");
+    assert.equal(masterGain.gain.value, AUDIO_MASTER_GAIN);
+    assert.deepEqual(masterGain.links, [m.dest]);
+});
+
+test("playSoundCue gates disabled sound and stopPendingSounds cancels delayed cues", () => {
+    const origAudio = AudioFX.audio;
+    const origSetTimeout = globalThis.setTimeout;
+    const origClearTimeout = globalThis.clearTimeout;
+    const timers = new Map();
+    let nextId = 1;
+    let played = 0;
+    const m = makeMockAudio();
+    m.ac.destination = m.dest;
+    m.ac.createDynamicsCompressor = () => ({
+        threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 },
+        connect() {},
+    });
+    AudioFX.audio = () => { played++; return m.ac; };
+    globalThis.setTimeout = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+    globalThis.clearTimeout = (id) => { timers.delete(id); };
+    try {
+        assert.equal(playSoundCue({ settings: { fxSound: false, fxVolume: 50 } }, "up"), false);
+        assert.equal(playSoundCue({ settings: { fxSound: true, fxVolume: 0 } }, "up"), false);
+        assert.equal(playSoundCue({ _unloaded: true, settings: { fxSound: true, fxVolume: 50 } }, "up"), false);
+        assert.equal(played, 0);
+
+        const plugin = { settings: { fxSound: true, fxVolume: 25, fxPack: "marimba" }, isPlayMode: () => true };
+        assert.equal(playSoundCue(plugin, "goal", { delayMs: 250 }), true);
+        assert.equal(timers.size, 1);
+        stopPendingSounds();
+        assert.equal(timers.size, 0, "stopPendingSounds cancels pending delayed sound cue");
+        assert.equal(played, 0);
+
+        assert.equal(playSoundCue(plugin, "reveal"), true);
+        assert.equal(played, 1);
+    } finally {
+        stopPendingSounds();
+        AudioFX.audio = origAudio;
+        globalThis.setTimeout = origSetTimeout;
+        globalThis.clearTimeout = origClearTimeout;
     }
 });

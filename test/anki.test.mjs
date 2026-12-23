@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AnkiClient, hasAnkiVaultHint, shouldProbeAnki } from "../src/anki.js";
-import { DEFAULTS, DUE_TTL_MS, REVIEW_DAYS_TTL_MS } from "../src/constants.js";
-import { initI18n, t } from "../src/i18n.js";
+import { AnkiClient, hasAnkiVaultHint, shouldProbeAnki } from "../src/host/anki.js";
+import { DEFAULTS, DUE_TTL_MS, REVIEW_DAYS_TTL_MS } from "../src/core/constants.js";
+import { initI18n, t } from "../src/i18n/i18n.js";
 import { setRequestUrl } from "./helpers/obsidian-stub.mjs";
 
 function makePlugin(overrides = {}) {

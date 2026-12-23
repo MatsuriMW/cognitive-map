@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PILLAR_BASE_HEIGHT, aggregateSubRecords, appendLinkToSubjectRules, applyCardMetrics, auditPool, generateUniqueBlockId, mapFace, pillarHeight, recomputeMapStats, tutorFoundationDepth } from "../src/pool-audit.js";
-import { reviewCard, createNewCard, DAY_MS } from "../src/fsrs.js";
+import { PILLAR_BASE_HEIGHT, aggregateSubRecords, appendLinkToSubjectRules, applyCardMetrics, auditPool, generateUniqueBlockId, mapFace, pillarHeight, recomputeMapStats, tutorFoundationDepth } from "../src/core/pool-audit.js";
+import { reviewCard, createNewCard, DAY_MS } from "../src/core/fsrs.js";
 
 const sample = (text, links = [], path = "Tech/Systems.md") => ({
     it: { text, links, file: { path }, kind: "card", line: 0 },

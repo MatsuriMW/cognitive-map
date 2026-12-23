@@ -1,19 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS } from "../src/constants.js";
-import { logHelpedCard } from "../src/alpha-log.js";
-import { buildTemplateDraft } from "../src/delta.js";
-import { buildManualInboxDraft, classifyDeltaVaultEvent, enableDefaultInbox, harvestDelta, peekDeltaPulse, saveInboxDraft, saveTutorCandidate, dismissCandidate } from "../src/harvest.js";
-import { promoteDraft } from "../src/inbox.js";
-import { LocalScheduler } from "../src/local-scheduler.js";
-import { CardPool } from "../src/pool.js";
-import { SubjectIndex } from "../src/subjects.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { logHelpedCard } from "../src/host/alpha-log.js";
+import { buildTemplateDraft } from "../src/core/delta.js";
+import { buildManualInboxDraft, classifyDeltaVaultEvent, enableDefaultInbox, harvestDelta, peekDeltaPulse, saveInboxDraft, saveTutorCandidate, dismissCandidate } from "../src/host/harvest.js";
+import { promoteDraft } from "../src/host/inbox.js";
+import { LocalScheduler } from "../src/host/local-scheduler.js";
+import { CardPool } from "../src/host/pool.js";
+import { SubjectIndex } from "../src/host/subjects.js";
 
 function parseListCache(content) {
     const lines = content.split("\n");
-    const listItems = [];
+    const listItems = [], links = [];
     const stack = [];
     for (let i = 0; i < lines.length; i++) {
+        for (const lm of lines[i].matchAll(/\[\[([^\]]+)\]\]/g)) {
+            links.push({ link: lm[1], position: { start: { line: i } } });
+        }
         const m = /^(\s*)(?:[-*+]|\d+[.)])\s+/.exec(lines[i]);
         if (!m) continue;
         const indent = m[1].replace(/\t/g, "    ").length;
@@ -22,7 +25,7 @@ function parseListCache(content) {
         listItems.push({ position: { start: { line: i }, end: { line: i } }, parent });
         stack.push({ indent, line: i });
     }
-    return { listItems };
+    return { listItems, links };
 }
 
 function makeVaultPlugin({ filesInit = {}, recentQuestions = null } = {}) {
@@ -360,4 +363,37 @@ test("buildManualInboxDraft handles card marks, belief arrows, and plain questio
     const q = buildManualInboxDraft("什么是幂等性？", base);
     assert.match(q, /#ct\/term #card/);
     assert.match(q, /key=k1/);
+});
+
+test("harvestDelta excludes topics already covered by #ct/check watchtowers when live map is closed", async () => {
+    const p = makeVaultPlugin({
+        filesInit: {
+            "Agent Deck/done/d1.md": [
+                "## 2026-12-08",
+                "- DONE [[Guarded]] task 1",
+                "- DONE [[Guarded]] task 2",
+                "- DONE [[Guarded]] task 3",
+                "- DONE [[Guarded]] task 4",
+                "- DONE [[Guarded]] task 5",
+                "- DONE [[Exposed]] task 1",
+                "- DONE [[Exposed]] task 2",
+                "- DONE [[Exposed]] task 3",
+                "- DONE [[Exposed]] task 4",
+                "- DONE [[Exposed]] task 5",
+            ].join("\n"),
+            "Notes/Guarded.md": "- [[Guarded]] invariant check #ct/check #card\n  - Always check boundary\n",
+            "日记/2026-12-08.md": [
+                "- 为什么 [[Guarded]] 在并发时要额外加锁？",
+                "- 为什么 [[Exposed]] 在重试时会发生状态漂移？",
+            ].join("\n"),
+        },
+        recentQuestions: null,
+    });
+    p.settings.cardTypes = "Check: #ct/check";
+    const res = await harvestDelta(p, { days: 1 });
+    const gCand = res.candidates.find((c) => c.text.includes("[[Guarded]]"));
+    const eCand = res.candidates.find((c) => c.text.includes("[[Exposed]]"));
+    assert.ok(gCand && eCand);
+    assert.equal(gCand.reasons.includes("debt"), false, "protected topic with #ct/check must not get debt reason");
+    assert.equal(eCand.reasons.includes("debt"), true, "unprotected high-AI topic should get debt reason");
 });

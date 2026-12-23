@@ -15,9 +15,9 @@ import {
     weightedShuffle,
     withTimeout,
     withTrailingSlash,
-} from "../src/utils.js";
-import { parseSubjects } from "../src/subjects.js";
-import { ago, initI18n, lang, t } from "../src/i18n.js";
+} from "../src/core/utils.js";
+import { parseSubjects } from "../src/host/subjects.js";
+import { ago, initI18n, lang, t } from "../src/i18n/i18n.js";
 
 test("string, slash, number, and object helpers behave deterministically", () => {
     assert.equal(fnv("card-walk"), fnv("card-walk"));

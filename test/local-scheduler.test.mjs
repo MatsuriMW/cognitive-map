@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bumpTutorDepth } from "../src/alpha-log.js";
-import { DEFAULTS } from "../src/constants.js";
-import { DAY_MS, FSRS5_DEFAULTS, FSRS6_DEFAULTS, reviewCard } from "../src/fsrs.js";
-import { initI18n, t } from "../src/i18n.js";
-import { LocalScheduler, mergeState } from "../src/local-scheduler.js";
-import { SchedulerRouter } from "../src/scheduler.js";
+import { bumpTutorDepth } from "../src/host/alpha-log.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { DAY_MS, FSRS5_DEFAULTS, FSRS6_DEFAULTS, reviewCard } from "../src/core/fsrs.js";
+import { initI18n, t } from "../src/i18n/i18n.js";
+import { LocalScheduler, mergeState } from "../src/host/local-scheduler.js";
+import { SchedulerRouter } from "../src/host/scheduler.js";
 import { setRequestUrl } from "./helpers/obsidian-stub.mjs";
 
 function makePlugin(overrides = {}) {
@@ -407,4 +407,49 @@ test("LocalScheduler.flush skips clean disk I/O, serializes concurrent flushes, 
     assert.equal(sched.resolveWeights()[19], 0);
     p.settings.fsrsWeights = FSRS6_DEFAULTS.join(", ");
     assert.equal(sched.resolveWeights()[20], FSRS6_DEFAULTS[20]);
+
+    const br = sched.recordVerifiedBridges(["b:A.md#1|b:B.md#2"]);
+    assert.deepEqual(br.added, ["b:A.md#1|b:B.md#2"]);
+    const mergedBridges = mergeState({ bridges: ["b:C.md#3|b:D.md#4"] }, sched.state);
+    assert.deepEqual(mergedBridges.bridges, ["b:A.md#1|b:B.md#2", "b:C.md#3|b:D.md#4"]);
+    assert.equal(await br.undo(), true);
+    assert.equal(sched.state.bridges, undefined);
+});
+
+test("LocalScheduler.answer undo rolls back new cards, existing cards, sibling burying, byDay, and revlog idempotently", async () => {
+    const p = makePlugin();
+    p.settings.fsrsBurySiblings = true;
+    const sched = new LocalScheduler(p);
+    const itNew = { kind: "card", file: { path: "notes/new.md" }, line: 0, end: 1, text: "- New Q #card\n  - Ans", at: Date.UTC(2026, 11, 7) };
+    const insNew = await sched.inspectItem(itNew);
+    const ansNew = await sched.answer(insNew.card, 3, 4);
+    assert.ok(sched.state.cards[insNew.card.cardId]);
+    assert.equal(sched.state.byDay["2026-12-08"], 1);
+    assert.equal(sched.state.revlog.length, 1);
+
+    assert.equal(await ansNew.undo(), true);
+    assert.equal(sched.state.cards[insNew.card.cardId], undefined);
+    assert.equal(sched.state.byDay["2026-12-08"], undefined);
+    assert.equal(sched.state.revlog.length, 0);
+    assert.equal(await ansNew.undo(), false, "double undo must be a safe no-op");
+
+    const itCloze = { kind: "cloze", file: { path: "notes/cloze.md" }, line: 0, end: 0, text: "- ==a== and ==b==", at: Date.UTC(2026, 11, 7) };
+    const nk = sched.noteKey(itCloze);
+    const day0 = Date.UTC(2026, 11, 8, 0, 0, 0);
+    const origRec = { s: 12, d: 5.2, q: 2, due: day0, ivl: 12, step: 0, reps: 3, lapses: 0, last: day0 - 12 * DAY_MS, added: "2026-11-20" };
+    const sibOrig = { s: 8, d: 5, q: 2, due: day0 + DAY_MS, ivl: 8, step: 0, reps: 2, lapses: 0, last: day0 - 7 * DAY_MS, added: "2026-11-20" };
+    sched.state.cards[`${nk}:0`] = { ...origRec };
+    sched.state.cards[`${nk}:1`] = { ...sibOrig };
+
+    const insCloze = await sched.inspectItem(itCloze);
+    const ansCloze = await sched.answer(insCloze.card, 3, 5);
+    assert.equal(sched.state.cards[`${nk}:1`].buriedDay, "2026-12-08");
+    assert.equal(sched.state.byDay["2026-12-08"], 1);
+
+    assert.equal(await ansCloze.undo(), true);
+    assert.deepEqual(sched.state.cards[`${nk}:0`], origRec);
+    assert.equal(sched.state.cards[`${nk}:1`].buriedDay, undefined);
+    assert.deepEqual(sched.state.cards[`${nk}:1`], sibOrig);
+    assert.equal(sched.state.byDay["2026-12-08"], undefined);
+    assert.equal(sched.state.revlog.length, 0);
 });

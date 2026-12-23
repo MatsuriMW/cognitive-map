@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS } from "../src/constants.js";
-import { logHelpedCard, logRetiredCard, readAlphaSummary, readHelpedCount, readWeeklyPromotedCount } from "../src/alpha-log.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { logDismissedKey, logHelpedCard, logPromotedKey, logRetiredCard, readAllDeltaLogs, readAlphaSummary, readHelpedCount, readWeeklyPromotedCount } from "../src/host/alpha-log.js";
 
 function makeAlphaPlugin(initial = {}) {
     const files = new Map();
@@ -61,4 +61,28 @@ test("alpha-log records _helped.md, _retired.md, counts weekly promoted, and sup
     assert.equal(await readHelpedCount(p, item), 1);
     assert.equal(await readHelpedCount(p, item), 1);
     assert.equal(reads, 0, "cached lookup avoids rescanning _helped.md");
+});
+
+test("unified delta log helpers read all logs and deduplicate promoted/dismissed writes with undo", async () => {
+    const p = makeAlphaPlugin();
+    const prom = await logPromotedKey(p, { key: "k1", text: "- [[Cache]] #ct/check", src: "Notes/A.md#L2", day: "2026-12-10" });
+    assert.equal(prom.ok, true);
+    assert.equal(prom.skipped, false);
+    const promDup = await logPromotedKey(p, { key: "k1", text: "- [[Cache]]", src: "Notes/A.md#L2", day: "2026-12-10" });
+    assert.equal(promDup.skipped, true);
+
+    const dis = await logDismissedKey(p, { key: "k2", text: "- No link", fallbackTopic: "Fallback", day: "2026-12-10" });
+    assert.equal(dis.ok, true);
+    const disDup = await logDismissedKey(p, { key: "k2", text: "- No link", day: "2026-12-10" });
+    assert.equal(disDup.skipped, true);
+
+    const all = await readAllDeltaLogs(p);
+    assert.match(all.promoted, /`k1` \[\[Cache\]\] · Notes\/A\.md#L2/);
+    assert.match(all.dismissed, /`k2` \[\[Fallback\]\]/);
+
+    assert.equal(await dis.undo(), true);
+    assert.equal(await prom.undo(), true);
+    const after = await readAllDeltaLogs(p);
+    assert.doesNotMatch(after.promoted, /k1/);
+    assert.doesNotMatch(after.dismissed, /k2/);
 });

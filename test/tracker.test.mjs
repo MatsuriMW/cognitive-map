@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ReviewTracker, todayKey } from "../src/tracker.js";
-import { CARD_MAX_MS, DEFAULTS, SESSION_MERGE_MS } from "../src/constants.js";
-import { initI18n } from "../src/i18n.js";
+import { ReviewTracker, todayKey } from "../src/host/tracker.js";
+import { CARD_MAX_MS, DEFAULTS, SESSION_MERGE_MS } from "../src/core/constants.js";
+import { initI18n } from "../src/i18n/i18n.js";
 
 function makePlugin() {
     const files = new Map();
@@ -219,4 +219,35 @@ test("ReviewTracker.flush supports optional {recap} placeholder in reviewLogTemp
     assert.equal(lines.length, 2);
     assert.doesNotMatch(lines[0], /Rescued 2/);
     assert.match(lines[1], /Rescued 2/);
+});
+
+test("ReviewTracker.untick rolls back goalHist and reviewSession, and skips cards that never ticked goal", () => {
+    const p = makePlugin();
+    const tr = new ReviewTracker(p);
+    const today = todayKey();
+    try {
+        const st1 = { ms: 7000, goal: false };
+        tr.tick(st1, "answer", 1);
+        assert.equal(p.local.goalHist[today], 1);
+        assert.equal(tr.reviewSession.answer, 1);
+        assert.equal(tr.reviewSession.again, 1);
+        assert.equal(tr.reviewSession.ms, 7000);
+
+        tr.untick(st1);
+        assert.equal(p.local.goalHist[today], undefined);
+        assert.equal(st1.goal, false);
+        assert.equal(tr.reviewSession.answer, 0);
+        assert.equal(tr.reviewSession.again, 0);
+        assert.equal(tr.reviewSession.ms, 0);
+
+        // An "again" card already has goal: true before tick(), so tick() does not increment goalHist; untick() must not decrement goalHist
+        p.local.goalHist[today] = 2;
+        const stAgain = { ms: 4000, goal: true };
+        tr.tick(stAgain, "answer", 3);
+        tr.untick(stAgain);
+        assert.equal(p.local.goalHist[today], 2);
+        assert.equal(tr.reviewSession.answer, 0);
+    } finally {
+        clearTimeout(tr.reviewTimer);
+    }
 });

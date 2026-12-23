@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SubjectIndex } from "../src/subjects.js";
-import { DEFAULTS, SB_ID } from "../src/constants.js";
-import { initI18n, t } from "../src/i18n.js";
-import { fnv } from "../src/utils.js";
+import { SubjectIndex } from "../src/host/subjects.js";
+import { DEFAULTS, SB_ID } from "../src/core/constants.js";
+import { initI18n, t } from "../src/i18n/i18n.js";
+import { fnv } from "../src/core/utils.js";
 
 function makePlugin(overrides = {}) {
     const storage = new Map();
