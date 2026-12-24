@@ -22,7 +22,6 @@ export function buildMapCreatedTests(todayBiz) {
 }
 
 export function buildMapFilterTests(view) {
-    const todayBiz = view.plugin?.tracker?.businessDay?.() || "";
     return {
         ...Object.fromEntries(Object.keys(categories).map(id => [id, c => c.category === id])),
         "mapShallowTower": c => !c.draft && (c.topology?.shallowTower || 0) > 0,
@@ -33,7 +32,6 @@ export function buildMapFilterTests(view) {
         mapUnsorted: c => !c.draft && c.links.length && !c.subject,
         "mapDuplicates": c => !c.draft && !!c.duplicate,
         "mapDue": c => !c.draft && view.notes?.open.has(c.schedKey || view.plugin.scheduler.noteKey(c.it)),
-        ...buildMapCreatedTests(todayBiz),
     };
 }
 
@@ -43,18 +41,20 @@ export function buildMapWalkIntent(view) {
     if (!formal.length && view.matches[0]?.draft) {
         return { inboxDraft: view.matches[0].draft };
     }
+    const createdVal = view.createdFilter || "";
     const typeVal = view.type?.value || "";
     const areaVal = view.area?.value || "";
     const query = view.search?.value?.trim() || "";
     const parts = [areaVal === "__subjects__" ? t("mapCurated") : areaVal,
+        createdVal ? t(createdVal) : "",
         typeVal ? t(categories[typeVal] || typeVal) : "", view.legendFilter?.label, query].filter(Boolean);
-    if (typeVal === "mapCreatedToday" || typeVal === "mapCreatedWeek") {
-        if (!areaVal && !query && !view.legendFilter) {
-            return { preset: typeVal === "mapCreatedToday" ? "today" : "week" };
+    if (createdVal === "mapCreatedToday" || createdVal === "mapCreatedWeek") {
+        if (!areaVal && !typeVal && !query && !view.legendFilter) {
+            return { preset: createdVal === "mapCreatedToday" ? "today" : "week" };
         }
         return {
             scope: {
-                label: parts.join(" · ") || t(typeVal),
+                label: parts.join(" · ") || t(createdVal),
                 keys: new Set(formal.map(c => c.uid)),
                 mode: "audit_all",
                 bypassGoal: true,
@@ -74,15 +74,14 @@ export function attachMapCreatedFilters(view, bar) {
             attr: { "aria-pressed": "false" },
         });
         b.onclick = () => {
-            if (!view.type) return;
-            view.type.value = view.type.value === id ? "" : id;
+            view.createdFilter = view.createdFilter === id ? "" : id;
             view.apply();
         };
         return [id, b];
     });
     const lastCounts = {};
     const sync = (counts = null) => {
-        const cur = view.type?.value || "";
+        const cur = view.createdFilter || "";
         for (const [id, b] of btns) {
             if (counts && typeof counts[id] === "number") lastCounts[id] = counts[id];
             const n = lastCounts[id];
