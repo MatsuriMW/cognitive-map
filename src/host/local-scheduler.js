@@ -1,6 +1,6 @@
 import { FSRS_REVLOG_CAP, FSRS_REVLOG_FILE, FSRS_SAVE_DEBOUNCE_MS, FSRS_STATE_FILE, PACING_TTL_MS } from "../core/constants.js";
 import { DAY_MS, clamp, createNewCard, formatRevlogCsv, isoDayNum, memoryStateFromSm2, normalizeWeights, parseEasyDays, parseSteps, parseSubjectWeights, previewRatings, reviewCard } from "../core/fsrs.js";
-import { adoptDiskState, captureAnswerSnap, mergeFsrsState, restoreAnswerSnap } from "../core/fsrs-state.js";
+import { adoptDiskState, captureAnswerSnap, mergeFsrsState, migrateFsrsNoteKey, restoreAnswerSnap } from "../core/fsrs-state.js";
 import { buildGhostMap, stepGhostMap } from "../core/gamify.js";
 import { cardText, clozeNumbers, isReversedCard, rankedBlockIds } from "../core/card-text.js";
 import { lang, t } from "../i18n/i18n.js";
@@ -141,13 +141,19 @@ export class LocalScheduler {
     }
 
     noteKey(it) {
-        const c = this.plugin.app?.metadataCache?.getFileCache(it.file) || null;
+        const c = this.plugin.app?.metadataCache?.getFileCache(it.file) || null, path = it.file?.path;
         const hit = this._keyCache.get(it);
-        if (hit && hit.c === c) return hit.key;
+        if (hit && hit.c === c && hit.text === it.text && hit.path === path) return hit.key;
         const cand = rankedBlockIds(it, c);
-        const key = cand[0]?.id ? `b:${it.file.path}#${cand[0].id.toLowerCase()}` : `h:${it.file.path}#${fnv(cardText(it.text))}`;
-        this._keyCache.set(it, { c, key });
+        const key = cand[0]?.id ? `b:${path}#${cand[0].id.toLowerCase()}` : `h:${path}#${fnv(cardText(it.text))}`;
+        this._keyCache.set(it, { c, text: it.text, path, key });
         return key;
+    }
+
+    migrateNoteKey(oldKey, newKey) {
+        if (!migrateFsrsNoteKey(this.state, oldKey, newKey)) return false;
+        this._keyCache = new WeakMap(); this._subCache = new WeakMap(); this._ghostMap = null;
+        this.markDirty(); return true;
     }
 
     subCardsOf(it) {

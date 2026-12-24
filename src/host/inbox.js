@@ -339,16 +339,23 @@ export async function replaceCardBlock(plugin, item, nextRaw) {
     }
     cleaned = nextLines.join("\n");
     if (cleaned === item.text) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
+    const local = plugin?.scheduler?.local;
+    const oldKey = local?.noteKey ? local.noteKey(item) : "";
     markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, item.file, item.line, item.text, cleaned);
     if (!res.ok) return { ok: false, reason: "changed" };
+    const newKey = local?.noteKey ? local.noteKey({ ...item, text: cleaned }) : "";
+    const migrated = !!(oldKey && newKey && oldKey !== newKey && local.migrateNoteKey?.(oldKey, newKey));
     invalidateVaultCaches(plugin, { pool: true });
     return {
         ok: true, text: cleaned, unchanged: false,
         undo: async () => {
             markInternalWrite(plugin);
             const ok = await restoreExact(plugin.app.vault, item.file, res.after, res.before);
-            if (ok) invalidateVaultCaches(plugin, { pool: true });
+            if (ok) {
+                if (migrated) local.migrateNoteKey?.(newKey, oldKey);
+                invalidateVaultCaches(plugin, { pool: true });
+            }
             return ok;
         },
     };

@@ -26,7 +26,7 @@ const ROUTE_RULES = [
       || rel.startsWith("src/core/review-scope")
       || rel.startsWith("src/host/scheduler")
       || rel.startsWith("src/host/local-scheduler"),
-    tests: ["test/fsrs.test.mjs", "test/local-scheduler.test.mjs", "test/review-scope.test.mjs"],
+    tests: ["test/fsrs.test.mjs", "test/local-scheduler.test.mjs", "test/review-scope.test.mjs", "test/walk-session-fuzz.test.mjs"],
   },
   {
     match: (rel) =>
@@ -43,6 +43,7 @@ const ROUTE_RULES = [
       "test/alpha-log.test.mjs",
       "test/replay-delta.test.mjs",
       "test/e2e-delta-loop.test.mjs",
+      "test/walk-session-fuzz.test.mjs",
     ],
   },
   {
@@ -77,6 +78,11 @@ const ROUTE_RULES = [
   {
     match: (rel) => rel.startsWith("src/i18n/"),
     tests: ["test/arch.test.mjs"],
+  },
+  {
+    match: (rel) => rel.startsWith("src/ui/walk-session"),
+    tests: ["test/walk-session.test.mjs", "test/walk-session-fuzz.test.mjs"],
+    ui: true,
   },
   {
     match: (rel) => rel === "styles.css" || rel.startsWith("src/ui/"),

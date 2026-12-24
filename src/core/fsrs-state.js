@@ -29,23 +29,45 @@ export function adoptDiskState(disk, revlogCap) {
     };
 }
 
+const compareLex = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+function canonicalStringify(val) {
+    if (val === null || typeof val !== "object") return JSON.stringify(val);
+    if (Array.isArray(val)) return `[${val.map(canonicalStringify).join(",")}]`;
+    const keys = Object.keys(val).filter((k) => val[k] !== undefined).sort(compareLex);
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(val[k])}`).join(",")}}`;
+}
+
+function isCardRecNewer(candidate, current) {
+    if (!current) return true;
+    const diff = ((candidate.last || 0) - (current.last || 0))
+        || ((candidate.reps || 0) - (current.reps || 0))
+        || ((candidate.lapses || 0) - (current.lapses || 0))
+        || ((candidate.due || 0) - (current.due || 0))
+        || ((candidate.q || 0) - (current.q || 0));
+    if (diff !== 0) return diff > 0;
+    return compareLex(canonicalStringify(candidate), canonicalStringify(current)) > 0;
+}
+
 export function mergeFsrsState(disk, local, revlogCap) {
     const empty = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
     const a = disk || empty(), b = local || empty();
     const cards = { ...a.cards };
     for (const [k, rv] of Object.entries(b.cards || {})) {
-        const dv = cards[k];
-        if (!dv || (rv.last || 0) > (dv.last || 0) || ((rv.last || 0) === (dv.last || 0) && (rv.reps || 0) >= (dv.reps || 0))) {
-            cards[k] = rv;
-        }
+        if (isCardRecNewer(rv, cards[k])) cards[k] = rv;
     }
     const byDay = { ...a.byDay };
     for (const [d, n] of Object.entries(b.byDay || {})) byDay[d] = Math.max(byDay[d] || 0, Number(n) || 0);
     const seenRows = new Map();
     for (const row of [...(a.revlog || []), ...(b.revlog || [])]) {
-        if (Array.isArray(row) && row.length >= 4) seenRows.set(`${row[0]}:${row[1]}`, row);
+        if (!Array.isArray(row) || row.length < 4) continue;
+        const rk = `${row[0]}:${row[1]}`;
+        const prev = seenRows.get(rk);
+        if (!prev || compareLex(canonicalStringify(row), canonicalStringify(prev)) > 0) seenRows.set(rk, row);
     }
-    const revlog = [...seenRows.values()].sort((x, y) => x[0] - y[0]).slice(-revlogCap);
+    const revlog = [...seenRows.values()]
+        .sort((x, y) => (x[0] - y[0]) || compareLex(String(x[1]), String(y[1])))
+        .slice(-revlogCap);
     const tutor = { ...a.tutor };
     for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
     const bridgeSet = new Set([...(a.bridges || []), ...(b.bridges || [])].filter((s) => typeof s === "string" && s.includes("|")));
@@ -66,6 +88,37 @@ export function mergeFsrsState(disk, local, revlogCap) {
         ...(Object.keys(seen).length ? { seen } : {}),
         ...(seenInit ? { seenInit: true } : {}),
     };
+}
+
+export function migrateFsrsNoteKey(state, oldNoteKey, newNoteKey) {
+    if (!state || !oldNoteKey || !newNoteKey || oldNoteKey === newNoteKey) return false;
+    const prefix = `${oldNoteKey}:`;
+    let changed = false;
+    if (state.cards && typeof state.cards === "object") {
+        for (const k of Object.keys(state.cards)) {
+            if (!k.startsWith(prefix)) continue;
+            const target = `${newNoteKey}:${k.slice(prefix.length)}`;
+            const src = state.cards[k], dst = state.cards[target];
+            if (!dst || isCardRecNewer(src, dst)) state.cards[target] = src;
+            delete state.cards[k];
+            changed = true;
+        }
+    }
+    if (state.seen && Object.prototype.hasOwnProperty.call(state.seen, oldNoteKey)) {
+        const oldDay = state.seen[oldNoteKey], newDay = state.seen[newNoteKey];
+        if (oldDay && (!newDay || oldDay < newDay)) state.seen[newNoteKey] = oldDay;
+        delete state.seen[oldNoteKey];
+        changed = true;
+    }
+    if (Array.isArray(state.revlog)) {
+        for (const r of state.revlog) {
+            if (Array.isArray(r) && typeof r[1] === "string" && r[1].startsWith(prefix)) {
+                r[1] = `${newNoteKey}:${r[1].slice(prefix.length)}`;
+                changed = true;
+            }
+        }
+    }
+    return changed;
 }
 
 export function reconcileFirstSeen(state, entries, todayBiz) {
