@@ -1,7 +1,7 @@
 {
   "id": "card-walk",
   "name": "Cognitive Map",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "minAppVersion": "1.5.0",
   "description": "Cognitive Map (认知地图): Cognitive Delta Loop + 2.5D architectural FSRS-6 memory palace in Obsidian, with Socratic Tutor, Play/Classic review, and optional AnkiConnect + Upstash mobile sync.",
   "author": "马自立",
