@@ -23,6 +23,8 @@ Obsidian 公开插件 **Cognitive Map**（`manifest.id`: `card-walk`，仓库 `M
 npm run check && oxlint src test scripts esbuild.config.mjs eslint.config.mjs
 ```
 
+- 也可直接使用差量路由入口（详单见 `.agents/skills/verify/SKILL.md`）：`npm run verify:fast`（日常）/ `npm run verify:full`（提交与 PR 前，与 `ci.yml` 保持同源断言）。
+
 - 同步主库并热重载用 `npm run build:sync`，随后跑 `obsidian vault=<Vault名> dev:errors` 验零报错；操作正式库前先备份 `fsrs-state.json` 与 `data.json`，默认只做无损检查。
 - 常规改动走单一主题 PR（英文小写 `kebab-case` 分支，未全绿前 `--draft`，收齐云端 `review-loop` 意见在同分支补 commit 复审；未经授权禁直推 `main` 或自合并）。
 - **发版**：通过 PR 预先同步 `manifest.json`、`package.json`、`versions.json`（自动校验）及 `package-lock.json`（手动同步），合入 `main` 后由 `.github/workflows/release.yml` 自动发无 `v` 前缀标签与 3 个附件（`#minor` / `#major` 仅在本地 `sync.sh` 自动升版）。

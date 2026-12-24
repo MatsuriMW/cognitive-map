@@ -12,7 +12,9 @@
     "lint": "eslint src test scripts esbuild.config.mjs eslint.config.mjs && npm run lint:arch",
     "lint:arch": "node scripts/lint-arch.mjs",
     "test": "node --import ./test/helpers/register-obsidian.mjs --test test/*.test.mjs",
-    "check": "npm run lint && npm test && npm run build && node --check main.js"
+    "check": "npm run lint && npm test && npm run build && node --check main.js",
+    "verify:fast": "node scripts/verify-loop.mjs --mode fast",
+    "verify:full": "node scripts/verify-loop.mjs --mode full"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
