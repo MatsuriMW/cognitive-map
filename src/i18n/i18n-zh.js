@@ -374,4 +374,6 @@ export const ZH = {
     auditTry7d: "改看近 7 天",
     auditPassBtn: "✓ 过了",
     auditPassedStatus: "✓ 已复查（未改动排程）",
+    mapCreatedToday: "今日新造",
+    mapCreatedWeek: "本周新造",
 };

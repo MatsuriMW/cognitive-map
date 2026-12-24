@@ -13,7 +13,7 @@ import { PoolMapCanvas } from "./pool-map-canvas.js";
 import { applyMapTheme, attachMapHud } from "./pool-map-hud.js";
 import { renderMapGuide, renderMapInspector, runImportAnki, summarizeMapPool } from "./pool-map-inspector.js";
 import { attachMapNav, attachMapBoundaryControls, openCliffWatchtowerPopover, seedMapTrail } from "./pool-map-nav.js";
-import { attachMapMatchNav, attachMapTimeControls, bindMapKeys, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
+import { attachMapCreatedFilters, attachMapMatchNav, attachMapTimeControls, bindMapKeys, buildMapFilterTests, buildMapWalkIntent, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
 import { activeSpotlights, annotateMapTopology, classifyBoundaryZones, detectCrystallizeCourts, detectSilentMastery, resolveDraftPlacement, updateCardTopology } from "../core/pool-topology.js";
 import { applySovereignPolicies } from "../core/think-loop.js";
 import { shortErr, split } from "../core/utils.js";
@@ -68,7 +68,7 @@ export class PoolMapView extends ItemView {
         clearTimeout(this._searchTimer); this._searchTimer = null;
         this.timeCtrl?.dispose(); this.mapHud?.dispose(); this.mapNav?.dispose(); this.canvas?.dispose();
         if (this.inspectMd) this.removeChild(this.inspectMd);
-        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
         this.contentEl.empty();
     }
 
@@ -150,6 +150,7 @@ export class PoolMapView extends ItemView {
         for (const d of this.map.districts) this.area.createEl("option", { text: d.name + " · " + d.count, value: d.name });
         this.type = bar.createEl("select", { attr: { "aria-label": t("mapTypes") } });
         this.type.onchange = () => this.apply();
+        this.createdCtrl = attachMapCreatedFilters(this, bar);
         this.area.onchange = () => {
             this.apply({ keepView: true });
             const val = this.area.value, d = val && val !== "__subjects__" ? this.map.districts.find(x => x.name === val) : null;
@@ -287,19 +288,13 @@ export class PoolMapView extends ItemView {
         this.mapHud?.syncHover();
         renderDraftPreviewBanner(this.sceneEl, null);
         renderMapInspector(this, this.inspectorEl, this.inspected);
+        this.createdCtrl?.sync();
         this.matchNav?.sync();
     }
 
     walkCurrentScope() {
-        if (!this.matches?.length) return;
-        const formal = this.matches.filter(c => !c.draft);
-        if (!formal.length && this.matches[0]?.draft) {
-            this.plugin.walkFromMap({ inboxDraft: this.matches[0].draft });
-            return;
-        }
-        const parts = [this.area.value === "__subjects__" ? t("mapCurated") : this.area.value,
-            this.type.value ? t(categories[this.type.value] || this.type.value) : "", this.legendFilter?.label, this.search.value.trim()].filter(Boolean);
-        this.plugin.walkFromMap({ scope: { label: parts.join(" · ") || t("mapTitle"), keys: new Set(formal.map(c => c.uid)) } });
+        const intent = buildMapWalkIntent(this);
+        if (intent) this.plugin.walkFromMap(intent);
     }
 
     onDistrictFocus(d) {
@@ -333,22 +328,14 @@ export class PoolMapView extends ItemView {
     updateStats() {
         const { cards, active, missing, empty, uncategorized } = this.map;
         this.stats.empty();
-        const tests = {
-            ...Object.fromEntries(Object.keys(categories).map(id => [id, c => c.category === id])),
-            "mapShallowTower": c => !c.draft && (c.topology?.shallowTower || 0) > 0,
-            "mapDeepSeed": c => !c.draft && !!c.topology?.deepSeed,
-            "mapHub": c => !c.draft && !!c.topology?.isHub,
-            "mapCrystallize": c => !c.draft && !!c.courtObj?.crystallizeSuggest,
-            mapMissing: c => !c.draft && !c.links.length, mapUnsorted: c => !c.draft && c.links.length && !c.subject,
-            "mapDuplicates": c => !c.draft && !!c.duplicate,
-            "mapDue": c => !c.draft && this.notes?.open.has(c.schedKey || this.plugin.scheduler.noteKey(c.it)),
-        };
+        const tests = buildMapFilterTests(this);
         this.tests = tests;
         const testEntries = Object.entries(tests);
         const counts = Object.fromEntries(testEntries.map(([id]) => [id, 0]));
         for (const c of cards) {
             for (const [id, fn] of testEntries) if (fn(c)) counts[id]++;
         }
+        this.createdCtrl?.sync(counts);
         const prev = this.type.value;
         this.type.empty();
         this.type.createEl("option", { text: t("mapTypes"), value: "" });
@@ -387,6 +374,7 @@ export class PoolMapView extends ItemView {
         cv.activeRulerDays = lf?.rulerDays ?? null;
         cv._legendXray = !!lf?.xray;
         cv._legendShallow = !!lf?.shallow;
+        this.createdCtrl?.sync();
         this.matchNav?.sync();
         this.mapHud?.syncLocation?.();
         this.mapNav?.sync?.();

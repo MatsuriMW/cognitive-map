@@ -3,11 +3,95 @@ import { reducedMotion } from "./dom.js";
 import { t } from "../i18n/i18n.js";
 import { queueTutorItem } from "../host/inbox.js";
 import { getInboxDir } from "../core/item-ref.js";
+import { categories } from "../core/pool-audit.js";
 import { TIME_ANCHORS, buildRevlogIndex, projectMapAtOffset } from "../core/pool-map-time.js";
 import { activeSpotlights } from "../core/pool-topology.js";
+import { createdWindowRange, matchCreatedWindow } from "../core/review-scope.js";
 import { commitWithUndo, copyTutorPrompt } from "./ui-shared.js";
 
 const COMPACT_ANCHORS = new Set([-90, -30, -7, 0, 7, 30]);
+const CREATED_FILTER_IDS = ["mapCreatedToday", "mapCreatedWeek"];
+
+export function buildMapCreatedTests(todayBiz) {
+    const todayRange = createdWindowRange("today", todayBiz);
+    const weekRange = createdWindowRange("week", todayBiz);
+    return {
+        mapCreatedToday: c => !c.draft && matchCreatedWindow(c.bornDay, todayRange),
+        mapCreatedWeek: c => !c.draft && matchCreatedWindow(c.bornDay, weekRange),
+    };
+}
+
+export function buildMapFilterTests(view) {
+    const todayBiz = view.plugin?.tracker?.businessDay?.() || "";
+    return {
+        ...Object.fromEntries(Object.keys(categories).map(id => [id, c => c.category === id])),
+        "mapShallowTower": c => !c.draft && (c.topology?.shallowTower || 0) > 0,
+        "mapDeepSeed": c => !c.draft && !!c.topology?.deepSeed,
+        "mapHub": c => !c.draft && !!c.topology?.isHub,
+        "mapCrystallize": c => !c.draft && !!c.courtObj?.crystallizeSuggest,
+        mapMissing: c => !c.draft && !c.links.length,
+        mapUnsorted: c => !c.draft && c.links.length && !c.subject,
+        "mapDuplicates": c => !c.draft && !!c.duplicate,
+        "mapDue": c => !c.draft && view.notes?.open.has(c.schedKey || view.plugin.scheduler.noteKey(c.it)),
+        ...buildMapCreatedTests(todayBiz),
+    };
+}
+
+export function buildMapWalkIntent(view) {
+    if (!view.matches?.length) return null;
+    const formal = view.matches.filter(c => !c.draft);
+    if (!formal.length && view.matches[0]?.draft) {
+        return { inboxDraft: view.matches[0].draft };
+    }
+    const typeVal = view.type?.value || "";
+    const areaVal = view.area?.value || "";
+    const query = view.search?.value?.trim() || "";
+    const parts = [areaVal === "__subjects__" ? t("mapCurated") : areaVal,
+        typeVal ? t(categories[typeVal] || typeVal) : "", view.legendFilter?.label, query].filter(Boolean);
+    if (typeVal === "mapCreatedToday" || typeVal === "mapCreatedWeek") {
+        if (!areaVal && !query && !view.legendFilter) {
+            return { preset: typeVal === "mapCreatedToday" ? "today" : "week" };
+        }
+        return {
+            scope: {
+                label: parts.join(" · ") || t(typeVal),
+                keys: new Set(formal.map(c => c.uid)),
+                mode: "audit_all",
+                bypassGoal: true,
+                bypassFilters: true,
+            },
+        };
+    }
+    return { scope: { label: parts.join(" · ") || t("mapTitle"), keys: new Set(formal.map(c => c.uid)) } };
+}
+
+export function attachMapCreatedFilters(view, bar) {
+    const wrap = bar.createSpan({ cls: "cw-map-created-pills" });
+    const btns = CREATED_FILTER_IDS.map((id) => {
+        const b = wrap.createEl("button", {
+            cls: "cw-map-btn cw-map-created-btn",
+            text: t(id),
+            attr: { "aria-pressed": "false" },
+        });
+        b.onclick = () => {
+            if (!view.type) return;
+            view.type.value = view.type.value === id ? "" : id;
+            view.apply();
+        };
+        return [id, b];
+    });
+    const lastCounts = {};
+    const sync = (counts = null) => {
+        const cur = view.type?.value || "";
+        for (const [id, b] of btns) {
+            if (counts && typeof counts[id] === "number") lastCounts[id] = counts[id];
+            const n = lastCounts[id];
+            b.setText(typeof n === "number" ? `${t(id)} · ${n}` : t(id));
+            b.setAttribute("aria-pressed", String(cur === id));
+        }
+    };
+    return { sync };
+}
 
 export function closeMapPopovers(scene) {
     const pop = scene?.querySelector?.(".cw-map-slot-pop");

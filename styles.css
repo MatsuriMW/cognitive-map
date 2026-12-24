@@ -1067,6 +1067,16 @@
 }
 .cw-map-toolbar input { flex: 1.4 1 180px; padding: 0 10px; }
 .cw-map-toolbar select { flex: 1 1 130px; max-width: 220px; }
+.cw-map-created-pills { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.cw-map button.cw-map-created-btn {
+    min-height: 30px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--cw-line); background: var(--cw-paper); color: var(--cw-dim);
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.cw-map button.cw-map-created-btn:hover,
+.cw-map button.cw-map-created-btn[aria-pressed="true"] {
+    color: var(--cw-blue); background: var(--cw-tint); border-color: color-mix(in srgb, var(--cw-blue) 45%, var(--cw-line));
+}
 .cw-map-pos { font-size: 12px; margin-left: auto; }
 .cw-map-body { container-type: size; position: relative; flex: 1; min-height: 0; align-items: stretch; gap: 0; }
 .cw-map-scene { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
