@@ -1,7 +1,7 @@
 import { Component, ItemView, Notice, Scope, moment } from "obsidian";
 import { GLIDE_EASE, LIVE_SEL, REST_PASS_EVERY, REST_PASS_MAX, SESSION_IDLE_MS, VIEW, WALK_RANGES } from "../core/constants.js";
 import { t } from "../i18n/i18n.js";
-import { getInboxDir, partitionInboxDrafts } from "../core/item-ref.js";
+import { getInboxDir, itemUid, partitionInboxDrafts } from "../core/item-ref.js";
 import { parseCardTypes, shiftIsoDay } from "../core/card-meta.js";
 import { cardMd, plain } from "../core/card-text.js";
 import {
@@ -35,7 +35,8 @@ import { GamepadController } from "./gamepad.js";
 import { renderSync } from "./sync-panel.js";
 import { renderInboxSetupCard, runHarvestNow } from "./harvest-view.js";
 import { renderInboxTab, renderTriageUndoBtn, renderTutorTab, renderWalkTabs } from "./triage-view.js";
-import { applyMapWalkPlan, handleViewKey, registerUndoHotkey, renderMapScopeBanner, renderPacingSlot, renderSubjectChips, renderTypeChips, renderWalkEmptyState, subscribeUndo, syncUndoButtons } from "./ui-shared.js";
+import { handleViewKey, registerUndoHotkey, renderPacingSlot, renderSubjectChips, renderTypeChips, renderWalkEmptyState, subscribeUndo, syncUndoButtons } from "./ui-shared.js";
+import { applyWalkSessionScope, renderAuditEmptyState, renderQuickReviewBar } from "./walk-session.js";
 import { normalizeTheme } from "../core/theme.js";
 import { renderViewHeader, syncPauseButton, syncSoundButton, syncThemeButton } from "./view-header.js";
 import { renderWalkCard } from "./walk-card.js";
@@ -305,8 +306,16 @@ export class CardView extends ItemView {
         });
     }
 
+    isAuditScope() { return this._mapScope?.mode === "audit_all"; }
+    clearScope() { this._mapScope = null; this._scopePassed = null; this.render(); }
+
     walkFinished(box) {
         box.querySelector(".cw-walk-keys")?.remove();
+        if (this.isAuditScope()) {
+            renderAuditEmptyState(this, box, this._mapScope, { completed: true, passedCount: this._scopePassed?.size || 0 });
+            this.updateLeft();
+            return;
+        }
         this.finishBox = box.createDiv({ cls: "cw-finish" });
         this.paintFinish();
         this.updateLeft();
@@ -331,6 +340,7 @@ export class CardView extends ItemView {
         const since = days ? moment(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
         const pool = await p.poolService.walk();
         if (stale()) return;
+        p.scheduler.syncFirstSeen?.(pool);
 
         const todayBiz = p.tracker.businessDay(), s = el.createDiv({ cls: "cw-sec cw-walk-sec" });
         const nav = s.createDiv({ cls: "cw-sec-h cw-nav-row" }), title = nav.createSpan({ cls: "cw-nav-left" });
@@ -363,9 +373,10 @@ export class CardView extends ItemView {
         this.wrapBtn.setCssStyles({ display: "none" });
         this.wrapBtn.onclick = () => { if (this.wrappedUp) { this.wrappedUp = false; this.render(); } else this.doWrapUp(); };
 
-        if (p.scheduler.enabled && !lang) renderPacingSlot(this, s, pool, stale);
-        if (subs.length && (mode === "main" || subj)) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
-        if (!lang) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
+        renderQuickReviewBar(this, s, { pool, todayBiz });
+        if (p.scheduler.enabled && !lang && !this._mapScope?.bypassFilters) renderPacingSlot(this, s, pool, stale);
+        if (subs.length && (mode === "main" || subj) && !this._mapScope?.bypassFilters) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
+        if (!lang && !this._mapScope?.bypassFilters) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
         const order = [...due], taken = new Set(due);
         const lists = weightedShuffle(Object.keys(src), rand, () => 1).map((k) => shuffle(src[k], rand).filter((x) => !taken.has(x)));
         for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) order.push(l[i]);
@@ -395,11 +406,7 @@ export class CardView extends ItemView {
             const can = (it) => notes.open.has(p.scheduler.noteKey(it));
             order.splice(0, order.length, ...order.filter(can), ...order.filter((it) => !can(it)));
         }
-        if (this._mapScope || this._pinItem) {
-            order.splice(0, order.length, ...applyMapWalkPlan(order, { pinItem: this._pinItem, scope: this._mapScope, allItems: allCards(pool) }));
-            this._pinItem = null;
-        }
-        if (this._mapScope) renderMapScopeBanner(this, s);
+        if (applyWalkSessionScope(this, s, { order, pool, notes, todayBiz }).handledEmpty) return;
         if (!order.length) {
             const held = allCards(pool).some(inScope);
             renderWalkEmptyState(this, s, { held, lang, typeFilter, subj, days });
@@ -407,10 +414,13 @@ export class CardView extends ItemView {
         }
         this.walkBox = s;
         if (this.targetDay !== today) { this.target = 0; this.wrappedUp = false; this.targetDay = today; }
-        const wantTarget = this.target > 0 ? this.target : p.tracker.goalTarget();
-        const left = Math.max(0, wantTarget - p.tracker.goalDone());
-        if (!left) { this.walkQueue = []; this.walkFinished(s); return; }
-        const batch = order.slice(0, left);
+        let batch = order;
+        if (!this._mapScope?.bypassGoal) {
+            const wantTarget = this.target > 0 ? this.target : p.tracker.goalTarget();
+            const left = Math.max(0, wantTarget - p.tracker.goalDone());
+            if (!left) { this.walkQueue = []; this.walkFinished(s); return; }
+            batch = order.slice(0, left);
+        }
         this.walkQueue = batch.slice(n);
         for (const it of batch.slice(0, n)) this.walkCard(s, it);
         if (!p.mobile) s.createDiv({ cls: "cw-hint cw-walk-keys", text: t("walkKeysHint") });
@@ -420,6 +430,10 @@ export class CardView extends ItemView {
     dismissWalk(c, { skipFlipOut = false } = {}) {
         if (!c.matches(LIVE_SEL)) return;
         const st = c.cwState?.st;
+        if (this.isAuditScope() && (st?.answered || st?.audited) && st?.it) {
+            const uid = itemUid(st.it);
+            if (uid) (this._scopePassed ||= new Set()).add(uid);
+        }
         if (st?.answered) {
             this.dropBack();
             (this.history ||= []).push({ it: st.it, ease: st.ease, label: st.label, undoEntry: st.undoEntry || null });

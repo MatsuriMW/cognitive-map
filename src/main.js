@@ -1,9 +1,9 @@
 import * as obsidian from "obsidian";
 import { Notice, Platform, Plugin, moment } from "obsidian";
-import { DAY_PLAY_DAYS, DEFAULTS, MERGE_BASKET_MAX, VIEW } from "./core/constants.js";
+import { DAY_PLAY_DAYS, DEFAULTS, VIEW } from "./core/constants.js";
 import { deltaKey } from "./core/delta.js";
 import { initI18n, lang, t } from "./i18n/i18n.js";
-import { getInboxDir, itemSrcRef, itemUid } from "./core/item-ref.js";
+import { getInboxDir, itemSrcRef } from "./core/item-ref.js";
 import { AnkiClient, hasAnkiVaultHint, shouldProbeAnki } from "./host/anki.js";
 import { SubjectIndex } from "./host/subjects.js";
 import { CardPool } from "./host/pool.js";
@@ -25,6 +25,7 @@ import { runHarvestNow } from "./ui/harvest-view.js";
 import { renderSync } from "./ui/sync-panel.js";
 import { CWSettings } from "./ui/settings.js";
 import { clearLastUndo, commitWithUndo } from "./ui/ui-shared.js";
+import { openWalkSession } from "./ui/walk-session.js";
 
 export default class CardWalk extends Plugin {
     async onload() {
@@ -60,6 +61,8 @@ export default class CardWalk extends Plugin {
         this.addSettingTab(this.settingTab);
         this.addRibbonIcon("layers", t("open"), () => this.openView(true));
         this.addCommand({ id: "open", name: t("open"), callback: () => this.openView(true) });
+        this.addCommand({ id: "review-today", name: t("cmdReviewToday"), callback: () => openWalkSession(this, { preset: "today" }) });
+        this.addCommand({ id: "review-week", name: t("cmdReviewWeek"), callback: () => openWalkSession(this, { preset: "week" }) });
         this.addCommand({
             id: "sync-now", name: t("syncNow"),
             callback: async () => {
@@ -445,62 +448,7 @@ export default class CardWalk extends Plugin {
     mapViews() { return this.app.workspace.getLeavesOfType(MAP_VIEW).map((l) => l.view).filter((v) => v instanceof PoolMapView); }
     emitMap(evt) { for (const mv of this.mapViews()) mv.onWalkEvent?.(evt); }
 
-    async walkFromMap({ item = null, scope = null, inboxDraft = null, openScenario = false, openProbe = false, mergeCards = null, mergeRetireTag = "merged", redTeamItems = null, redTeamMode = "redteam" } = {}) {
-        const ws = this.app.workspace;
-        if (inboxDraft || mergeCards?.length) {
-            this.local.walkMode = "inbox";
-            this.saveLocal();
-        } else if (item) {
-            const wantLang = !!item.lang;
-            if (wantLang && this.poolService.langOn()) this.local.walkMode = "lang";
-            else if (this.local.walkMode === "inbox" || this.local.walkMode === "tutor" || (this.local.walkMode === "lang") !== wantLang) {
-                this.local.walkMode = "main";
-            }
-            this.saveLocal();
-        } else if (scope && (this.local.walkMode === "inbox" || this.local.walkMode === "tutor")) {
-            this.local.walkMode = "main";
-            this.saveLocal();
-        }
-        this.pruneDuplicateViews();
-        let leaf = this.pickViewLeaf(ws.getLeavesOfType(VIEW));
-        if (!leaf) {
-            leaf = this.mobile ? ws.getLeaf("tab") : ws.getRightLeaf(false);
-            this._skipNextViewOpenRender = true;
-            try { await leaf.setViewState({ type: VIEW, active: true }); }
-            finally { this._skipNextViewOpenRender = false; }
-        } else await leaf.loadIfDeferred?.();
-        const vw = leaf.view;
-        if (vw instanceof CardView) {
-            if (mergeCards?.length) {
-                vw._mapScope = null; vw._pinItem = null; vw._openScenarioUid = null; vw._openProbeUid = null; vw._redTeamUid = null; vw._redTeamItems = null; vw._redTeamMode = null;
-                vw._mergeCards = mergeCards.slice(0, MERGE_BASKET_MAX);
-                vw._mergeMode = true;
-                vw._mergeRetireTag = mergeRetireTag || "merged";
-                vw._mergeRetireDefault = mergeRetireTag === "crystallized";
-                vw._mergePreview = "";
-            } else if (inboxDraft) {
-                vw._mapScope = null; vw._pinItem = null; vw._openScenarioUid = null; vw._openProbeUid = null; vw._redTeamUid = null; vw._redTeamItems = null; vw._redTeamMode = null;
-                vw._focusDraftUid = itemUid(inboxDraft);
-            } else {
-                vw._mapScope = scope || null;
-                vw._pinItem = item || null;
-                vw._openScenarioUid = openScenario && item ? itemUid(item) : null;
-                vw._openProbeUid = openProbe && item ? itemUid(item) : null;
-                vw._redTeamUid = redTeamItems?.length >= 2 && item ? itemUid(item) : null;
-                vw._redTeamItems = redTeamItems?.length >= 2 ? redTeamItems : null;
-                vw._redTeamMode = redTeamItems?.length >= 2 ? redTeamMode : null;
-            }
-            const done = this.tracker.goalDone(), wantTarget = vw.target > 0 ? vw.target : this.tracker.goalTarget();
-            if (!inboxDraft && !mergeCards?.length && done >= wantTarget) {
-                vw.target = done + Math.max(1, scope ? Math.min(10, scope.keys?.size || 1) : 1);
-                vw.targetDay = this.tracker.businessDay();
-            }
-            vw.wrappedUp = false;
-            await vw.render();
-        }
-        ws.revealLeaf(leaf);
-        ws.setActiveLeaf(leaf, { focus: true });
-    }
+    walkFromMap(opts = {}) { return openWalkSession(this, opts); }
 
     views() { return this.app.workspace.getLeavesOfType(VIEW).map((l) => l.view).filter((v) => v instanceof CardView); }
 

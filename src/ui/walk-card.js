@@ -28,6 +28,7 @@ import { openRedTeamAudit } from "./redteam-tutor.js";
 import { openCardTutor } from "./tutor-chat.js";
 import { resolveTutorEngine } from "../host/tutor-llm.js";
 import { bindInternalLinks, commitWithUndo, getTutorDelegator, pushQuietUndo } from "./ui-shared.js";
+import { renderAuditPassActions } from "./walk-session.js";
 
 function createCardState(it, prev, full, hidden, done, startRevealed = false) {
     return { revealed: !!prev || !!startRevealed || hidden === full, answered: !!prev, inspected: false, level: null, card: null, reviewable: false, reverse: false, it, goal: !!it.again, done };
@@ -277,6 +278,8 @@ export function renderWalkCard(view, parent, it, depth, opts = {}) {
         if (st.reviewable) {
             const easeRow = row.createDiv({ cls: "cw-ease-row" + (p.settings.simpleRating ? " is-simple" : "") });
             answerButtons(view, easeRow, statusEl, st, c);
+        } else if (view.isAuditScope?.() && (st.inspected || !p.scheduler.enabled)) {
+            renderAuditPassActions(view, row, statusEl, st, c);
         }
         const tools = row.createDiv({ cls: "cw-card-tools" });
         if (p.isPlayMode() && canBurnCard({
@@ -299,7 +302,7 @@ export function renderWalkCard(view, parent, it, depth, opts = {}) {
         st.revealed = true; c.toggleClass("is-revealed", true); paint();
         playSoundCue(p, "reveal");
         p.tracker.spend(st);
-        if (!p.scheduler.enabled || (st.inspected && !st.reviewable)) p.tracker.tick(st, "look");
+        if ((!p.scheduler.enabled || (st.inspected && !st.reviewable)) && !(view.isAuditScope?.() && !st.reviewable)) p.tracker.tick(st, "look");
         syncButtons();
         if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "reveal" });
         if (p.isPlayMode() && p.settings.fxAnim) FX.cardReveal(c, body, row);
