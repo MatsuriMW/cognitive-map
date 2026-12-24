@@ -414,6 +414,16 @@ test("LocalScheduler.flush skips clean disk I/O, serializes concurrent flushes, 
     assert.deepEqual(mergedBridges.bridges, ["b:A.md#1|b:B.md#2", "b:C.md#3|b:D.md#4"]);
     assert.equal(await br.undo(), true);
     assert.equal(sched.state.bridges, undefined);
+
+    sched.state.bridges = Array.from({ length: 500 }, (_, i) => `b:Z${String(i).padStart(3, "0")}|b:Y`);
+    const brCap = sched.recordVerifiedBridges(["b:A000|b:B000"]);
+    assert.equal(sched.state.bridges.length, 500);
+    assert.equal(sched.state.bridges.at(-1), "b:A000|b:B000", "newest bridge must be retained even if lexicographically smaller");
+    assert.equal(sched.state.bridges.includes("b:Z000|b:Y"), false, "oldest bridge evicted at cap");
+    assert.equal(await brCap.undo(), true);
+    assert.equal(sched.state.bridges.length, 500);
+    assert.equal(sched.state.bridges.includes("b:Z000|b:Y"), true, "undo restores evicted bridge");
+    assert.equal(sched.state.bridges.includes("b:A000|b:B000"), false);
 });
 
 test("LocalScheduler.answer undo rolls back new cards, existing cards, sibling burying, byDay, and revlog idempotently", async () => {

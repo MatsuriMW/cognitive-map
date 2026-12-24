@@ -487,14 +487,19 @@ export class LocalScheduler {
             if (!set.has(id)) { set.add(id); added.push(id); }
         }
         if (!added.length) return { added: [], undo: async () => true };
-        this.state.bridges = [...set].sort().slice(-500);
+        const next = [...set].slice(-500);
+        const nextSet = new Set(next);
+        const evicted = prev.filter((id) => !nextSet.has(id));
+        this.state.bridges = next;
         this.markDirty();
         return {
             added,
             undo: async () => {
-                const cur = new Set(this.state.bridges || []);
-                for (const id of added) cur.delete(id);
-                if (cur.size) this.state.bridges = [...cur]; else delete this.state.bridges;
+                const addedSet = new Set(added);
+                const keep = (this.state.bridges || []).filter((id) => !addedSet.has(id));
+                const restored = [...evicted, ...keep];
+                const dedup = [...new Set(restored)].slice(-500);
+                if (dedup.length) this.state.bridges = dedup; else delete this.state.bridges;
                 this.markDirty();
                 return true;
             },

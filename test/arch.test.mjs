@@ -40,6 +40,14 @@ test("lint-arch blocks stray root files, layer leaks, cycles, and unreasoned sup
         "core/safe.js": 'export const s = "// eslint-disable-next-line foo // @ts-ignore";\n',
     });
     assert.equal(dirErrs.length, 3, dirErrs.join("; "));
+
+    const astOnlyErrs = checkLayersAndCycles({
+        "core/safe.js": 'export const note = "import { bad } from \'../host/bad.js\';";\n// export { x } from "../ui/leak.js";\n',
+        "core/broken.js": "export const broken = (\n",
+        "main.js": "export default {};\n",
+    });
+    assert.ok(!astOnlyErrs.some((e) => e.includes("core/safe.js")), astOnlyErrs.join("; "));
+    assert.ok(astOnlyErrs.some((e) => e.includes("Syntax parse error in src/core/broken.js")), astOnlyErrs.join("; "));
 });
 
 test("STR.zh and STR.en have identical keys and zero unused i18n keys", () => {

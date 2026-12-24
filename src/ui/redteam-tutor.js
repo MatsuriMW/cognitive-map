@@ -114,9 +114,11 @@ function renderRedTeamSettlement(view, container, anchorEl, cards, sess, onRefre
                 mapEvent: { type: "bridgesUpdated", cards },
                 onUndo: (ok) => {
                     if (!ok) return;
+                    sess.bridgesCommitted = false;
                     recordSessionBridge(view.recap, -bridgeDelta);
                     p.recordDayPlay?.((dp) => recordDayCount(dp, "bridgesVerified", -bridgeDelta));
                     p.notify?.("goal");
+                    onRefresh();
                 },
             });
             onRefresh();

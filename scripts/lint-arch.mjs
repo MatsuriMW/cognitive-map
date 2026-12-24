@@ -33,32 +33,65 @@ function walkJsFiles(dir, baseDir = dir, out = {}) {
     return out;
 }
 
-function parseImportSpecs(code) {
+function parseModule(rel, code) {
+    try {
+        const ast = espree.parse(String(code || ""), {
+            ecmaVersion: "latest",
+            sourceType: "module",
+            comment: true,
+            loc: true,
+        });
+        return { ast, error: null };
+    } catch (e) {
+        const line = e?.lineNumber ?? e?.loc?.line ?? 1;
+        return { ast: null, error: `Syntax parse error in src/${rel}:${line}: ${e?.message || e}` };
+    }
+}
+
+function collectImportSpecsFromAst(ast) {
     const specs = [];
-    for (const m of String(code || "").matchAll(/(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g)) {
-        specs.push(m[1]);
-    }
-    for (const m of String(code || "").matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) {
-        specs.push(m[1]);
-    }
+    const seen = new WeakSet();
+    const visit = (node) => {
+        if (!node || typeof node !== "object" || seen.has(node)) return;
+        seen.add(node);
+        if (Array.isArray(node)) {
+            for (const item of node) visit(item);
+            return;
+        }
+        if (typeof node.type !== "string") return;
+        if (
+            (node.type === "ImportDeclaration"
+                || node.type === "ExportNamedDeclaration"
+                || node.type === "ExportAllDeclaration")
+            && node.source?.type === "Literal"
+            && typeof node.source.value === "string"
+        ) {
+            specs.push(node.source.value);
+        } else if (
+            node.type === "ImportExpression"
+            && node.source?.type === "Literal"
+            && typeof node.source.value === "string"
+        ) {
+            specs.push(node.source.value);
+        }
+        for (const [k, v] of Object.entries(node)) {
+            if (k === "loc" || k === "range" || k === "comments" || k === "tokens") continue;
+            if (v && typeof v === "object") visit(v);
+        }
+    };
+    visit(ast);
     return specs;
 }
 
-export function checkDirectiveComments(filesByRel) {
+export function checkDirectiveComments(filesByRel, parsedMap = null) {
     const errors = [];
     for (const [rel, code] of Object.entries(filesByRel)) {
-        let ast;
-        try {
-            ast = espree.parse(String(code || ""), {
-                ecmaVersion: "latest",
-                sourceType: "module",
-                comment: true,
-                loc: true,
-            });
-        } catch {
+        const parsed = parsedMap?.get(rel) || parseModule(rel, code);
+        if (parsed.error) {
+            if (!parsedMap) errors.push(parsed.error);
             continue;
         }
-        for (const c of ast.comments || []) {
+        for (const c of parsed.ast.comments || []) {
             const text = String(c.value || "").trim();
             const line = c.loc?.start?.line ?? 1;
             if (/^eslint-disable(?:-next-line|-line)?(?=$|\s)/i.test(text)) {
@@ -79,7 +112,7 @@ export function checkDirectiveComments(filesByRel) {
     return errors;
 }
 
-export function checkLayersAndCycles(filesByRel) {
+export function checkLayersAndCycles(filesByRel, parsedMap = null) {
     const errors = [];
     const graph = new Map();
     const sorted = Object.keys(filesByRel).sort();
@@ -94,8 +127,14 @@ export function checkLayersAndCycles(filesByRel) {
         if (lines > MAX_FILE_LINES) {
             errors.push(`File size limit: src/${rel} has ${lines} lines (limit ${MAX_FILE_LINES})`);
         }
+        const parsed = parsedMap?.get(rel) || parseModule(rel, code);
+        if (parsed.error) {
+            errors.push(parsed.error);
+            graph.set(rel, []);
+            continue;
+        }
         const deps = [];
-        for (const spec of parseImportSpecs(code)) {
+        for (const spec of collectImportSpecsFromAst(parsed.ast)) {
             if (spec.startsWith("node:") || NODE_BUILTINS.has(spec)) {
                 errors.push(`Forbidden Node/Electron import: src/${rel} imports ${spec}`);
                 continue;
@@ -144,9 +183,11 @@ export function checkLayersAndCycles(filesByRel) {
 export function runArchLint(root = DEFAULT_ROOT) {
     const srcDir = path.join(root, "src");
     const filesByRel = walkJsFiles(srcDir);
+    const parsedMap = new Map();
+    for (const [rel, code] of Object.entries(filesByRel)) parsedMap.set(rel, parseModule(rel, code));
     const errors = [
-        ...checkLayersAndCycles(filesByRel),
-        ...checkDirectiveComments(filesByRel),
+        ...checkLayersAndCycles(filesByRel, parsedMap),
+        ...checkDirectiveComments(filesByRel, parsedMap),
     ];
     return { ok: errors.length === 0, fileCount: Object.keys(filesByRel).length, errors };
 }

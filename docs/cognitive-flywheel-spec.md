@@ -73,29 +73,29 @@ flowchart LR
 
 ### 2.2 红线策略与已落地的 5 个高内聚模块
 为避免顶层编排器为了几十行胶水代码做过度碎化拆分，同时确保新引入的四维推演、拓扑诊断、跨卡盲审与 AI 边界能力保持高内聚与可单测：
-- **单文件上限收口至 `<= 520` 行**：[test/arch.test.mjs](../test/arch.test.mjs) 执行 `<= 520` 行单文件红线，全库 56 个 `src/*.js` 模块合计 `15,084` 行；
+- **单文件上限收口至 `<= 520` 行**：[scripts/lint-arch.mjs](../scripts/lint-arch.mjs) 执行 `<= 520` 行单文件红线，按路径目录自动推导四层依赖边界（`src/core/` 16 + `src/i18n/` 3 + `src/host/` 15 + `src/ui/` 31 + `src/main.js` 1，共 66 模块）；
 - **实际落地的 5 个高内聚模块**（实测行数、导入与导出均已通过 `arch.test.mjs` 与 ESLint 校验）：
 
 | 阶段 | 已落地模块 | 层级 | 实测行数 | 核心导出与职责边界 | 实际依赖 |
 |---|---|---:|---:|---|---|
-| Stage 1 | `src/pool-topology.js` | **L0** | `449` | `CT_LADDER_RANK`、`annotateMapTopology`、`buildSpatialWalkOrder`、`matchSubjectRuleText`、`resolveDraftPlacement`、`canonicalBridgeId`、`detectCrystallizeCourts`、`pickRedTeamBundle`、`activeSpotlights`、`buildMapTopologyProfile`、`scoreTopologySignal`、`classifyBoundaryZones`、`detectSilentMastery` | `card-meta`、`i18n`、`item-ref`、`pool-audit`、`utils` |
-| Stage 1 | `src/pool-map-time.js` | **L0** | `200` | `TIME_ANCHORS`、`buildRevlogIndex`、`replayCardAt`、`projectMapAtOffset` | `card-meta`、`constants`、`fsrs`、`gamify`、`item-ref`、`pool-audit` |
-| Stage 1 | `src/pool-map-time-ui.js` | **L2** | `360` | `closeMapPopovers`、`attachMapTimeControls`、`renderDraftPreviewBanner`、`openEmptySlotPopover`、`openCliffWatchtowerPopover`、`attachMapBoundaryControls`、`renderEmptySlotBar` | `delta`、`harvest`、`i18n`、`inbox`、`item-ref`、`pool-map-time`、`pool-topology`、`ui-shared` |
-| Stage 2 | `src/redteam-tutor.js` | **L2** | `238` | `pickWalkRedTeamCards`、`openRedTeamAudit` | `alpha-log`、`card-meta`、`dom`、`gamify-ui`、`inbox-tools`、`i18n`、`item-ref`、`pool`、`pool-topology`、`tutor-llm`、`ui-shared` |
-| Stage 3 | `src/ai-boundary.js` | **L1** | `349` | `invalidateAiBoundaryCache`、`scanAiBoundary`、`extractWildHitStatements`、`matchWildHits`、`detectWildHits` | `alpha-log`、`bridges`、`card-meta`、`delta-rules`、`delta`、`item-ref`、`utils` |
+| Stage 1 | `src/core/pool-topology.js` | **L0** | `449` | `CT_LADDER_RANK`、`annotateMapTopology`、`buildSpatialWalkOrder`、`matchSubjectRuleText`、`resolveDraftPlacement`、`canonicalBridgeId`、`detectCrystallizeCourts`、`pickRedTeamBundle`、`activeSpotlights`、`buildMapTopologyProfile`、`scoreTopologySignal`、`classifyBoundaryZones`、`detectSilentMastery` | `card-meta`、`i18n`、`item-ref`、`pool-audit`、`utils` |
+| Stage 1 | `src/core/pool-map-time.js` | **L0** | `200` | `TIME_ANCHORS`、`buildRevlogIndex`、`replayCardAt`、`projectMapAtOffset` | `card-meta`、`constants`、`fsrs`、`gamify`、`item-ref`、`pool-audit` |
+| Stage 1 | `src/ui/pool-map-time-ui.js` | **L2** | `360` | `closeMapPopovers`、`attachMapTimeControls`、`renderDraftPreviewBanner`、`openEmptySlotPopover`、`openCliffWatchtowerPopover`、`attachMapBoundaryControls`、`renderEmptySlotBar` | `delta`、`harvest`、`i18n`、`inbox`、`item-ref`、`pool-map-time`、`pool-topology`、`ui-shared` |
+| Stage 2 | `src/ui/redteam-tutor.js` | **L2** | `238` | `pickWalkRedTeamCards`、`openRedTeamAudit` | `alpha-log`、`card-meta`、`dom`、`gamify-ui`、`inbox-tools`、`i18n`、`item-ref`、`pool`、`pool-topology`、`tutor-llm`、`ui-shared` |
+| Stage 3 | `src/host/ai-boundary.js` | **L1** | `349` | `invalidateAiBoundaryCache`、`scanAiBoundary`、`extractWildHitStatements`、`matchWildHits`、`detectWildHits` | `alpha-log`、`bridges`、`card-meta`、`delta-rules`、`delta`、`item-ref`、`utils` |
 
-> 注：`src/pool-map-time.js` 与 `src/pool-topology.js` 均为 **L0** 模块，**严禁导入 L1 模块**（如 `alpha-log.js`、`pool.js`）；历史 `_helped.md` 过滤通过 `helpedEntries` 参数由 L2/L1 注入，保证四层 DAG 严格单向无环。
+> 注：`src/core/pool-map-time.js` 与 `src/core/pool-topology.js` 均为 **L0** 模块，**严禁导入 L1 模块**（如 `src/host/alpha-log.js`、`src/host/pool.js`）；历史 `_helped.md` 过滤通过 `helpedEntries` 参数由 L2/L1 注入，保证四层 DAG 严格单向无环。
 
-### 2.3 必须同步维护的机审护栏（`eslint.config.mjs` & `test/arch.test.mjs`）
-1. **L0 列表双处同步**：每新增一个 L0 模块（`pool-topology.js`、`pool-map-time.js`），必须同时登记到 `test/arch.test.mjs` 的 `LAYERS` 与 `eslint.config.mjs` 的 `no-restricted-globals` 规则 `files` 数组中（`arch.test.mjs` 会校验 1:1 全等）。
+### 2.3 必须同步维护的机审护栏（`eslint.config.mjs` & `scripts/lint-arch.mjs`）
+1. **路径推导分层与 glob 约束**：新增模块只需放入 `src/core/`、`src/i18n/`、`src/host/`、`src/ui/` 对应目录即可自动受 `scripts/lint-arch.mjs` 与 `eslint.config.mjs`（`["src/core/**/*.js", "src/i18n/**/*.js"]`）约束，无需再双处维护手工 `LAYERS` 字典。
 2. **受限能力唯一出口**：
-   - 外部插件探测（`agent-deck` / `nautilus-spiral` / `second-brain-local`）一律只能通过 `src/bridges.js`；
-   - 4 个生命周期日志（`_dismissed.md` / `_promoted.md` / `_helped.md` / `_retired.md`）文件名引用一律只能在 `src/alpha-log.js`；
-   - `inboxFolder` 标准化读取（`getInboxDir`）与 `#L` 1-based 行号构建（`itemSrcRef`）一律走 `src/item-ref.js`；
+   - 外部插件探测（`agent-deck` / `nautilus-spiral` / `second-brain-local`）一律只能通过 `src/host/bridges.js`；
+   - 4 个生命周期日志（`_dismissed.md` / `_promoted.md` / `_helped.md` / `_retired.md`）文件名引用一律只能在 `src/host/alpha-log.js`；
+   - `inboxFolder` 标准化读取（`getInboxDir`）与 `#L` 1-based 行号构建（`itemSrcRef`）一律走 `src/core/item-ref.js`；
    - `poolService.cache` 失效一律走 `invalidateVaultCaches()` 或 `plugin.notify("pool")`。
 3. **DOM / CSS / i18n / SVG 守恒**：
    - 零 `innerHTML` / `outerHTML` / `insertAdjacentHTML`、零 `.obsidian` 硬编码、零 `console.log`、零假 `undo: () => false`；
-   - `src/i18n-zh.js` 与 `src/i18n-en.js` 键集合必须 100% 对称且零未使用键；
+   - `src/i18n/i18n-zh.js` 与 `src/i18n/i18n-en.js` 键集合必须 100% 对称且零未使用键；
    - `styles.css` 在 `/* Cognitive map */` 注释之前与之后分别校验 `--cw-*` 自定义属性闭环，新增样式不得破坏 Obsidian 按钮显式覆写；
    - 不要往 `docs/` 放置未在 `arch.test.mjs` 白名单登记的散落 `.svg` 文件。
 
@@ -338,8 +338,8 @@ flowchart LR
 
 ### 7.2 每次合入必跑门禁
 ```bash
-npm run check                                                   # ESLint + 198 项 node:test + esbuild + node --check main.js
-oxlint src test scripts esbuild.config.mjs eslint.config.mjs    # 92 文件零警告、零报错
+npm run check                                                   # ESLint + lint-arch + 250+ 项 node:test + esbuild + node --check main.js
+oxlint src test scripts esbuild.config.mjs eslint.config.mjs    # 零警告、零报错
 python3 ~/claude/obsidian-plugins/redact.py . --check           # 零个人路径 / 隐私词泄露
 node scripts/replay-delta.mjs --vault <vault-dir> --days 7 --json      # 离线回放验证规则改动无回归
 npm run build:sync && obsidian vault=<vault> dev:errors         # 实库热重载后零控制台报错
