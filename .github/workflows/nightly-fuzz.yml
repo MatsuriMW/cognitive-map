@@ -1,0 +1,39 @@
+name: Nightly Fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: "Number of consecutive fuzz seeds to run"
+        required: false
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Run walk session state machine fuzz
+        env:
+          INPUT_SEEDS: ${{ inputs.seeds }}
+        run: |
+          FUZZ_SEED="$(date +%s)"
+          FUZZ_SEEDS="${INPUT_SEEDS:-200}"
+          echo "Running walk-session fuzz with FUZZ_SEED=${FUZZ_SEED} FUZZ_SEEDS=${FUZZ_SEEDS}"
+          FUZZ_SEED="${FUZZ_SEED}" FUZZ_SEEDS="${FUZZ_SEEDS}" node --import ./test/helpers/register-obsidian.mjs --test test/walk-session-fuzz.test.mjs

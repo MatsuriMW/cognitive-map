@@ -418,13 +418,18 @@ async function runSeed(seed) {
 
 test("walk session UI state machine fuzz preserves FSRS, audit_all, undo, empty-scan, and mergeState invariants", async () => {
     const envSeed = process.env.FUZZ_SEED ? Number(process.env.FUZZ_SEED) : null;
-    const seeds = Number.isInteger(envSeed) && envSeed > 0 ? [envSeed] : Array.from({ length: DEFAULT_SEEDS }, (_, i) => i + 1);
+    const envSeeds = process.env.FUZZ_SEEDS ? Number(process.env.FUZZ_SEEDS) : null;
+    const hasSeed = Number.isInteger(envSeed) && envSeed > 0;
+    const hasSeeds = Number.isInteger(envSeeds) && envSeeds > 0;
+    const count = hasSeeds ? envSeeds : (hasSeed ? 1 : DEFAULT_SEEDS);
+    const startSeed = hasSeed ? envSeed : 1;
+    const seeds = Array.from({ length: count }, (_, i) => startSeed + i);
     const total = { answers: 0, auditPasses: 0, edits: 0, undos: 0, scopes: 0, emptyScans: 0, merges: 0 };
     for (const seed of seeds) {
         const s = await runSeed(seed);
         for (const k of Object.keys(total)) total[k] += s[k];
     }
-    assert.ok(seeds.length >= (envSeed ? 1 : 40));
+    assert.ok(seeds.length >= (hasSeed || hasSeeds ? 1 : 40));
     assert.ok(total.answers > 0 && total.auditPasses > 0 && total.edits > 0 && total.undos > 0 && total.scopes > 0 && total.emptyScans > 0 && total.merges > 0);
 });
 
