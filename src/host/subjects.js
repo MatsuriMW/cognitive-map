@@ -1,11 +1,11 @@
 import { getSemanticEmbedder } from "./bridges.js";
 import { t } from "../i18n/i18n.js";
 import { cardText, plain } from "../core/card-text.js";
-import { fnv, sleep, split, trimSlash } from "../core/utils.js";
+import { fnv, sleep, split, splitLines, trimSlash } from "../core/utils.js";
 
 // 学科设置 → [{ name, links: Set(小写), folders: [] }]
 export function parseSubjects(text) {
-    return String(text || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    return splitLines(text).map((l) => l.trim()).filter(Boolean).map((l) => {
         const m = l.match(/^([^：:]+)[：:](.*)$/);
         if (!m) return null;
         const [links, folders] = m[2].split("|");

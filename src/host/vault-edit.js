@@ -1,4 +1,4 @@
-import { trimSlashes } from "../core/utils.js";
+import { detectEol, splitLines, trimSlashes } from "../core/utils.js";
 
 export function markInternalWrite(plugin) {
     if (plugin) plugin._internalWriteAt = Date.now();
@@ -11,13 +11,14 @@ export function invalidateVaultCaches(plugin, { pool = true, pulse = false } = {
 }
 
 export function locateBlockLine(L, hintLine, expectedText) {
-    const expLines = expectedText.split("\n"), n = expLines.length, first = expLines[0];
-    if (hintLine >= 0 && hintLine + n <= L.length && L[hintLine] === first && L.slice(hintLine, hintLine + n).join("\n") === expectedText) {
+    const normL = L.map((l) => String(l).replace(/\r$/, ""));
+    const expLines = splitLines(expectedText), n = expLines.length, first = expLines[0], expJoined = expLines.join("\n");
+    if (hintLine >= 0 && hintLine + n <= normL.length && normL[hintLine] === first && normL.slice(hintLine, hintLine + n).join("\n") === expJoined) {
         return hintLine;
     }
     let found = -1;
-    for (let i = 0; i + n <= L.length; i++) {
-        if (L[i] === first && L.slice(i, i + n).join("\n") === expectedText) {
+    for (let i = 0; i + n <= normL.length; i++) {
+        if (normL[i] === first && normL.slice(i, i + n).join("\n") === expJoined) {
             if (found >= 0) return -1;
             found = i;
         }
@@ -26,29 +27,31 @@ export function locateBlockLine(L, hintLine, expectedText) {
 }
 
 export function removeExactBlockText(data, line, expectedText) {
-    const L = data.split("\n"), n = expectedText.split("\n").length;
+    const eol = detectEol(data);
+    const L = splitLines(data), n = splitLines(expectedText).length;
     const at = locateBlockLine(L, line, expectedText);
     if (at < 0) return null;
     let delCount = n;
     if (at + n < L.length && L[at + n].trim() === "") delCount++;
     else if (at > 0 && L[at - 1].trim() === "" && at + n === L.length) {
         L.splice(at - 1, n + 1);
-        return L.join("\n");
+        return L.join(eol);
     }
     L.splice(at, delCount);
-    return L.join("\n");
+    return L.join(eol);
 }
 
 export async function swapExactBlock(vault, file, line, fromText, toText) {
     let before = "", after = "", ok = false;
     await vault.process(file, (data) => {
         before = data;
-        const L = data.split("\n"), n = fromText.split("\n").length;
+        const eol = detectEol(data);
+        const L = splitLines(data), n = splitLines(fromText).length;
         const at = locateBlockLine(L, line, fromText);
         if (at < 0) return data;
-        L.splice(at, n, ...toText.split("\n"));
+        L.splice(at, n, ...splitLines(toText));
         ok = true;
-        after = L.join("\n");
+        after = L.join(eol);
         return after;
     });
     return { ok, before, after };
@@ -94,8 +97,9 @@ export async function appendLine(vault, filePath, headerIfCreate, line, emptyOnU
     } else {
         await vault.process(f, (data) => {
             before = data;
-            const trimmed = data.replace(/\n+$/, "");
-            after = (trimmed ? trimmed + "\n" : "") + line + "\n";
+            const eol = detectEol(data);
+            const trimmed = data.replace(/(?:\r?\n)+$/, "");
+            after = (trimmed ? trimmed + eol : "") + line + eol;
             return after;
         });
     }

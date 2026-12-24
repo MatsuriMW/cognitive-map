@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+    detectEol,
     escapeRe,
     fnv,
     isTerminalAnswer,
@@ -10,6 +11,7 @@ import {
     rng,
     shortErr,
     split,
+    splitLines,
     trimSlash,
     trimSlashes,
     weightedShuffle,
@@ -80,4 +82,14 @@ test("withTimeout resolves cleanly and rejects with custom message on timeout", 
         withTimeout(new Promise(() => {}), 15, "custom timeout"),
         /custom timeout/,
     );
+});
+
+test("splitLines and detectEol handle CRLF, LF, mixed, and empty inputs", () => {
+    assert.deepEqual(splitLines("a\r\nb\nc\r\n"), ["a", "b", "c", ""]);
+    assert.deepEqual(splitLines(null), [""]);
+    assert.deepEqual(splitLines(undefined), [""]);
+    assert.equal(detectEol("a\r\nb\r\n"), "\r\n");
+    assert.equal(detectEol("a\nb\n"), "\n");
+    assert.equal(detectEol("a\nb\r\nc"), "\r\n");
+    assert.equal(detectEol(""), "\n");
 });

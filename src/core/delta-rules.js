@@ -1,6 +1,6 @@
 import { cardText, stripBlockId } from "./card-text.js";
 import { extractWikiLinks, firstWikiLink, itemSrcRef } from "./item-ref.js";
-import { escapeRe } from "./utils.js";
+import { escapeRe, splitLines } from "./utils.js";
 
 const SECRET_PATTERNS = [
     /(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi,
@@ -136,7 +136,7 @@ export function getCardIndexMeta(indexed) {
 export function indexExistingCards(existingCards) {
     return (existingCards || []).map((card) => {
         const clean = cardText(stripBlockId(String(card.text || ""))).trim();
-        const stem = clean.split("\n")[0] || clean;
+        const stem = splitLines(clean)[0] || clean;
         const rawLinks = Array.isArray(card.links)
             ? (stem.includes("[[") ? [...card.links, ...extractWikiLinks(stem)] : card.links)
             : [...extractWikiLinks(clean), ...extractWikiLinks(stem)];
@@ -287,7 +287,7 @@ export function countRecentEntries(raw, startIso, endIso) {
 }
 
 export function extractPastedChatCandidates(raw, { todayIso = "", classifyFn, deltaKeyFn, redactFn, customRules = null } = {}) {
-    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+    const lines = splitLines(raw);
     const turns = [];
     let cur = null;
     const flush = () => { if (cur && cur.buf.join("\n").trim()) turns.push({ role: cur.role, text: cur.buf.join("\n").trim() }); cur = null; };

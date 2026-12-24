@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS } from "../src/core/constants.js";
 import { deferDraft, dismissDraft, dismissMany, editDraft, keepPlainDraft, moveDraftToTutor, promoteBlockDirect, promoteDraft, queueTutorItem, replaceCardBlock, toggleTutorDone } from "../src/host/inbox.js";
-import { appendLine } from "../src/host/vault-edit.js";
+import { appendLine, removeExactBlockText, swapExactBlock } from "../src/host/vault-edit.js";
 
 function makePlugin(fileContents = {}, opts = {}) {
     const files = new Map();
@@ -272,4 +272,60 @@ test("rapid sequential triage succeeds even after earlier deletions shift line n
     const amb = await dismissDraft(pDup, { file: dupFile, line: 9, end: 9, text: dupLine, meta: {} }, "2026-12-08");
     assert.equal(amb.ok, false);
     assert.equal(amb.reason, "changed");
+});
+
+test("CRLF notes preserve \\r\\n across promoteDraft, undo, swapExactBlock, removeExactBlockText, appendLine, and replaceCardBlock", async () => {
+    const draftBlock = "- [[Redis]] 为什么用 ==HSETNX==\r\n  - 防覆盖 #ct/correction <!-- cw:src=a.md#L1;key=crlf1 -->";
+    const draftNormalized = "- [[Redis]] 为什么用 ==HSETNX==\n  - 防覆盖 #ct/correction <!-- cw:src=a.md#L1;key=crlf1 -->";
+    const cleanedBlock = "- [[Redis]] 为什么用 ==HSETNX==\n  - 防覆盖 #ct/correction";
+    const p = makePlugin({
+        "Card Inbox/2026-12-08.md": `${draftBlock}\r\n\r\n- another\r\n`,
+        "日记/2026_12_08.md": "# 今日\r\n\r\n## DONE\r\n- old\r\n",
+    }, { settings: { inboxInsertBefore: "^##\\s+DONE" } });
+    const draftFile = p._files.get("Card Inbox/2026-12-08.md").file;
+    const draft = { file: draftFile, line: 0, end: 1, text: draftNormalized, meta: { key: "crlf1" } };
+
+    const res = await promoteDraft(p, draft, "2026-12-08");
+    assert.equal(res.ok, true);
+    assert.equal(
+        p._files.get("日记/2026_12_08.md").content,
+        "# 今日\r\n\r\n- [[Redis]] 为什么用 ==HSETNX==\r\n  - 防覆盖 #ct/correction\r\n\r\n## DONE\r\n- old\r\n",
+    );
+    assert.equal(p._files.get("Card Inbox/2026-12-08.md").content, "- another\r\n");
+
+    // Undo restores exact original CRLF content
+    assert.equal(await res.undo(), true);
+    assert.equal(p._files.get("Card Inbox/2026-12-08.md").content, `${draftBlock}\r\n\r\n- another\r\n`);
+    assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- old\r\n");
+
+    // Multi-line duplicate guard matches CRLF target when draft uses LF
+    const pDup = makePlugin({
+        "Card Inbox/2026-12-08.md": `${draftNormalized}\n`,
+        "日记/2026_12_08.md": cleanedBlock.replace(/\n/g, "\r\n") + "\r\n",
+    });
+    const dupRes = await promoteDraft(pDup, {
+        file: pDup._files.get("Card Inbox/2026-12-08.md").file,
+        line: 0,
+        end: 1,
+        text: draftNormalized,
+    });
+    assert.equal(dupRes.reason, "dupTarget");
+
+    // swapExactBlock, removeExactBlockText, appendLine, replaceCardBlock preserve CRLF
+    assert.equal(
+        removeExactBlockText("- one\r\n\r\n- two\r\n", 2, "- two"),
+        "- one\r\n",
+    );
+    const noteFile = p._files.get("日记/2026_12_08.md").file;
+    const sw = await swapExactBlock(p.app.vault, noteFile, 3, "- old", "- new1\n- new2");
+    assert.equal(sw.ok, true);
+    assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- new1\r\n- new2\r\n");
+
+    const appRes = await appendLine(p.app.vault, "日记/2026_12_08.md", "", "- tail", "");
+    assert.equal(appRes.created, false);
+    assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- new1\r\n- new2\r\n- tail\r\n");
+
+    const rep = await replaceCardBlock(p, { file: noteFile, line: 3, text: "- new1\n- new2" }, "- updated1\n- updated2");
+    assert.equal(rep.ok, true);
+    assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- updated1\r\n- updated2\r\n- tail\r\n");
 });

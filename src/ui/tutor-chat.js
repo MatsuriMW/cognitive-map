@@ -1,4 +1,5 @@
 import { Component, MarkdownRenderer, Notice } from "obsidian";
+import { splitLines } from "../core/utils.js";
 import { bumpTutorDepth } from "../host/alpha-log.js";
 import { splitFenceSegments, stripCognitiveMarks } from "../core/card-meta.js";
 import { LIST_PREFIX_RE, cardMd, cardText, stripBlockId } from "../core/card-text.js";
@@ -120,7 +121,7 @@ export function openWildLapseTutor(view, rowEl, cand, matchedItem) {
         onReplace: matchedItem
             ? (nextText) => {
                 matchedItem.text = nextText;
-                matchedItem.end = matchedItem.line + nextText.split("\n").length - 1;
+                matchedItem.end = matchedItem.line + splitLines(nextText).length - 1;
                 cand.existingCardText = nextText;
             }
             : null,
@@ -233,8 +234,8 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
         const ta = box.createEl("textarea", { attr: { rows: 3 } });
         const today = p.tracker.businessDay();
         const src = st.metaSrc || itemSrcRef(st.it);
-        const cleanStem = stripBlockId(stripCognitiveMarks(cardText(st.it.text.split("\n")[0] || "")).replace(LIST_PREFIX_RE, "")).trim();
-        const snippet = String(rawReply || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ").slice(0, 140);
+        const cleanStem = stripBlockId(stripCognitiveMarks(cardText(splitLines(st.it.text)[0] || "")).replace(LIST_PREFIX_RE, "")).trim();
+        const snippet = splitLines(rawReply).map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ").slice(0, 140);
         const baseMd = detected || `- ${cleanStem} #ct/correction #card\n  - ${snippet}`;
         const draftKey = st.metaKey || deltaKey(`tutor\n${src}\n${baseMd}`);
         ta.value = normalizeLlmDraft(baseMd, { src, key: draftKey }, { coolIso: today, reasonLabel: "Tutor" });

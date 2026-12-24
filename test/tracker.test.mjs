@@ -251,3 +251,27 @@ test("ReviewTracker.untick rolls back goalHist and reviewSession, and skips card
         clearTimeout(tr.reviewTimer);
     }
 });
+
+test("ReviewTracker.flush handles CRLF frontmatter, merges sessions, and preserves \\r\\n", async () => {
+    const p = makePlugin();
+    const tr = new ReviewTracker(p);
+    const todayPath = `Daily/${todayKey()}.md`;
+    p._files.set(todayPath, {
+        file: { path: todayPath },
+        content: "---\r\ntags: [daily]\r\n---\r\n\r\n# Notes\r\n",
+    });
+
+    tr.tick({ ms: 60_000 }, "answer", 3);
+    await tr.flush();
+    const first = p._files.get(todayPath).content;
+    assert.ok(!first.includes("\n") || first.replace(/\r\n/g, "").indexOf("\n") === -1, "must keep CRLF line endings");
+    const lines = first.split("\r\n");
+    assert.equal(lines[2], "---");
+    assert.match(lines[3], /^- DONE .* Reviewed 1 cards/);
+
+    tr.tick({ ms: 60_000 }, "answer", 1);
+    await tr.flush();
+    const merged = p._files.get(todayPath).content;
+    assert.ok(merged.replace(/\r\n/g, "").indexOf("\n") === -1, "merge must keep CRLF line endings");
+    assert.match(merged, /Reviewed 2 cards \(answered 2 · again 1\)/);
+});

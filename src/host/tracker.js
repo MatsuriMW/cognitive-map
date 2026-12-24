@@ -1,6 +1,7 @@
 import { Notice, moment } from "obsidian";
 import { getSpiralPlugin } from "./bridges.js";
 import { CARD_MAX_MS, SESSION_IDLE_MS, SESSION_MERGE_MS } from "../core/constants.js";
+import { detectEol, splitLines } from "../core/utils.js";
 import { t } from "../i18n/i18n.js";
 
 export const todayKey = () => moment().format("YYYY-MM-DD");
@@ -173,13 +174,14 @@ export class ReviewTracker {
             let f = vault.getAbstractFileByPath(path);
             if (!f) f = await vault.create(path, wrote.line + "\n");
             else await vault.process(f, (data) => {
-                const L = data.split("\n");
+                const eol = detectEol(data);
+                const L = splitLines(data);
                 const at = merge ? L.indexOf(last.line) : -1;
-                if (at >= 0) { wrote = { ...tot, line: lineOf(tot) }; L[at] = wrote.line; return L.join("\n"); }
+                if (at >= 0) { wrote = { ...tot, line: lineOf(tot) }; L[at] = wrote.line; return L.join(eol); }
                 let i = 0;   // 属性区后面的第一行
                 if (L[0] === "---") { const e = L.indexOf("---", 1); if (e > 0) i = e + 1; }
                 L.splice(i, 0, wrote.line);
-                return L.join("\n");
+                return L.join(eol);
             });
             this.lastReview = { ...wrote, path };
         } catch (e) {

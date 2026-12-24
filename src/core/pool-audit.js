@@ -4,6 +4,7 @@ import { DAY_MS, forgettingCurve } from "./fsrs.js";
 import { stageOf } from "./gamify.js";
 import { t } from "../i18n/i18n.js";
 import { extractWikiLinks, itemUid } from "./item-ref.js";
+import { detectEol, splitLines } from "./utils.js";
 
 export const PILLAR_BASE_HEIGHT = 3.4;
 
@@ -17,7 +18,7 @@ export function mapFace(it, info, revealed) {
     const md = cardMd(it.text).replace(/<!--\s*nid:.*?-->/gi, "");
     if (revealed) return clozeReveal(md);
     if (it.kind === "cloze") return clozeMask(md, info.targetCloze ?? null);
-    const [head, ...rest] = md.split("\n");
+    const [head, ...rest] = splitLines(md);
     if (info.reverse && rest.length) return cardMd(rest.join("\n"));
     return clozeMask(head, null);
 }
@@ -60,7 +61,7 @@ export function tutorFoundationDepth(count) {
 function classify(c) {
     if (c.draft) return "inbox_draft";
     if (c.height > PILLAR_BASE_HEIGHT) return "active_fsrs";
-    const md = cardMd(c.it.text), stem = md.split("\n")[0];
+    const md = cardMd(c.it.text), stem = splitLines(md)[0];
     const multi = md.includes("\n"), cloze = /==.+?==|\{(?:\{c)?\d+:/.test(md);
     if (c.duplicate || (!cloze && plain(md).length > 240)) return "overgrown_or_dupid";
     if (c.legacy || /<!--\s*nid:\s*\d+/i.test(md)) return "anki_legacy";
@@ -211,7 +212,8 @@ function layout(cards, subjectOrder = []) {
 export function appendLinkToSubjectRules(subjectsText, subjectName, linkName) {
     const cleanLink = String(linkName || "").trim(), target = String(subjectName || "").trim();
     if (!cleanLink || !target) return { text: String(subjectsText || ""), changed: false };
-    const lines = String(subjectsText || "").split("\n");
+    const eol = detectEol(subjectsText);
+    const lines = splitLines(subjectsText);
     let changed = false;
     const out = lines.map(line => {
         const m = line.match(/^(\s*)([^：:]+)([：:])(.*)$/);
@@ -224,7 +226,7 @@ export function appendLinkToSubjectRules(subjectsText, subjectName, linkName) {
         const left = existing.join(", ");
         return `${m[1]}${m[2]}${m[3]} ${foldersPart != null ? `${left} | ${foldersPart.trim()}` : left}`;
     });
-    return { text: out.join("\n"), changed };
+    return { text: out.join(eol), changed };
 }
 
 export function generateUniqueBlockId(existingIds, rand = Math.random) {
@@ -242,7 +244,7 @@ export function auditPool(entries, boosts = [], now = Date.now(), subjectOrder =
     const links = new Map(), names = new Map(), linkIndex = new Map();
     const cards = entries.map(entry => {
         const { it, blockId } = entry;
-        const id = blockId || (it.text.includes("^") ? it.text.split("\n").map(extractBlockId).find(Boolean) : null);
+        const id = blockId || (it.text.includes("^") ? splitLines(it.text).map(extractBlockId).find(Boolean) : null);
         if (it.text.includes("[[")) {
             for (const name of extractWikiLinks(it.text, { basename: true })) names.set(name.toLowerCase(), name);
         }

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  cleanGitEnv,
   collectGitChanges,
   extractTopErrors,
   normalizeRelPath,
@@ -101,18 +102,25 @@ test("readArtifactBudget flags main.js (<200 KiB left) and styles.css (<32 KiB l
   }
 });
 
-test("extractTopErrors strips ANSI and filters npm wrapper noise", () => {
+test("extractTopErrors strips ANSI and filters npm/node wrapper noise", () => {
   const esc = String.fromCharCode(27);
   const errors = extractTopErrors([
     "npm error code 1",
+    "npm ERR! code ENOENT",
+    "Node.js v22.12.0",
     "ELIFECYCLE Command failed with exit code 1.",
+    `${esc}[31m✖ failing tests:${esc}[0m`,
     `${esc}[31m✖${esc}[0m failing test foo`,
+    "test at test/foo.test.mjs:12:3",
+    "TypeError: Cannot read properties of undefined",
     "src/core/fsrs.js:12:4: error: bad value",
   ].join("\n"));
-  assert.equal(errors.length, 2);
+  assert.equal(errors.length, 4);
   assert.ok(errors[0].includes("failing test foo"));
   assert.ok(!errors[0].includes(esc));
-  assert.ok(errors[1].includes("src/core/fsrs.js:12:4: error: bad value"));
+  assert.equal(errors[1], "test at test/foo.test.mjs:12:3");
+  assert.equal(errors[2], "TypeError: Cannot read properties of undefined");
+  assert.ok(errors[3].includes("src/core/fsrs.js:12:4: error: bad value"));
 });
 
 test("pruneOldVerifyDirs keeps only the newest directories", () => {
@@ -156,7 +164,21 @@ test("collectGitChanges unions branch diff and dirty worktree on feature branche
 
     fs.writeFileSync(path.join(repo, "README.md"), "dirty\n", "utf8");
 
-    const unionInfo = collectGitChanges(repo, null);
+    const prevGitDir = process.env.GIT_DIR;
+    const prevWorkTree = process.env.GIT_WORK_TREE;
+    let unionInfo;
+    try {
+      process.env.GIT_DIR = path.join(repo, "nonexistent.git");
+      process.env.GIT_WORK_TREE = path.join(repo, "nonexistent-wt");
+      unionInfo = collectGitChanges(repo, null);
+    } finally {
+      if (prevGitDir === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prevGitDir;
+      if (prevWorkTree === undefined) delete process.env.GIT_WORK_TREE;
+      else process.env.GIT_WORK_TREE = prevWorkTree;
+    }
+    const cleaned = cleanGitEnv({ GIT_DIR: "/x", git_index_file: "/y", PATH: "/usr/bin" });
+    assert.deepEqual(cleaned, { PATH: "/usr/bin" });
     assert.equal(unionInfo.diffBase, "main...HEAD+worktree");
     assert.equal(unionInfo.hasWorktreeChanges, true);
     assert.deepEqual(unionInfo.changedFiles, ["README.md", "src/core/a.js"]);
@@ -193,10 +215,12 @@ test("resolveExecutable avoids raw npm.cmd spawn on Windows", () => {
     platform: "win32",
     execPath: "C:\\node\\node.exe",
     env: {},
-    existsSync: (p) => p.endsWith("npm-cli.js"),
+    existsSync: (p) => p === "C:\\node\\node_modules\\npm\\bin\\npm-cli.js",
   });
-  assert.equal(viaBundled.bin, "C:\\node\\node.exe");
-  assert.ok(viaBundled.args[0].endsWith("npm-cli.js"));
+  assert.deepEqual(viaBundled, {
+    bin: "C:\\node\\node.exe",
+    args: ["C:\\node\\node_modules\\npm\\bin\\npm-cli.js", "test"],
+  });
 
   const viaCmd = resolveExecutable("npm", ["run", "build"], {
     platform: "win32",

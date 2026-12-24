@@ -13,7 +13,7 @@ import {
 } from "../core/delta-rules.js";
 import { AI_HEAD_RE, BTW_LOG_RE, CARD_OR_CLOZE_RE, PIN_MARK_RE, VERIFY_OK_RE } from "../core/delta.js";
 import { extractWikiLinks, getInboxDir, itemSrcRef } from "../core/item-ref.js";
-import { escapeRe, sleep, withTrailingSlash } from "../core/utils.js";
+import { escapeRe, sleep, splitLines, withTrailingSlash } from "../core/utils.js";
 
 const BOUNDARY_TTL_MS = 10 * 60 * 1000;
 const boundaryCache = new WeakMap();
@@ -391,7 +391,7 @@ export function matchWildHits(statements, {
             score,
             card: matched.card,
             cardRef: matched.ref,
-            cardText: redactText(stripBlockId(cardText(matched.card.text || "").split("\n")[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")).trim(), 140),
+            cardText: redactText(stripBlockId(splitLines(cardText(matched.card.text || ""))[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")).trim(), 140),
             evidence: st.text,
             evidenceSrc: st.src,
             topic: matched.topic,

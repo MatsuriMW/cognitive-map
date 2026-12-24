@@ -1,4 +1,5 @@
 import { Component, MarkdownRenderer, Notice } from "obsidian";
+import { splitLines } from "../core/utils.js";
 import { bumpTutorDepth } from "../host/alpha-log.js";
 import { stripCognitiveMarks } from "../core/card-meta.js";
 import { openAt } from "./dom.js";
@@ -21,7 +22,7 @@ import {
 import { bindInternalLinks, commitWithUndo, copyTutorPrompt, dispatchToTutor, getTutorDelegator, undoNotice } from "./ui-shared.js";
 
 function cardShortTitle(it) {
-    const first = String(it?.text || "").split("\n")[0]
+    const first = splitLines(it?.text)[0]
         .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
         .replace(/<!--[\s\S]*?-->/g, "")
         .replace(/#[\w/-]+/g, "")

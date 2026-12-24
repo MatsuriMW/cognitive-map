@@ -16,7 +16,7 @@ import { attachMapNav, attachMapBoundaryControls, openCliffWatchtowerPopover, se
 import { attachMapCreatedFilters, attachMapMatchNav, attachMapTimeControls, bindMapKeys, buildMapCreatedTests, buildMapFilterTests, buildMapWalkIntent, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
 import { activeSpotlights, annotateMapTopology, classifyBoundaryZones, detectCrystallizeCourts, detectSilentMastery, resolveDraftPlacement, updateCardTopology } from "../core/pool-topology.js";
 import { applySovereignPolicies } from "../core/think-loop.js";
-import { shortErr, split } from "../core/utils.js";
+import { shortErr, split, splitLines } from "../core/utils.js";
 
 export const MAP_VIEW = "card-walk-map";
 
@@ -245,7 +245,7 @@ export class PoolMapView extends ItemView {
         const walkView = p.views()[0], st = walkView?.selected?.cwState?.st;
         if (st?.it) this.onWalkEvent({ type: "select", it: st.it, st, flow: walkView.flow }, { initial: true });
         if (solidifyText) {
-            const headLine = solidifyText.split("\n")[0].trim();
+            const headLine = splitLines(solidifyText)[0].trim();
             const hit = this.map.cards.find(x => !x.draft && x.it.text.trim().startsWith(headLine));
             if (hit) {
                 if (p.settings.fxAnim && !reducedMotion()) cv.addPulse({ card: hit, kind: "solidify", from: 0, label: t("promoteFloat") });

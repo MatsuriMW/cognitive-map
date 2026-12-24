@@ -15,7 +15,7 @@ import { collectBridgeNeighbors } from "./pool-map-shapes.js";
 import { pickRedTeamBundle } from "../core/pool-topology.js";
 import { openAt } from "./dom.js";
 import { commitWithUndo, renderCardMarkdown, renderSrcLink } from "./ui-shared.js";
-import { escapeRe, shortErr } from "../core/utils.js";
+import { escapeRe, shortErr, splitLines } from "../core/utils.js";
 import { invalidateVaultCaches, markInternalWrite, restoreExact, swapExactBlock } from "../host/vault-edit.js";
 
 export function summarizeMapPool(p, pool, helpedEntries) {
@@ -99,7 +99,7 @@ async function doFixDupId(view, c) {
     const hit = rankedBlockIds(c.it, fc).find(x => x.id.toLowerCase() === c.id.toLowerCase());
     const targetLine = hit ? hit.line : c.it.line;
     const inBlock = targetLine >= c.it.line && targetLine <= (c.it.end ?? c.it.line);
-    const raw = inBlock ? c.it.text : ((await view.app.vault.cachedRead(c.it.file)).split("\n")[targetLine] || "");
+    const raw = inBlock ? c.it.text : (splitLines(await view.app.vault.cachedRead(c.it.file))[targetLine] || "");
     const nextText = raw.replace(re, `$1^${newId}`);
     if (nextText === raw) { new Notice(t("changed")); return; }
     markInternalWrite(p);
