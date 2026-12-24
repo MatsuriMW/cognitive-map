@@ -146,7 +146,7 @@ test("collectGitChanges unions branch diff and dirty worktree on feature branche
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "cw-git-union-"));
   try {
     const git = (...args) => {
-      const res = spawnSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true });
+      const res = spawnSync("git", args, { cwd: repo, env: cleanGitEnv(), encoding: "utf8", windowsHide: true });
       assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr || res.stdout}`);
     };
     git("init", "-b", "main");
