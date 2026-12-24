@@ -1,6 +1,6 @@
 {
   "name": "cognitive-map",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Cognitive Map (认知地图): Cognitive Delta Loop + 2.5D architectural FSRS-6 memory palace in Obsidian, with Socratic Tutor, Play/Classic review, and optional AnkiConnect/Upstash sync.",
   "type": "module",
   "main": "main.js",
