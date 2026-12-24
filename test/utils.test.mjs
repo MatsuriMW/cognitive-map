@@ -90,6 +90,8 @@ test("splitLines and detectEol handle CRLF, LF, mixed, and empty inputs", () => 
     assert.deepEqual(splitLines(undefined), [""]);
     assert.equal(detectEol("a\r\nb\r\n"), "\r\n");
     assert.equal(detectEol("a\nb\n"), "\n");
-    assert.equal(detectEol("a\nb\r\nc"), "\r\n");
+    assert.equal(detectEol("a\nb\nc\r\nd"), "\n");
+    assert.equal(detectEol("a\r\nb\r\nc\nd"), "\r\n");
+    assert.equal(detectEol("a\nb\r\nc"), "\n");
     assert.equal(detectEol(""), "\n");
 });

@@ -21,7 +21,17 @@ export function fnv(str) {
 export const split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
 
 export const splitLines = (s) => String(s ?? "").split(/\r?\n/);
-export const detectEol = (s) => (String(s ?? "").includes("\r\n") ? "\r\n" : "\n");
+export const detectEol = (s) => {
+    const text = String(s ?? "");
+    let crlf = 0, lf = 0;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === "\n") {
+            if (i > 0 && text[i - 1] === "\r") crlf++;
+            else lf++;
+        }
+    }
+    return crlf > lf ? "\r\n" : "\n";
+};
 
 export const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
