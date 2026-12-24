@@ -220,6 +220,36 @@ function detectOxlint() {
   return res.status === 0;
 }
 
+export function resolveExecutable(
+  cmd,
+  args,
+  {
+    platform = process.platform,
+    execPath = process.execPath,
+    env = process.env,
+    existsSync = fs.existsSync,
+  } = {},
+) {
+  if (cmd === "node") {
+    return { bin: execPath, args };
+  }
+  if (cmd === "npm") {
+    const npmExecPath = env.npm_execpath;
+    if (npmExecPath && /\.(?:js|cjs|mjs)$/i.test(npmExecPath) && existsSync(npmExecPath)) {
+      return { bin: execPath, args: [npmExecPath, ...args] };
+    }
+    if (platform === "win32") {
+      const bundledCli = path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+      if (existsSync(bundledCli)) {
+        return { bin: execPath, args: [bundledCli, ...args] };
+      }
+      return { bin: "cmd.exe", args: ["/d", "/s", "/c", "npm", ...args] };
+    }
+    return { bin: "npm", args };
+  }
+  return { bin: cmd, args };
+}
+
 export function planVerification({
   changedFiles = [],
   mode = "fast",
@@ -228,7 +258,7 @@ export function planVerification({
   hasWorktreeChanges = false,
   hasOxlint = false,
 }) {
-  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+  const npmCmd = "npm";
   const normalized = [...new Set(changedFiles.map(normalizeRelPath).filter(Boolean))].sort();
   const flags = {
     uiChanged: false,
@@ -353,13 +383,13 @@ export function collectGitChanges(root = DEFAULT_ROOT, baseOverride = null, { wo
         const rel = normalizeRelPath(line);
         if (rel) branchSet.add(rel);
       }
-    } else if (!status.hasChanges) {
+    } else if (baseOverride || !status.hasChanges) {
       throw new Error(`git diff ${base}...HEAD failed: ${(diffRes.stderr || diffRes.stdout).trim()}`);
     }
   }
 
   const changedFiles = [...new Set([...branchSet, ...worktreeSet])].sort();
-  let diffBase = `${base}...HEAD`;
+  let diffBase = "HEAD";
   if (branchDiffUsed && status.hasChanges) diffBase = `${base}...HEAD+worktree`;
   else if (branchDiffUsed) diffBase = `${base}...HEAD`;
   else if (status.hasChanges) diffBase = "HEAD+worktree";
@@ -378,21 +408,37 @@ function runCommandChronological(cmd, args, cwd, timeoutMs = 180000) {
   return new Promise((resolve) => {
     const chunks = [];
     let settled = false;
+    let killTimer = null;
     const finish = (exitCode) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
       resolve({ exitCode, output: Buffer.concat(chunks).toString("utf8") });
     };
 
-    const child = spawn(cmd, args, {
+    const { bin, args: resolvedArgs } = resolveExecutable(cmd, args);
+    const child = spawn(bin, resolvedArgs, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     const timer = setTimeout(() => {
       chunks.push(Buffer.from(`\nTimed out after ${timeoutMs / 1000}s\n`, "utf8"));
-      child.kill("SIGTERM");
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore kill failures on already-exited processes.
+      }
+      killTimer = setTimeout(() => {
+        if (settled) return;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore kill failures on already-exited processes.
+        }
+      }, 2000);
+      killTimer.unref();
       finish(124);
     }, timeoutMs);
     child.stdout.on("data", (buf) => chunks.push(buf));

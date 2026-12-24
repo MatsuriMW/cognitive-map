@@ -12,6 +12,7 @@ import {
   planVerification,
   pruneOldVerifyDirs,
   readArtifactBudget,
+  resolveExecutable,
 } from "../scripts/verify-loop.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -163,13 +164,56 @@ test("collectGitChanges unions branch diff and dirty worktree on feature branche
     const wtInfo = collectGitChanges(repo, null, { worktreeOnly: true });
     assert.equal(wtInfo.diffBase, "HEAD+worktree");
     assert.deepEqual(wtInfo.changedFiles, ["README.md"]);
+
+    assert.throws(
+      () => collectGitChanges(repo, "nonexistent-ref"),
+      /git diff nonexistent-ref\.\.\.HEAD failed/,
+    );
+
+    git("checkout", "--", "README.md");
+    git("checkout", "main");
+    const cleanDefault = collectGitChanges(repo, null);
+    assert.equal(cleanDefault.diffBase, "HEAD");
+    assert.deepEqual(cleanDefault.changedFiles, []);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
 
+test("resolveExecutable avoids raw npm.cmd spawn on Windows", () => {
+  const viaExecPath = resolveExecutable("npm", ["run", "lint"], {
+    platform: "win32",
+    execPath: "C:\\node\\node.exe",
+    env: { npm_execpath: "C:\\node\\npm-cli.js" },
+    existsSync: (p) => p === "C:\\node\\npm-cli.js",
+  });
+  assert.deepEqual(viaExecPath, { bin: "C:\\node\\node.exe", args: ["C:\\node\\npm-cli.js", "run", "lint"] });
+
+  const viaBundled = resolveExecutable("npm", ["test"], {
+    platform: "win32",
+    execPath: "C:\\node\\node.exe",
+    env: {},
+    existsSync: (p) => p.endsWith("npm-cli.js"),
+  });
+  assert.equal(viaBundled.bin, "C:\\node\\node.exe");
+  assert.ok(viaBundled.args[0].endsWith("npm-cli.js"));
+
+  const viaCmd = resolveExecutable("npm", ["run", "build"], {
+    platform: "win32",
+    execPath: "C:\\node\\node.exe",
+    env: {},
+    existsSync: () => false,
+  });
+  assert.deepEqual(viaCmd, { bin: "cmd.exe", args: ["/d", "/s", "/c", "npm", "run", "build"] });
+
+  const plan = planVerification({ changedFiles: ["README.md"], mode: "full" });
+  for (const step of plan.steps) {
+    assert.notEqual(step.cmd, "npm.cmd");
+  }
+});
+
 test("CI workflow npm run check commands stay in sync with verify-loop full mode", () => {
-  const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci.yml"), "utf8").replace(/\r\n/g, "\n");
   assert.match(ci, /run:\s*npm run check\b/);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
