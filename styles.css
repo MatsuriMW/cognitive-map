@@ -186,7 +186,8 @@
 .cw-view.cw-focus-mode .cw-walk:not(.is-focus), .cw-view.cw-focus-mode .cw-subjects,
 .cw-view.cw-focus-mode .cw-sync, .cw-view.cw-focus-mode .cw-streak,
 .cw-view.cw-focus-mode .cw-nav-row, .cw-view.cw-focus-mode .cw-pacing-hint,
-.cw-view.cw-focus-mode .cw-map-scope-bar, .cw-view.cw-focus-mode .cw-walk-counts { display: none; }
+.cw-view.cw-focus-mode .cw-map-scope-bar, .cw-view.cw-focus-mode .cw-scope-draft-hint,
+.cw-view.cw-focus-mode .cw-quick-review, .cw-view.cw-focus-mode .cw-walk-counts { display: none; }
 .cw-view.cw-focus-mode .cw-walk-bar { justify-content: flex-end; margin-bottom: 2px; }
 .cw-view.cw-focus-mode .cw-walk-sec > .cw-sec-h { border-bottom-color: transparent; }
 .cw-card.cw-walk.is-focus { transition: none; padding: 14px 16px; font-size: 1.08em; }
@@ -726,6 +727,26 @@
 .cw-nav-left .cw-mode-tabs { margin-left: 0; }
 .cw-nav-row .cw-range { margin-left: auto; border-left: 0; padding-left: 0; }
 .cw-walk-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; }
+.cw-quick-review { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0 0 6px; }
+.cw-view button.cw-quick-btn {
+  display: inline-flex; align-items: center; gap: 5px; font-size: .78em; padding: 2px 9px; height: auto;
+  border-radius: 999px; background: var(--cw-btn); box-shadow: 0 0 0 1px var(--cw-btn-ring); color: var(--cw-muted);
+  transition: background .15s ease, color .15s ease, transform .12s ease;
+}
+.cw-view button.cw-quick-btn:hover { background: var(--cw-btn-hover); color: var(--cw-ink); }
+.cw-view button.cw-quick-btn.is-active {
+  background: color-mix(in srgb, var(--cw-accent) 16%, var(--cw-btn));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cw-accent) 45%, var(--cw-btn-ring));
+  color: var(--cw-accent); font-weight: 550;
+}
+.cw-quick-n { font-size: .92em; opacity: .78; font-variant-numeric: tabular-nums; }
+.cw-view button.cw-scope-draft-hint {
+  display: block; width: 100%; text-align: left; font-size: .78em; padding: 2px 6px; margin: -4px 0 8px;
+  color: var(--cw-accent); opacity: .9;
+}
+.cw-audit-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.cw-view .cw-audit-row .cw-audit-pass { flex: 1 1 auto; justify-content: center; gap: 6px; font-weight: 550; }
+.cw-audit-empty .cw-actions { margin-top: 8px; }
 
 .cw-actions.cw-actions-stack { flex-direction: column; align-items: stretch; gap: 6px; margin-top: 7px; }
 .cw-ease-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }

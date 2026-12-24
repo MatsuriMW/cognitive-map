@@ -6,7 +6,8 @@ import { cardMd } from "../core/card-text.js";
 import { collapseCard, openAt, reducedMotion } from "./dom.js";
 import { mapInboxKey, mapTutorKey } from "../core/gamify.js";
 import { t } from "../i18n/i18n.js";
-import { itemSrcRef, itemUid } from "../core/item-ref.js";
+import { itemSrcRef } from "../core/item-ref.js";
+import { buildWalkPlan } from "../core/review-scope.js";
 import { renderZeroCardActions } from "./onboarding.js";
 import { shortErr } from "../core/utils.js";
 import { allCards } from "../host/pool.js";
@@ -167,7 +168,7 @@ export function handleViewKey(view, evt, ViewClass) {
         return;
     }
     let btn = null;
-    if (evt.key === " " || evt.key === "Enter") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3");
+    if (evt.key === " " || evt.key === "Enter") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3") || c.querySelector(".cw-audit-pass");
     else if (evt.key === "t" || evt.key === "T") btn = c.querySelector(".cw-tutor-btn");
     else if (evt.key === "s" || evt.key === "S") btn = c.querySelector(".cw-star-btn");
     else if (evt.key === "e" || evt.key === "E") btn = c.querySelector(".cw-edit-btn");
@@ -337,20 +338,7 @@ export function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since,
 }
 
 export function applyMapWalkPlan(order, { pinItem = null, scope = null, allItems = [] } = {}) {
-    let out = [...(order || [])];
-    if (scope?.keys?.size) {
-        const matched = out.filter(it => scope.keys.has(itemUid(it)));
-        out = matched.length ? matched : (allItems || []).filter(it => scope.keys.has(itemUid(it)));
-    }
-    if (scope?.orderedKeys?.length) {
-        const rank = new Map(scope.orderedKeys.map((k, i) => [k, i]));
-        out.sort((a, b) => (rank.get(itemUid(a)) ?? 1e9) - (rank.get(itemUid(b)) ?? 1e9));
-    }
-    if (pinItem) {
-        const pinUid = itemUid(pinItem);
-        out = [pinItem, ...out.filter(it => itemUid(it) !== pinUid)];
-    }
-    return out;
+    return buildWalkPlan({ order, allItems, scope, pinItem }).items;
 }
 
 export function renderWalkEmptyState(view, container, { held = false, lang = false, typeFilter = "", subj = "", days = 0 } = {}) {
@@ -373,14 +361,4 @@ export function renderWalkEmptyState(view, container, { held = false, lang = fal
     if (subj) addAct(t("emptyShowAllSubj"), () => { p.local.walkMode = "main"; p.saveLocal(); view.render(); });
     if (!acts.children.length) acts.remove();
     return box;
-}
-
-export function renderMapScopeBanner(view, container) {
-    const scope = view._mapScope;
-    if (!scope) return null;
-    const bar = container.createDiv({ cls: "cw-map-scope-bar" });
-    bar.createSpan({ text: t("mapScopeBanner", { label: scope.label || t("mapTitle"), n: scope.keys?.size || 0 }) });
-    const clear = bar.createEl("button", { cls: "cw-btn-quiet", text: t("mapScopeClear") });
-    clear.onclick = () => { view._mapScope = null; view.render(); };
-    return bar;
 }

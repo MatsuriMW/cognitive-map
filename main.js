@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var obsidian = __toESM(require("obsidian"), 1);
-var import_obsidian29 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 
 // src/core/constants.js
 var VIEW = "card-walk";
@@ -1288,7 +1288,30 @@ var EN = {
   toggleTheme: "Switch color theme",
   themeTip: "Theme: {name} — click to switch",
   themeChanged: "Theme switched: {name}",
-  mapThemeTip: "Switch Cognitive Map color theme"
+  mapThemeTip: "Switch Cognitive Map color theme",
+  cmdReviewToday: "Review cards created today",
+  cmdReviewWeek: "Review cards created this week",
+  auditScopeToday: "Today's new cards",
+  auditScopeWeek: "This week's new cards",
+  auditScope7d: "Last 7 days' new cards",
+  quickToday: "Today",
+  quickWeek: "This week",
+  quickTodayTip: "One-click audit of cards created today (includes inspect-only cards without changing FSRS)",
+  quickWeekTip: "One-click audit of cards created this week (Mon–today; includes inspect-only cards)",
+  auditBanner: "📅 {label} ({n})",
+  auditBannerSplit: "📅 {label} ({n} · {rev} to rate / {chk} inspect)",
+  auditExit: "Exit audit",
+  auditDraftHint: "{n} matching inbox drafts waiting for triage →",
+  auditDoneTitle: "{label} complete",
+  auditDoneHint: "Finished {n} cards (inspect-only passes kept FSRS intervals intact)",
+  auditReplay: "Review again",
+  auditEmptyToday: "No cards created today yet",
+  auditEmptyWeek: "No cards created this week (Mon–today) yet",
+  auditEmpty7d: "No cards created in the last 7 days",
+  auditTryWeek: "Review this week instead",
+  auditTry7d: "Review last 7 days instead",
+  auditPassBtn: "✓ Pass",
+  auditPassedStatus: "✓ Inspected (schedule unchanged)"
 };
 
 // src/i18n/i18n-zh.js
@@ -2151,7 +2174,30 @@ var ZH = {
   toggleTheme: "切换界面配色主题",
   themeTip: "当前主题：{name} · 点击切换配色",
   themeChanged: "已切换主题：{name}",
-  mapThemeTip: "切换认知地图配色主题"
+  mapThemeTip: "切换认知地图配色主题",
+  cmdReviewToday: "审阅今天制作的卡片",
+  cmdReviewWeek: "审阅本周制作的卡片",
+  auditScopeToday: "今日新卡审阅",
+  auditScopeWeek: "本周新卡审阅",
+  auditScope7d: "近 7 天新卡审阅",
+  quickToday: "今日新卡",
+  quickWeek: "本周新卡",
+  quickTodayTip: "一键审阅今天制作的卡片（含已答复查，不扰 FSRS 排程）",
+  quickWeekTip: "一键审阅本周（周一至今）制作的卡片（含已答复查，不扰 FSRS 排程）",
+  auditBanner: "📅 {label}（{n} 张）",
+  auditBannerSplit: "📅 {label}（{n} 张 · {rev} 待答 / {chk} 复查）",
+  auditExit: "退出审阅",
+  auditDraftHint: "另有 {n} 条同期候诊室草稿待分诊 →",
+  auditDoneTitle: "{label}已全部过完",
+  auditDoneHint: "本次共过完 {n} 张卡片（复查不扰乱 FSRS 间隔）",
+  auditReplay: "再过一遍",
+  auditEmptyToday: "今天还没有新制作的卡片",
+  auditEmptyWeek: "本周（周一至今）还没有新制作的卡片",
+  auditEmpty7d: "近 7 天还没有新制作的卡片",
+  auditTryWeek: "改看本周新卡",
+  auditTry7d: "改看近 7 天",
+  auditPassBtn: "✓ 过了",
+  auditPassedStatus: "✓ 已复查（未改动排程）"
 };
 
 // src/i18n/i18n.js
@@ -6339,6 +6385,26 @@ function isoDayFromMs(ms) {
     String(d.getDate()).padStart(2, "0")
   ].join("-");
 }
+function weekStartIso(todayBiz) {
+  if (!isIsoDay(todayBiz)) return "";
+  const [y, m, d] = todayBiz.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const delta = dow === 0 ? -6 : 1 - dow;
+  return shiftIsoDay(todayBiz, delta);
+}
+function createdWindowRange(preset, todayBiz) {
+  if (!isIsoDay(todayBiz)) return { preset: "all", startIso: "", endIso: "" };
+  if (preset === "today") return { preset: "today", startIso: todayBiz, endIso: todayBiz };
+  if (preset === "week") return { preset: "week", startIso: weekStartIso(todayBiz), endIso: todayBiz };
+  if (preset === "7d") return { preset: "7d", startIso: shiftIsoDay(todayBiz, -6), endIso: todayBiz };
+  if (preset === "30d") return { preset: "30d", startIso: shiftIsoDay(todayBiz, -29), endIso: todayBiz };
+  return { preset: "all", startIso: "", endIso: "" };
+}
+function matchCreatedWindow(bornDay, range) {
+  if (!range?.startIso) return true;
+  if (!isIsoDay(bornDay)) return false;
+  return bornDay >= range.startIso && (!range.endIso || bornDay <= range.endIso);
+}
 function resolveCardBornDay(item, {
   journalDay = "",
   firstSeenDay = "",
@@ -6353,6 +6419,125 @@ function resolveCardBornDay(item, {
     return candidates[0];
   }
   return item?.at > 0 ? dayOfMs(item.at) : "";
+}
+function createCreatedReviewScope(preset, todayBiz, label = "") {
+  return {
+    id: `created:${preset}`,
+    kind: "created",
+    preset,
+    range: createdWindowRange(preset, todayBiz),
+    label,
+    mode: "audit_all",
+    bypassGoal: true,
+    bypassFilters: true
+  };
+}
+function normalizeWalkScope(scope) {
+  if (!scope) return null;
+  const mode = scope.mode === "audit_all" ? "audit_all" : "strict_due";
+  return {
+    ...scope,
+    mode,
+    bypassGoal: Boolean(scope.bypassGoal ?? mode === "audit_all"),
+    bypassFilters: Boolean(scope.bypassFilters ?? scope.kind === "created")
+  };
+}
+function cmpAuditItem(a, b, bornMap) {
+  const ba = bornMap.get(a) || "", bb = bornMap.get(b) || "";
+  if (ba !== bb) return bb.localeCompare(ba);
+  const pa = a?.file?.path || "", pb = b?.file?.path || "";
+  if (pa !== pb) return pa.localeCompare(pb);
+  return (a?.line ?? 0) - (b?.line ?? 0);
+}
+function buildWalkPlan({
+  order = [],
+  allItems = [],
+  scope = null,
+  pinItem = null,
+  openSet = null,
+  dueSet = null,
+  noteKeyOf = null,
+  bornDayOf = null,
+  excludeUids = null
+} = {}) {
+  const normScope = normalizeWalkScope(scope);
+  const isReviewable = (it) => {
+    if (!openSet || !noteKeyOf) return true;
+    const k = noteKeyOf(it);
+    return !k || openSet.has(k);
+  };
+  const isDue = (it) => {
+    if (!dueSet || !noteKeyOf) return false;
+    const k = noteKeyOf(it);
+    return !!(k && dueSet.has(k));
+  };
+  const matchesScope = (it) => {
+    if (!normScope) return true;
+    if (normScope.kind === "created" && normScope.range) {
+      return bornDayOf ? matchCreatedWindow(bornDayOf(it), normScope.range) : false;
+    }
+    if (normScope.keys?.size) return normScope.keys.has(itemUid(it));
+    return true;
+  };
+  const sortByOrderedKeys = (list) => {
+    if (!normScope?.orderedKeys?.length) return list;
+    const rank = new Map(normScope.orderedKeys.map((k, i) => [k, i]));
+    return list.sort((a, b) => (rank.get(itemUid(a)) ?? 1e9) - (rank.get(itemUid(b)) ?? 1e9));
+  };
+  let out;
+  if (normScope?.mode === "audit_all") {
+    const seen = /* @__PURE__ */ new Set();
+    const pool = [];
+    for (const it of allItems || []) {
+      const uid = itemUid(it);
+      if (!uid || seen.has(uid) || excludeUids?.has(uid)) continue;
+      if (!matchesScope(it)) continue;
+      seen.add(uid);
+      pool.push(it);
+    }
+    if (normScope.orderedKeys?.length) {
+      out = sortByOrderedKeys(pool);
+    } else {
+      const bornMap = new Map(pool.map((it) => [it, bornDayOf ? bornDayOf(it) : ""]));
+      const dueItems = [], openNewItems = [], inspectOnlyItems = [];
+      for (const it of pool) {
+        if (isDue(it)) dueItems.push(it);
+        else if (isReviewable(it)) openNewItems.push(it);
+        else inspectOnlyItems.push(it);
+      }
+      const cmp = (a, b) => cmpAuditItem(a, b, bornMap);
+      dueItems.sort(cmp);
+      openNewItems.sort(cmp);
+      inspectOnlyItems.sort(cmp);
+      out = [...dueItems, ...openNewItems, ...inspectOnlyItems];
+    }
+  } else if (normScope) {
+    const matched = (order || []).filter(matchesScope);
+    out = matched.length ? matched : (allItems || []).filter(matchesScope);
+    out = sortByOrderedKeys(out);
+  } else {
+    out = [...order || []];
+  }
+  if (pinItem) {
+    const pinUid = itemUid(pinItem);
+    out = [pinItem, ...out.filter((it) => itemUid(it) !== pinUid)];
+  }
+  const reviewableUids = /* @__PURE__ */ new Set();
+  const inspectOnlyUids = /* @__PURE__ */ new Set();
+  for (const it of out) {
+    const uid = itemUid(it);
+    if (!uid) continue;
+    if (isReviewable(it)) reviewableUids.add(uid);
+    else inspectOnlyUids.add(uid);
+  }
+  return {
+    items: out,
+    reviewableUids,
+    inspectOnlyUids,
+    totalCount: out.length,
+    reviewableCount: reviewableUids.size,
+    inspectOnlyCount: inspectOnlyUids.size
+  };
 }
 
 // src/host/card-ledger.js
@@ -13280,7 +13465,7 @@ function handleViewKey(view, evt, ViewClass) {
     return;
   }
   let btn = null;
-  if (evt.key === " " || evt.key === "Enter") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3");
+  if (evt.key === " " || evt.key === "Enter") btn = c.querySelector(".cw-reveal") || c.querySelector(".cw-ease.is-3") || c.querySelector(".cw-audit-pass");
   else if (evt.key === "t" || evt.key === "T") btn = c.querySelector(".cw-tutor-btn");
   else if (evt.key === "s" || evt.key === "S") btn = c.querySelector(".cw-star-btn");
   else if (evt.key === "e" || evt.key === "E") btn = c.querySelector(".cw-edit-btn");
@@ -13457,22 +13642,6 @@ function renderTypeChips(view, sec, { typeRules, typeFilter, pool, since, subj, 
     view.render();
   });
 }
-function applyMapWalkPlan(order, { pinItem = null, scope = null, allItems = [] } = {}) {
-  let out = [...order || []];
-  if (scope?.keys?.size) {
-    const matched = out.filter((it) => scope.keys.has(itemUid(it)));
-    out = matched.length ? matched : (allItems || []).filter((it) => scope.keys.has(itemUid(it)));
-  }
-  if (scope?.orderedKeys?.length) {
-    const rank = new Map(scope.orderedKeys.map((k, i) => [k, i]));
-    out.sort((a, b) => (rank.get(itemUid(a)) ?? 1e9) - (rank.get(itemUid(b)) ?? 1e9));
-  }
-  if (pinItem) {
-    const pinUid = itemUid(pinItem);
-    out = [pinItem, ...out.filter((it) => itemUid(it) !== pinUid)];
-  }
-  return out;
-}
 function renderWalkEmptyState(view, container, { held = false, lang: lang2 = false, typeFilter = "", subj = "", days = 0 } = {}) {
   const p = view.plugin;
   const box = container.createDiv({ cls: "cw-card cw-empty-state" });
@@ -13508,18 +13677,6 @@ function renderWalkEmptyState(view, container, { held = false, lang: lang2 = fal
   });
   if (!acts.children.length) acts.remove();
   return box;
-}
-function renderMapScopeBanner(view, container) {
-  const scope = view._mapScope;
-  if (!scope) return null;
-  const bar = container.createDiv({ cls: "cw-map-scope-bar" });
-  bar.createSpan({ text: t("mapScopeBanner", { label: scope.label || t("mapTitle"), n: scope.keys?.size || 0 }) });
-  const clear = bar.createEl("button", { cls: "cw-btn-quiet", text: t("mapScopeClear") });
-  clear.onclick = () => {
-    view._mapScope = null;
-    view.render();
-  };
-  return bar;
 }
 
 // src/ui/pool-map-time-ui.js
@@ -16224,7 +16381,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
 };
 
 // src/ui/view.js
-var import_obsidian26 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 
 // src/ui/focus.js
 var import_obsidian17 = require("obsidian");
@@ -19049,8 +19206,268 @@ function showWalkCardMenu(view, evt, it, st, onUncard, cardEl, opts = {}) {
   menu.showAtMouseEvent(evt);
 }
 
-// src/ui/view-header.js
+// src/ui/walk-session.js
 var import_obsidian24 = require("obsidian");
+function scopeLabelForPreset(preset) {
+  if (preset === "today") return t("auditScopeToday");
+  if (preset === "week") return t("auditScopeWeek");
+  return t("auditScope7d");
+}
+function clearTransientViewTargets(vw) {
+  vw._mapScope = null;
+  vw._scopePassed = null;
+  vw._pinItem = null;
+  vw._openScenarioUid = null;
+  vw._openProbeUid = null;
+  vw._redTeamUid = null;
+  vw._redTeamItems = null;
+  vw._redTeamMode = null;
+}
+async function openWalkSession(plugin, intent = {}) {
+  const {
+    preset = "",
+    item = null,
+    scope = null,
+    inboxDraft = null,
+    openScenario = false,
+    openProbe = false,
+    mergeCards = null,
+    mergeRetireTag = "merged",
+    redTeamItems = null,
+    redTeamMode = "redteam"
+  } = intent || {};
+  const ws = plugin.app.workspace;
+  const todayBiz = plugin.tracker.businessDay();
+  const resolvedScope = preset === "today" || preset === "week" || preset === "7d" ? createCreatedReviewScope(preset, todayBiz, scopeLabelForPreset(preset)) : scope ? normalizeWalkScope(scope) : null;
+  if (inboxDraft || mergeCards?.length) {
+    plugin.local.walkMode = "inbox";
+    plugin.saveLocal();
+  } else if (item) {
+    const wantLang = !!item.lang;
+    if (wantLang && plugin.poolService.langOn()) plugin.local.walkMode = "lang";
+    else if (plugin.local.walkMode === "inbox" || plugin.local.walkMode === "tutor" || plugin.local.walkMode === "lang" !== wantLang) {
+      plugin.local.walkMode = "main";
+    }
+    plugin.saveLocal();
+  } else if (resolvedScope?.bypassFilters && plugin.local.walkMode !== "main") {
+    plugin.local.walkMode = "main";
+    plugin.saveLocal();
+  } else if (resolvedScope && (plugin.local.walkMode === "inbox" || plugin.local.walkMode === "tutor")) {
+    plugin.local.walkMode = "main";
+    plugin.saveLocal();
+  }
+  plugin.pruneDuplicateViews?.();
+  let leaf = plugin.pickViewLeaf?.(ws.getLeavesOfType(VIEW)) || ws.getLeavesOfType(VIEW)[0];
+  if (!leaf) {
+    leaf = plugin.mobile ? ws.getLeaf("tab") : ws.getRightLeaf(false);
+    plugin._skipNextViewOpenRender = true;
+    try {
+      await leaf.setViewState({ type: VIEW, active: true });
+    } finally {
+      plugin._skipNextViewOpenRender = false;
+    }
+  } else await leaf.loadIfDeferred?.();
+  const vw = leaf.view;
+  if (vw?.getViewType?.() === VIEW) {
+    clearTransientViewTargets(vw);
+    if (mergeCards?.length) {
+      vw._mergeCards = mergeCards.slice(0, MERGE_BASKET_MAX);
+      vw._mergeMode = true;
+      vw._mergeRetireTag = mergeRetireTag || "merged";
+      vw._mergeRetireDefault = mergeRetireTag === "crystallized";
+      vw._mergePreview = "";
+    } else if (inboxDraft) {
+      vw._focusDraftUid = itemUid(inboxDraft);
+    } else {
+      vw._mapScope = resolvedScope;
+      vw._scopePassed = resolvedScope?.mode === "audit_all" ? /* @__PURE__ */ new Set() : null;
+      vw._pinItem = item || null;
+      vw._openScenarioUid = openScenario && item ? itemUid(item) : null;
+      vw._openProbeUid = openProbe && item ? itemUid(item) : null;
+      vw._redTeamUid = redTeamItems?.length >= 2 && item ? itemUid(item) : null;
+      vw._redTeamItems = redTeamItems?.length >= 2 ? redTeamItems : null;
+      vw._redTeamMode = redTeamItems?.length >= 2 ? redTeamMode : null;
+    }
+    const done = plugin.tracker.goalDone(), wantTarget = vw.target > 0 ? vw.target : plugin.tracker.goalTarget();
+    if (!inboxDraft && !mergeCards?.length && !resolvedScope?.bypassGoal && done >= wantTarget) {
+      vw.target = done + Math.max(1, resolvedScope ? Math.min(10, resolvedScope.keys?.size || 1) : 1);
+      vw.targetDay = todayBiz;
+    }
+    vw.wrappedUp = false;
+    await vw.render();
+  }
+  ws.revealLeaf(leaf);
+  ws.setActiveLeaf(leaf, { focus: true });
+}
+function renderQuickReviewBar(view, container, { pool, todayBiz } = {}) {
+  const p = view.plugin;
+  const todayRange = createdWindowRange("today", todayBiz);
+  const weekRange = createdWindowRange("week", todayBiz);
+  let todayCount = 0, weekCount = 0;
+  for (const it of allCards(pool)) {
+    const born = p.scheduler.bornDayOf ? p.scheduler.bornDayOf(it) : "";
+    if (matchCreatedWindow(born, todayRange)) todayCount++;
+    if (matchCreatedWindow(born, weekRange)) weekCount++;
+  }
+  const bar = container.createDiv({ cls: "cw-quick-review" });
+  const activePreset = view._mapScope?.kind === "created" ? view._mapScope.preset : "";
+  const addBtn = (preset, labelKey, tipKey, count) => {
+    const active = activePreset === preset;
+    const b = bar.createEl("button", {
+      cls: "cw-quick-btn" + (active ? " is-active" : ""),
+      attr: { "aria-label": t(tipKey), "aria-pressed": String(active) }
+    });
+    b.createSpan({ text: t(labelKey) });
+    b.createSpan({ cls: "cw-quick-n", text: String(count) });
+    b.onclick = () => {
+      if (active) view.clearScope?.();
+      else openWalkSession(p, { preset });
+    };
+  };
+  addBtn("today", "quickToday", "quickTodayTip", todayCount);
+  addBtn("week", "quickWeek", "quickWeekTip", weekCount);
+  return bar;
+}
+function renderScopeBanner(view, container, { plan = null, pool = null, todayBiz = "" } = {}) {
+  const scope = view._mapScope;
+  if (!scope) return null;
+  const p = view.plugin;
+  const wrap = container.createDiv({ cls: "cw-map-scope-bar" });
+  let text;
+  if (scope.mode === "audit_all" && plan) {
+    text = plan.reviewableCount > 0 && plan.inspectOnlyCount > 0 ? t("auditBannerSplit", { label: scope.label, n: plan.totalCount, rev: plan.reviewableCount, chk: plan.inspectOnlyCount }) : t("auditBanner", { label: scope.label, n: plan.totalCount });
+  } else {
+    text = t("mapScopeBanner", { label: scope.label || t("mapTitle"), n: plan?.totalCount ?? scope.keys?.size ?? 0 });
+  }
+  wrap.createSpan({ text });
+  const clear = wrap.createEl("button", {
+    cls: "cw-btn-quiet",
+    text: t(scope.mode === "audit_all" ? "auditExit" : "mapScopeClear")
+  });
+  clear.onclick = () => {
+    if (view.clearScope) view.clearScope();
+    else {
+      view._mapScope = null;
+      view._scopePassed = null;
+      view.render();
+    }
+  };
+  if (scope.kind === "created" && scope.range && getInboxDir(p) && pool?.inbox?.length) {
+    const draftCount = partitionInboxDrafts(pool.inbox, todayBiz).ready.filter((d) => matchCreatedWindow(d.dateIso, scope.range)).length;
+    if (draftCount > 0) {
+      const hint = container.createEl("button", {
+        cls: "cw-scope-draft-hint cw-btn-quiet",
+        text: t("auditDraftHint", { n: draftCount })
+      });
+      hint.onclick = () => {
+        view._mapScope = null;
+        view._scopePassed = null;
+        p.local.walkMode = "inbox";
+        p.saveLocal();
+        view.render();
+      };
+    }
+  }
+  return wrap;
+}
+function renderAuditEmptyState(view, container, scope, { completed = false, passedCount = 0 } = {}) {
+  const p = view.plugin;
+  const box = container.createDiv({ cls: "cw-card cw-empty-state cw-audit-empty" });
+  if (completed || passedCount > 0) {
+    box.createDiv({ cls: "cw-text", text: t("auditDoneTitle", { label: scope?.label || "" }) });
+    box.createDiv({ cls: "cw-hint", text: t("auditDoneHint", { n: passedCount }) });
+    const acts2 = box.createDiv({ cls: "cw-actions" });
+    const replay = acts2.createEl("button", { text: t("auditReplay"), cls: "mod-cta" });
+    replay.onclick = () => {
+      view._scopePassed = /* @__PURE__ */ new Set();
+      view.render();
+    };
+    acts2.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
+    return box;
+  }
+  const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : "auditEmpty7d";
+  box.createDiv({ cls: "cw-text", text: t(msgKey) });
+  const acts = box.createDiv({ cls: "cw-actions" });
+  if (scope?.preset === "today") {
+    acts.createEl("button", { text: t("auditTryWeek"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "week" });
+  } else if (scope?.preset === "week") {
+    acts.createEl("button", { text: t("auditTry7d"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "7d" });
+  }
+  acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
+  return box;
+}
+function renderAuditPassActions(view, row, statusEl, st, cardEl) {
+  const p = view.plugin;
+  const auditRow = row.createDiv({ cls: "cw-audit-row" });
+  const passBtn = auditRow.createEl("button", { cls: "cw-audit-pass mod-cta" });
+  passBtn.createSpan({ text: t("auditPassBtn") });
+  if (!p.mobile) passBtn.createEl("kbd", { cls: "cw-kbd", text: "␣" });
+  passBtn.onclick = (evt) => {
+    evt.stopPropagation();
+    st.audited = true;
+    const uid = itemUid(st.it);
+    if (uid) (view._scopePassed || (view._scopePassed = /* @__PURE__ */ new Set())).add(uid);
+    row.empty();
+    if (statusEl) {
+      statusEl.removeClass("is-off");
+      statusEl.addClass("is-done");
+      statusEl.setText(t("auditPassedStatus"));
+    }
+    st.done?.();
+  };
+  if (p.scheduler.isLocal() && st.card && st.card.queue >= 1) {
+    const nudgeBtn = auditRow.createEl("button", { cls: "cw-audit-nudge", text: t("nudgeDueBtn") });
+    nudgeBtn.onclick = async (evt) => {
+      evt.stopPropagation();
+      nudgeBtn.disabled = true;
+      try {
+        const res = await p.scheduler.nudgeNoteDue(st.it);
+        if (!res?.ok) {
+          new import_obsidian24.Notice(t("nudgeAlreadyDue"));
+          return;
+        }
+        commitWithUndo(p, {
+          msg: t("nudgedDueMsg"),
+          undo: res.undo,
+          onUndo: () => cardEl.cwState?.refill?.()
+        });
+        await cardEl.cwState?.refill?.();
+      } finally {
+        if (nudgeBtn.isConnected) nudgeBtn.disabled = false;
+      }
+    };
+  }
+  return auditRow;
+}
+function applyWalkSessionScope(view, container, { order, pool, notes, todayBiz }) {
+  const p = view.plugin;
+  let plan = null;
+  if (view._mapScope || view._pinItem) {
+    plan = buildWalkPlan({
+      order,
+      allItems: allCards(pool),
+      scope: view._mapScope,
+      pinItem: view._pinItem,
+      openSet: notes?.open || null,
+      dueSet: notes?.due || null,
+      noteKeyOf: (it) => p.scheduler.noteKey(it),
+      bornDayOf: (it) => p.scheduler.bornDayOf?.(it) || "",
+      excludeUids: view.isAuditScope?.() ? view._scopePassed : null
+    });
+    order.splice(0, order.length, ...plan.items);
+    view._pinItem = null;
+  }
+  if (view._mapScope) renderScopeBanner(view, container, { plan, pool, todayBiz });
+  if (!order.length && view._mapScope?.kind === "created") {
+    const passed = view._scopePassed?.size || 0;
+    renderAuditEmptyState(view, container, view._mapScope, { completed: passed > 0, passedCount: passed });
+    return { handledEmpty: true, plan };
+  }
+  return { handledEmpty: false, plan };
+}
+
+// src/ui/view-header.js
+var import_obsidian25 = require("obsidian");
 function syncThemeButton(view) {
   const btn = view?.themeBtn;
   if (!btn) return;
@@ -19064,7 +19481,7 @@ function syncSoundButton(view) {
   if (!btn) return;
   const on = isSoundEnabled(view.plugin?.settings);
   const vol = normalizeVolume(view.plugin?.settings?.fxVolume);
-  (0, import_obsidian24.setIcon)(btn, on ? "volume-2" : "volume-x");
+  (0, import_obsidian25.setIcon)(btn, on ? "volume-2" : "volume-x");
   btn.toggleClass("is-muted", !on);
   btn.setAttr("aria-pressed", String(!on));
   btn.setAttr("aria-label", on ? t("soundTipOn", { v: vol }) : t("soundTipOff"));
@@ -19096,7 +19513,7 @@ function renderViewHeader(view, topEl, today) {
   const btns = head.createSpan({ cls: "cw-head-btns" });
   view.backEls = [];
   const map = btns.createEl("button", { cls: "cw-open-map", attr: { "aria-label": t("mapOpen") } });
-  (0, import_obsidian24.setIcon)(map, "map");
+  (0, import_obsidian25.setIcon)(map, "map");
   map.onclick = () => p.openMap();
   view.backBtn = btns.createEl("button", { text: "↶", attr: { "aria-label": t("backTip") } });
   view.backBtn.onclick = () => view.activeMode === "inbox" || view.activeMode === "tutor" ? triggerLastUndo("triage") : view.back();
@@ -19122,7 +19539,7 @@ function renderViewHeader(view, topEl, today) {
   });
   syncSoundButton(view);
   view.themeBtn = btns.createEl("button", { cls: "cw-theme-btn" });
-  (0, import_obsidian24.setIcon)(view.themeBtn, "palette");
+  (0, import_obsidian25.setIcon)(view.themeBtn, "palette");
   view.themeBtn.onclick = () => p.toggleUiTheme?.({ notice: false });
   syncThemeButton(view);
   view.playBtn = p.settings.gamifyEnabled ? btns.createEl("button", { text: "✦", cls: "cw-play-btn" }) : null;
@@ -19134,7 +19551,7 @@ function renderViewHeader(view, topEl, today) {
     cls: "cw-guide-btn" + (view.guideOpen ? " is-active" : ""),
     attr: { "aria-label": t("walkGuideTip"), "aria-pressed": String(!!view.guideOpen) }
   });
-  (0, import_obsidian24.setIcon)(view.guideBtn, "help-circle");
+  (0, import_obsidian25.setIcon)(view.guideBtn, "help-circle");
   view.guideBtn.onclick = () => toggleWalkGuide(view);
   view.guideHost = topEl.createDiv({ cls: "cw-walk-guide-host" });
   view.guideHost.hidden = !view.guideOpen;
@@ -19142,7 +19559,7 @@ function renderViewHeader(view, topEl, today) {
 }
 
 // src/ui/walk-card.js
-var import_obsidian25 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 
 // src/ui/interlude.js
 var IMG_EXTS = /* @__PURE__ */ new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"]);
@@ -19469,7 +19886,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       const L = (await view.app.vault.cachedRead(it.file)).split("\n"), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
       if (disposed || seq !== st.paintSeq || !body.isConnected) return;
       if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) {
-        new import_obsidian25.Notice(t("ctxStale"));
+        new import_obsidian26.Notice(t("ctxStale"));
         st.level = null;
         crumbs();
       } else out = ctxMd(L, x.line, end, it, !st.revealed && it.kind === "card" ? lines[0] + (lines.length > 1 ? "\n	- …" : "") : m);
@@ -19477,9 +19894,9 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     if (disposed || seq !== st.paintSeq || !body.isConnected) return;
     hasPainted = true;
     disposePaintOwner();
-    paintOwner = (view.renderOwner || view).addChild?.(new import_obsidian25.Component()) || view;
+    paintOwner = (view.renderOwner || view).addChild?.(new import_obsidian26.Component()) || view;
     body.empty();
-    await import_obsidian25.MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
+    await import_obsidian26.MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
     if (disposed || seq !== st.paintSeq || out === m) return;
     const tw = (body.ownerDocument || document).createTreeWalker(body, NodeFilter.SHOW_TEXT);
     let n;
@@ -19497,7 +19914,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       const tx = plain(x.text), a = bc.createSpan({ cls: "cw-crumb", text: tx.length > 40 ? tx.slice(0, 39) + "…" : tx, attr: { "aria-label": (tx.length > 40 ? tx + "\n" : "") + t("crumbTip") } });
       a.onclick = (evt) => {
         evt.stopPropagation();
-        if (import_obsidian25.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
+        if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
         else {
           st.level = i;
           p.recordDayPlay((dp) => recordDayCount(dp, "ctxExpanded", 1));
@@ -19559,7 +19976,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     makeMoreBtn(fBtns, null, { onHelped: refreshHelped, helpedBadge });
     c.addEventListener("mousedown", () => view.select(c));
     c.onclick = (evt) => {
-      if (import_obsidian25.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
+      if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
     };
     c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, null, c, { onHelped: refreshHelped, helpedBadge }));
     return c;
@@ -19567,7 +19984,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   const retireCard = async (mode = "uncard") => {
     const res = await p.poolService.uncard(it);
     if (!res.ok) {
-      new import_obsidian25.Notice(t(res.reason));
+      new import_obsidian26.Notice(t(res.reason));
       return;
     }
     const ret = mode === "obsolete" ? await logRetiredCard(p, it, { tag: "obsolete" }) : null;
@@ -19633,7 +20050,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       setTimeout(() => st.done?.(), 650);
     } catch (e) {
       row.querySelectorAll("button").forEach((x) => x.disabled = false);
-      new import_obsidian25.Notice(t("notRecorded", { e: e.message || e }));
+      new import_obsidian26.Notice(t("notRecorded", { e: e.message || e }));
     }
   };
   const syncScenarioBtn = () => {
@@ -19654,6 +20071,8 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     if (st.reviewable) {
       const easeRow = row.createDiv({ cls: "cw-ease-row" + (p.settings.simpleRating ? " is-simple" : "") });
       answerButtons(view, easeRow, statusEl, st, c);
+    } else if (view.isAuditScope?.() && (st.inspected || !p.scheduler.enabled)) {
+      renderAuditPassActions(view, row, statusEl, st, c);
     }
     const tools = row.createDiv({ cls: "cw-card-tools" });
     if (p.isPlayMode() && canBurnCard({
@@ -19685,7 +20104,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     paint();
     playSoundCue(p, "reveal");
     p.tracker.spend(st);
-    if (!p.scheduler.enabled || st.inspected && !st.reviewable) p.tracker.tick(st, "look");
+    if ((!p.scheduler.enabled || st.inspected && !st.reviewable) && !(view.isAuditScope?.() && !st.reviewable)) p.tracker.tick(st, "look");
     syncButtons();
     if (view.selected === c) p.emitMap?.({ type: "select", it, st, flow: view.flow, reason: "reveal" });
     if (p.isPlayMode() && p.settings.fxAnim) FX.cardReveal(c, body, row);
@@ -19769,7 +20188,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   attachFocusSwipe(view, c, st);
   c.addEventListener("mousedown", () => view.select(c));
   c.onclick = (evt) => {
-    if (import_obsidian25.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
+    if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
   };
   c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, doUncard2, c, { onRetireObsolete: doRetireObsolete, onHelped: refreshHelped, helpedBadge }));
   return c;
@@ -19892,14 +20311,14 @@ function answerButtons(view, row, el, st, cardEl) {
           cardEl.setCssStyles({ transform: "", opacity: "", transition: "" });
         }
         row.querySelectorAll("button").forEach((x) => x.disabled = false);
-        new import_obsidian25.Notice(t("notRecorded", { e: e.message || e }));
+        new import_obsidian26.Notice(t("notRecorded", { e: e.message || e }));
       }
     };
   }
 }
 
 // src/ui/view.js
-var CardView = class _CardView extends import_obsidian26.ItemView {
+var CardView = class _CardView extends import_obsidian27.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -19934,7 +20353,7 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
   }
   resetRenderOwner() {
     if (this.renderOwner) this.removeChild?.(this.renderOwner);
-    this.renderOwner = this.addChild?.(new import_obsidian26.Component()) || null;
+    this.renderOwner = this.addChild?.(new import_obsidian27.Component()) || null;
   }
   async onClose() {
     this.focus.dispose();
@@ -19951,7 +20370,7 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
     const doc = this.contentEl.ownerDocument || document;
     this.registerDomEvent(doc, "keydown", (evt) => this.onKey(evt));
     this.registerDomEvent(doc, "keydown", (evt) => this.focus.onEscape(evt, _CardView), true);
-    this.scope = new import_obsidian26.Scope(this.app.scope);
+    this.scope = new import_obsidian27.Scope(this.app.scope);
     registerUndoHotkey(this);
     this.register(() => this.focus.dispose());
     this.register(() => {
@@ -20236,8 +20655,21 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
       }
     });
   }
+  isAuditScope() {
+    return this._mapScope?.mode === "audit_all";
+  }
+  clearScope() {
+    this._mapScope = null;
+    this._scopePassed = null;
+    this.render();
+  }
   walkFinished(box) {
     box.querySelector(".cw-walk-keys")?.remove();
+    if (this.isAuditScope()) {
+      renderAuditEmptyState(this, box, this._mapScope, { completed: true, passedCount: this._scopePassed?.size || 0 });
+      this.updateLeft();
+      return;
+    }
     this.finishBox = box.createDiv({ cls: "cw-finish" });
     this.paintFinish();
     this.updateLeft();
@@ -20260,9 +20692,10 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
     const subj = mode.startsWith("s:") ? mode.slice(2) : null;
     const range = WALK_RANGES.some((r) => r[0] === p.local.walkRange) ? p.local.walkRange : "all";
     const days = WALK_RANGES.find((r) => r[0] === range)[2];
-    const since = days ? (0, import_obsidian26.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
+    const since = days ? (0, import_obsidian27.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
     const pool = await p.poolService.walk();
     if (stale()) return;
+    p.scheduler.syncFirstSeen?.(pool);
     const todayBiz = p.tracker.businessDay(), s = el.createDiv({ cls: "cw-sec cw-walk-sec" });
     const nav = s.createDiv({ cls: "cw-sec-h cw-nav-row" }), title = nav.createSpan({ cls: "cw-nav-left" });
     if (!hasLang && !inboxOn) title.setText(t("walk"));
@@ -20319,9 +20752,10 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
         this.render();
       } else this.doWrapUp();
     };
-    if (p.scheduler.enabled && !lang2) renderPacingSlot(this, s, pool, stale);
-    if (subs.length && (mode === "main" || subj)) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
-    if (!lang2) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
+    renderQuickReviewBar(this, s, { pool, todayBiz });
+    if (p.scheduler.enabled && !lang2 && !this._mapScope?.bypassFilters) renderPacingSlot(this, s, pool, stale);
+    if (subs.length && (mode === "main" || subj) && !this._mapScope?.bypassFilters) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
+    if (!lang2 && !this._mapScope?.bypassFilters) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
     const order = [...due], taken = new Set(due);
     const lists = weightedShuffle(Object.keys(src), rand, () => 1).map((k) => shuffle(src[k], rand).filter((x) => !taken.has(x)));
     for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) order.push(l[i]);
@@ -20351,11 +20785,7 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
       const can = (it) => notes.open.has(p.scheduler.noteKey(it));
       order.splice(0, order.length, ...order.filter(can), ...order.filter((it) => !can(it)));
     }
-    if (this._mapScope || this._pinItem) {
-      order.splice(0, order.length, ...applyMapWalkPlan(order, { pinItem: this._pinItem, scope: this._mapScope, allItems: allCards(pool) }));
-      this._pinItem = null;
-    }
-    if (this._mapScope) renderMapScopeBanner(this, s);
+    if (applyWalkSessionScope(this, s, { order, pool, notes, todayBiz }).handledEmpty) return;
     if (!order.length) {
       const held = allCards(pool).some(inScope);
       renderWalkEmptyState(this, s, { held, lang: lang2, typeFilter, subj, days });
@@ -20367,14 +20797,17 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
       this.wrappedUp = false;
       this.targetDay = today;
     }
-    const wantTarget = this.target > 0 ? this.target : p.tracker.goalTarget();
-    const left = Math.max(0, wantTarget - p.tracker.goalDone());
-    if (!left) {
-      this.walkQueue = [];
-      this.walkFinished(s);
-      return;
+    let batch = order;
+    if (!this._mapScope?.bypassGoal) {
+      const wantTarget = this.target > 0 ? this.target : p.tracker.goalTarget();
+      const left = Math.max(0, wantTarget - p.tracker.goalDone());
+      if (!left) {
+        this.walkQueue = [];
+        this.walkFinished(s);
+        return;
+      }
+      batch = order.slice(0, left);
     }
-    const batch = order.slice(0, left);
     this.walkQueue = batch.slice(n);
     for (const it of batch.slice(0, n)) this.walkCard(s, it);
     if (!p.mobile) s.createDiv({ cls: "cw-hint cw-walk-keys", text: t("walkKeysHint") });
@@ -20383,6 +20816,10 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
   dismissWalk(c, { skipFlipOut = false } = {}) {
     if (!c.matches(LIVE_SEL)) return;
     const st = c.cwState?.st;
+    if (this.isAuditScope() && (st?.answered || st?.audited) && st?.it) {
+      const uid = itemUid(st.it);
+      if (uid) (this._scopePassed || (this._scopePassed = /* @__PURE__ */ new Set())).add(uid);
+    }
     if (st?.answered) {
       this.dropBack();
       (this.history || (this.history = [])).push({ it: st.it, ease: st.ease, label: st.label, undoEntry: st.undoEntry || null });
@@ -20431,7 +20868,7 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
     if (!c?.isConnected) {
       const h = this.history || [];
       if (depth > h.length || !box?.isConnected) {
-        new import_obsidian26.Notice(t("noPrev"));
+        new import_obsidian27.Notice(t("noPrev"));
         return;
       }
       c = this.walkCard(box, h[h.length - depth], depth);
@@ -20477,15 +20914,15 @@ var CardView = class _CardView extends import_obsidian26.ItemView {
 };
 
 // src/ui/settings.js
-var import_obsidian28 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/ui/settings-sections.js
-var import_obsidian27 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 function renderCoreSection(ctx) {
   const { p, s, group: group2, text, num, tog, area, save, redisplay, fillSubjBoostRef } = ctx;
   const isAnki = s.schedulerMode === "anki";
   const gCore = group2("core", t("sGrpCore"), true);
-  new import_obsidian27.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
+  new import_obsidian28.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
     dd.addOption("local", t("sSchedLocal")).addOption("anki", t("sSchedAnki")).setValue(isAnki ? "anki" : "local").onChange(async (v) => {
       await p.setSchedulerMode(v);
       redisplay();
@@ -20493,7 +20930,7 @@ function renderCoreSection(ctx) {
   });
   num(gCore, t("sGoal"), "", "reviewGoal");
   num(gCore, t("sCount"), "", "reviewCount");
-  new import_obsidian27.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
+  new import_obsidian28.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
     s.simpleRating = v;
     await save();
     p.notify("settings", { renderViews: true });
@@ -20505,19 +20942,19 @@ function renderCoreSection(ctx) {
   const subjDesc = getSemanticEmbedder(p) ? `${t("sSubjectsD")} ${t("sSubjectsSemanticD")}` : t("sSubjectsD");
   const subjArea = area(gCore, t("sSubjects"), subjDesc, "subjects", 6);
   subjArea.inputEl.addEventListener("blur", () => fillSubjBoostRef.fn());
-  new import_obsidian27.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
+  new import_obsidian28.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
     b.setDisabled(true);
     try {
       const lines = await p.subjects.suggest();
       if (!lines.length) {
-        new import_obsidian27.Notice(t("suggestNone"));
+        new import_obsidian28.Notice(t("suggestNone"));
         return;
       }
       s.subjects = [String(s.subjects || "").trim(), ...lines].filter(Boolean).join("\n");
       subjArea.setValue(s.subjects);
       await save();
       fillSubjBoostRef.fn();
-      new import_obsidian27.Notice(t("suggestAdded", { n: lines.length }));
+      new import_obsidian28.Notice(t("suggestAdded", { n: lines.length }));
     } finally {
       b.setDisabled(false);
     }
@@ -20526,7 +20963,7 @@ function renderCoreSection(ctx) {
 function renderAudioPlaySection(ctx) {
   const { p, s, group: group2, text, num, tog, save, saveSoon, redisplay } = ctx;
   const gPlay = group2("play", t("sGrpPlay"), true);
-  new import_obsidian27.Setting(gPlay).setName(t("sSound")).setDesc(t("sSoundD")).addToggle((x) => {
+  new import_obsidian28.Setting(gPlay).setName(t("sSound")).setDesc(t("sSoundD")).addToggle((x) => {
     x.setValue(s.fxSound !== false).onChange(async (v) => {
       if (p.setSoundEnabled) await p.setSoundEnabled(v);
       else {
@@ -20538,7 +20975,7 @@ function renderAudioPlaySection(ctx) {
     });
   });
   if (s.fxSound !== false) {
-    const volSetting = new import_obsidian27.Setting(gPlay).setName(`${t("sVol")} (${normalizeVolume(s.fxVolume)}%)`).setDesc(t("sVolD"));
+    const volSetting = new import_obsidian28.Setting(gPlay).setName(`${t("sVol")} (${normalizeVolume(s.fxVolume)}%)`).setDesc(t("sVolD"));
     volSetting.addSlider((sl) => sl.setLimits(0, 100, 5).setValue(normalizeVolume(s.fxVolume)).setDynamicTooltip().onChange((v) => {
       const next = setVolumeState(s, v);
       s.fxVolume = next.fxVolume;
@@ -20552,7 +20989,7 @@ function renderAudioPlaySection(ctx) {
       if (s.gamifyEnabled && s.fxAnim) FX.burst(b.buttonEl.getBoundingClientRect(), true, false, "good");
     }));
     if (s.gamifyEnabled) {
-      new import_obsidian27.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
+      new import_obsidian28.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
         for (const pk of FX_PACKS) dd.addOption(pk, fxPackLabel(pk));
         dd.setValue(normalizeFxPack(s.fxPack)).onChange(async (v) => {
           s.fxPack = normalizeFxPack(v);
@@ -20563,7 +21000,7 @@ function renderAudioPlaySection(ctx) {
     }
   }
   tog(gPlay, t("sAnim"), t("sAnimD"), "fxAnim");
-  new import_obsidian27.Setting(gPlay).setName(t("sUiTheme")).setDesc(t("sUiThemeD")).addDropdown((dd) => {
+  new import_obsidian28.Setting(gPlay).setName(t("sUiTheme")).setDesc(t("sUiThemeD")).addDropdown((dd) => {
     for (const th of UI_THEMES) dd.addOption(th, t(th === "cyber" ? "themeCyber" : "themeDefault"));
     dd.setValue(normalizeTheme(s.uiTheme)).onChange(async (v) => {
       if (p.setUiTheme) await p.setUiTheme(v);
@@ -20574,14 +21011,14 @@ function renderAudioPlaySection(ctx) {
       }
     });
   });
-  new import_obsidian27.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
+  new import_obsidian28.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
     s.gamifyEnabled = v;
     await save();
     p.notify("settings", { renderViews: true });
     redisplay();
   }));
   if (s.gamifyEnabled) {
-    new import_obsidian27.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
+    new import_obsidian28.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
       s.gamifyRestPass = v;
       await save();
       p.notify("goal");
@@ -20589,7 +21026,7 @@ function renderAudioPlaySection(ctx) {
     text(gPlay, t("sInterludeFolder"), t("sInterludeFolderD"), "interludeFolder");
     num(gPlay, t("sInterludeEvery"), t("sInterludeEveryD"), "interludeEvery", 1);
   }
-  new import_obsidian27.Setting(gPlay).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
+  new import_obsidian28.Setting(gPlay).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
     for (const m of SWIPE_MODES) dd.addOption(m, swipeModeLabel(m));
     dd.setValue(normalizeSwipeMode(s.swipeGesture)).onChange(async (v) => {
       s.swipeGesture = normalizeSwipeMode(v);
@@ -20597,7 +21034,7 @@ function renderAudioPlaySection(ctx) {
       p.views().forEach((vw) => vw.contentEl.toggleClass("cw-swipe-on", isSwipeEnabled(s.swipeGesture, p.mobile)));
     });
   });
-  new import_obsidian27.Setting(gPlay).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
+  new import_obsidian28.Setting(gPlay).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
     s.gamepadEnabled = v;
     await save();
     p.views().forEach((vw) => vw.gamepad?.sync());
@@ -20607,14 +21044,14 @@ function renderDeltaSection(ctx) {
   const { p, s, group: group2, text, num, area, saveSoon, flushSave, redisplay } = ctx;
   const gDelta = group2("delta", t("sGrpDelta"), !!getInboxDir(p));
   if (!getInboxDir(p) || !String(s.cardTypes || "").trim()) {
-    new import_obsidian27.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
+    new import_obsidian28.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
       await enableDefaultInbox(p, lang());
       p.notify("settings", { renderViews: true, reloadMap: true });
-      new import_obsidian27.Notice(t("inboxSetupDone"));
+      new import_obsidian28.Notice(t("inboxSetupDone"));
       redisplay();
     }));
   }
-  new import_obsidian27.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
+  new import_obsidian28.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
     x.setValue(String(s.inboxFolder ?? "")).onChange((v) => {
       s.inboxFolder = v;
       saveSoon({ pool: true, pulse: true });
@@ -20639,9 +21076,9 @@ function renderDeltaSection(ctx) {
     typeBox.empty();
     const rules = parseCardTypes(s.cardTypes);
     if (!rules.length) return;
-    new import_obsidian27.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
+    new import_obsidian28.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
     for (const r of rules) {
-      new import_obsidian27.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange((v) => {
+      new import_obsidian28.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange((v) => {
         const n = parseFloat(v);
         if (n >= 0.1) {
           (s.typeBoost || (s.typeBoost = {}))[r.name] = n;
@@ -20655,12 +21092,12 @@ function renderDeltaSection(ctx) {
   const trigArea = area(gDelta, t("sDeltaTriggers"), t("sDeltaTriggersD"), "deltaCustomTriggers", 3);
   trigArea.inputEl.addEventListener("blur", () => {
     const { invalid } = parseCustomRules(trigArea.getValue(), { allowTag: true });
-    if (invalid.length) new import_obsidian27.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+    if (invalid.length) new import_obsidian28.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
   });
   const igArea = area(gDelta, t("sDeltaIgnore"), t("sDeltaIgnoreD"), "deltaCustomIgnore", 3);
   igArea.inputEl.addEventListener("blur", () => {
     const { invalid } = parseCustomRules(igArea.getValue(), { allowTag: false });
-    if (invalid.length) new import_obsidian27.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+    if (invalid.length) new import_obsidian28.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
   });
   text(gDelta, t("sPromoteTarget"), t("sPromoteTargetD"), "inboxPromoteTarget");
   text(gDelta, t("sInsertBefore"), t("sInsertBeforeD"), "inboxInsertBefore");
@@ -20671,7 +21108,7 @@ function renderTutorSection(ctx) {
   const gTutor = group2("tutor", t("sGrpTutor"));
   const hasDeck = !!getTutorDelegator(p);
   if (hasDeck) {
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
       for (const eng of TUTOR_ENGINES) dd.addOption(eng, tutorEngineLabel(eng));
       dd.setValue(normalizeTutorEngine(s.tutorEngine)).onChange(async (v) => {
         s.tutorEngine = normalizeTutorEngine(v);
@@ -20681,11 +21118,11 @@ function renderTutorSection(ctx) {
       });
     });
   } else {
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
   }
   if (!hasDeck || normalizeTutorEngine(s.tutorEngine) !== "agent-deck") {
     const prov = normalizeTutorProvider(s.tutorProvider);
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
       for (const pr of TUTOR_PROVIDERS) dd.addOption(pr, tutorProviderLabel(pr));
       dd.setValue(prov).onChange(async (v) => {
         s.tutorProvider = normalizeTutorProvider(v);
@@ -20693,32 +21130,32 @@ function renderTutorSection(ctx) {
         redisplay();
       });
     });
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
       x.setPlaceholder(TUTOR_DEFAULTS[prov].url).setValue(String(s.tutorBaseUrl || "")).onChange((v) => {
         s.tutorBaseUrl = v;
         saveSoon();
       });
     });
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
       x.setPlaceholder(TUTOR_DEFAULTS[prov].model).setValue(String(s.tutorModel || "")).onChange((v) => {
         s.tutorModel = v;
         saveSoon();
       });
     });
-    new import_obsidian27.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
+    new import_obsidian28.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
       x.inputEl.type = "password";
       x.setValue(String(s.tutorApiKey || "")).onChange((v) => {
         s.tutorApiKey = v;
         saveSoon();
       });
     });
-    const tutorTestSet = new import_obsidian27.Setting(gTutor).setName(t("sTutorTest"));
+    const tutorTestSet = new import_obsidian28.Setting(gTutor).setName(t("sTutorTest"));
     if (prov === "openai") {
       tutorTestSet.addButton((b) => b.setButtonText(t("sTutorOllamaBtn")).onClick(async () => {
         s.tutorBaseUrl = "http://127.0.0.1:11434/v1";
         if (!String(s.tutorModel || "").trim()) s.tutorModel = "qwen2.5:7b";
         await save();
-        new import_obsidian27.Notice(t("sTutorOllamaSet"));
+        new import_obsidian28.Notice(t("sTutorOllamaSet"));
         redisplay();
       }));
     }
@@ -20744,7 +21181,7 @@ function renderAdvancedSection(ctx) {
   const { p, s, containerEl, group: group2, text, num, tog, area, save, saveSoon, flushSave, fillSubjBoostRef } = ctx;
   const isAnki = s.schedulerMode === "anki";
   const gAdv = group2("adv", t("sGrpAdv"));
-  new import_obsidian27.Setting(gAdv).setName(t("sWeight")).setHeading();
+  new import_obsidian28.Setting(gAdv).setName(t("sWeight")).setHeading();
   num(gAdv, t("sRecent"), t("sRecentD"), "recentBoost", 1, true);
   num(gAdv, t("sDue"), t("sDueD"), "dueBoost", 1, true);
   area(gAdv, t("sBoost"), t("sBoostD"), "boostLinks", 3);
@@ -20755,9 +21192,9 @@ function renderAdvancedSection(ctx) {
     const subs = p.subjects.list();
     if (!subs.length) return;
     const paused = new Set(Array.isArray(s.pausedSubjects) ? s.pausedSubjects : []);
-    new import_obsidian27.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
+    new import_obsidian28.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
     for (const name of [...subs.map((x) => x.name), t("other")]) {
-      new import_obsidian27.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange((v) => {
+      new import_obsidian28.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange((v) => {
         const n = parseFloat(v);
         if (n >= 1) {
           (s.subjectBoost || (s.subjectBoost = {}))[name] = n;
@@ -20772,14 +21209,14 @@ function renderAdvancedSection(ctx) {
     }
   };
   fillSubjBoostRef.fn();
-  new import_obsidian27.Setting(gAdv).setName(t("sLang")).setHeading();
+  new import_obsidian28.Setting(gAdv).setName(t("sLang")).setHeading();
   text(gAdv, t("sLangP"), t("sLangPD"), "langPattern");
   text(gAdv, t("sLangE"), t("sLangED"), "langExcept");
   tog(gAdv, t("sLangG"), t("sLangGD"), "langGuess");
   text(gAdv, t("sKnow"), t("sKnowD"), "knowledgeFolders");
   if (!isAnki) {
-    new import_obsidian27.Setting(gAdv).setName(t("sSched")).setHeading();
-    new import_obsidian27.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange((v) => {
+    new import_obsidian28.Setting(gAdv).setName(t("sSched")).setHeading();
+    new import_obsidian28.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange((v) => {
       const n = parseFloat(v);
       if (n >= 0.7 && n <= 0.97) {
         s.fsrsRetention = n;
@@ -20794,18 +21231,18 @@ function renderAdvancedSection(ctx) {
     text(gAdv, t("sFsrsEasyDays"), t("sFsrsEasyDaysD"), "fsrsEasyDays");
     const wArea = area(gAdv, t("sFsrsWeights"), t("sFsrsWeightsD"), "fsrsWeights", 3);
     wArea.inputEl.addEventListener("blur", () => {
-      if (!isValidWeightsInput(wArea.getValue())) new import_obsidian27.Notice(t("sFsrsWeightsBad"));
+      if (!isValidWeightsInput(wArea.getValue())) new import_obsidian28.Notice(t("sFsrsWeightsBad"));
     });
     const swArea = area(gAdv, t("sFsrsSubjWeights"), t("sFsrsSubjWeightsD"), "fsrsSubjectWeights", 3);
     swArea.inputEl.addEventListener("blur", () => {
-      if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian27.Notice(t("sFsrsSubjWeightsBad"));
+      if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian28.Notice(t("sFsrsSubjWeightsBad"));
     });
-    new import_obsidian27.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
+    new import_obsidian28.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
       b.setDisabled(true);
       try {
         const res = await p.scheduler.local.exportRevlogCsv();
         if (!res.count) {
-          new import_obsidian27.Notice(t("exportRevlogEmpty"));
+          new import_obsidian28.Notice(t("exportRevlogEmpty"));
           return;
         }
         if (!p.mobile && typeof URL?.createObjectURL === "function") {
@@ -20815,36 +21252,36 @@ function renderAdvancedSection(ctx) {
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1e3);
         }
-        new import_obsidian27.Notice(t("exportRevlogOk", res));
+        new import_obsidian28.Notice(t("exportRevlogOk", res));
       } catch (e) {
-        new import_obsidian27.Notice(t("exportRevlogFail", { e: e?.message || e }));
+        new import_obsidian28.Notice(t("exportRevlogFail", { e: e?.message || e }));
       } finally {
         b.setDisabled(false);
       }
     }));
     if (!p.mobile) {
-      new import_obsidian27.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
+      new import_obsidian28.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
         b.setDisabled(true);
         try {
           const res = await p.scheduler.local.importFromAnki();
-          new import_obsidian27.Notice(t("importAnkiOk", res));
+          new import_obsidian28.Notice(t("importAnkiOk", res));
           p.notify("settings", { renderViews: true, reloadMap: true });
         } catch (e) {
-          new import_obsidian27.Notice(t("importAnkiFail", { e: e?.message || e }));
+          new import_obsidian28.Notice(t("importAnkiFail", { e: e?.message || e }));
         } finally {
           b.setDisabled(false);
         }
       }));
     }
   } else {
-    new import_obsidian27.Setting(gAdv).setName(t("sAnki")).setHeading();
+    new import_obsidian28.Setting(gAdv).setName(t("sAnki")).setHeading();
     tog(gAdv, t("sAnkiR"), t("sAnkiRD"), "ankiReview");
     text(gAdv, t("sAnkiUrl"), "", "ankiUrl");
     tog(gAdv, t("sDurChk"), t("sDurChkD"), "durationCheck");
     tog(gAdv, t("sAutoSync"), t("sAutoSyncD"), "ankiAutoSync");
-    new import_obsidian27.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
+    new import_obsidian28.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
     text(gAdv, t("sRelayUrl"), t("sRelayUrlD"), "relayUrl");
-    new import_obsidian27.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
+    new import_obsidian28.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
       x.inputEl.type = "password";
       x.setValue(String(s.relayToken || "")).onChange((v) => {
         s.relayToken = v;
@@ -20852,11 +21289,11 @@ function renderAdvancedSection(ctx) {
       });
       x.inputEl.addEventListener("blur", flushSave);
     });
-    new import_obsidian27.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
+    new import_obsidian28.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
       p.local.name = v.trim() || p.local.name;
       saveSoon({ data: false, local: true });
     }));
-    const testBtn = new import_obsidian27.Setting(gAdv).setName(t("sTest"));
+    const testBtn = new import_obsidian28.Setting(gAdv).setName(t("sTest"));
     testBtn.addButton((b) => b.setButtonText(t("sTest")).onClick(async () => {
       const t0 = Date.now();
       try {
@@ -20876,7 +21313,7 @@ function renderAdvancedSection(ctx) {
 // src/ui/settings.js
 var POOL_DIRTY_KEYS = /* @__PURE__ */ new Set(["journalFolder", "excludeFolders", "privateLinks", "langPattern", "langExcept", "langGuess", "knowledgeFolders"]);
 var RELAY_KEYS2 = /* @__PURE__ */ new Set(["relayUrl", "relayToken"]);
-var CWSettings = class extends import_obsidian28.PluginSettingTab {
+var CWSettings = class extends import_obsidian29.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -20953,14 +21390,14 @@ var CWSettings = class extends import_obsidian28.PluginSettingTab {
       });
       return det.createDiv({ cls: "cw-set-body" });
     };
-    const text = (host, name, desc, key) => new import_obsidian28.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
+    const text = (host, name, desc, key) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
       x.setValue(String(s[key] ?? "")).onChange((v) => {
         s[key] = v;
         saveSoon({ pool: POOL_DIRTY_KEYS.has(key), relay: RELAY_KEYS2.has(key) });
       });
       if (POOL_DIRTY_KEYS.has(key) || RELAY_KEYS2.has(key)) x.inputEl.addEventListener("blur", flushSave);
     });
-    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian28.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
+    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
       x.setValue(String(s[key])).onChange((v) => {
         const n = float ? parseFloat(v) : parseInt(v, 10);
         if (Number.isFinite(n) && n >= min) {
@@ -20972,14 +21409,14 @@ var CWSettings = class extends import_obsidian28.PluginSettingTab {
         x.setValue(String(s[key]));
       });
     });
-    const tog = (host, name, desc, key) => new import_obsidian28.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
+    const tog = (host, name, desc, key) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
       s[key] = v;
       if (POOL_DIRTY_KEYS.has(key)) p.notify("settings", { pool: true });
       await save();
     }));
     const area = (host, name, desc, key, rows) => {
       let ta;
-      new import_obsidian28.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
+      new import_obsidian29.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
         ta = x;
         x.setValue(String(s[key] ?? "")).onChange((v) => {
           s[key] = v;
@@ -21015,10 +21452,10 @@ var CWSettings = class extends import_obsidian28.PluginSettingTab {
 };
 
 // src/main.js
-var CardWalk = class extends import_obsidian29.Plugin {
+var CardWalk = class extends import_obsidian30.Plugin {
   async onload() {
-    this.mobile = !!import_obsidian29.Platform?.isMobile;
-    initI18n(() => obsidian.getLanguage?.() || import_obsidian29.moment.locale() || "en");
+    this.mobile = !!import_obsidian30.Platform?.isMobile;
+    initI18n(() => obsidian.getLanguage?.() || import_obsidian30.moment.locale() || "en");
     const rawData = await this.loadData();
     const hadAnkiSeconds = !!rawData && Object.prototype.hasOwnProperty.call(rawData, "ankiSeconds");
     this.settings = Object.assign({}, DEFAULTS, rawData);
@@ -21048,13 +21485,15 @@ var CardWalk = class extends import_obsidian29.Plugin {
     this.addSettingTab(this.settingTab);
     this.addRibbonIcon("layers", t("open"), () => this.openView(true));
     this.addCommand({ id: "open", name: t("open"), callback: () => this.openView(true) });
+    this.addCommand({ id: "review-today", name: t("cmdReviewToday"), callback: () => openWalkSession(this, { preset: "today" }) });
+    this.addCommand({ id: "review-week", name: t("cmdReviewWeek"), callback: () => openWalkSession(this, { preset: "week" }) });
     this.addCommand({
       id: "sync-now",
       name: t("syncNow"),
       callback: async () => {
         if (this.scheduler.isLocal()) {
           await this.scheduler.flush({ force: true });
-          new import_obsidian29.Notice(t("localSaved"));
+          new import_obsidian30.Notice(t("localSaved"));
         } else this.sync.poll(true);
       }
     });
@@ -21063,7 +21502,7 @@ var CardWalk = class extends import_obsidian29.Plugin {
       name: t("togglePlayMode"),
       callback: () => {
         if (!this.settings.gamifyEnabled) {
-          new import_obsidian29.Notice(t("playModeDisabled"));
+          new import_obsidian30.Notice(t("playModeDisabled"));
           return;
         }
         this.setPlayMode(!this.isPlayMode());
@@ -21104,7 +21543,7 @@ var CardWalk = class extends import_obsidian29.Plugin {
     const captureEditor = (editor, ctx) => {
       const raw = (editor.getSelection() || "").trim() || editor.getLine(editor.getCursor().line).trim();
       if (!raw) {
-        new import_obsidian29.Notice(t("cmdEmptyLine"));
+        new import_obsidian30.Notice(t("cmdEmptyLine"));
         return null;
       }
       const file = ctx?.file || this.app.workspace.getActiveFile();
@@ -21127,10 +21566,10 @@ var CardWalk = class extends import_obsidian29.Plugin {
             onUndo: () => this.views().forEach((vw) => vw.render())
           });
         } else if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
-          new import_obsidian29.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
           this._pendingTutorSummary = res.summary;
         } else {
-          new import_obsidian29.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         this.local.walkMode = "tutor";
@@ -21151,7 +21590,7 @@ ${cap.raw}`);
         const draft = buildManualInboxDraft(cap.raw, { src: cap.src, todayIso: today, key, reasonLabel: t("manualCapture"), settings: this.settings, langCode: lang() });
         const res = await saveInboxDraft(this, draft, { dateIso: today, key });
         if (!res.ok) {
-          new import_obsidian29.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         commitWithUndo(this, {
@@ -21197,7 +21636,7 @@ ${cap.raw}`);
   async ensureInboxReady() {
     if (getInboxDir(this)) return;
     await enableDefaultInbox(this, lang());
-    new import_obsidian29.Notice(t("inboxSetupDone"));
+    new import_obsidian30.Notice(t("inboxSetupDone"));
   }
   onunload() {
     this._unloaded = true;
@@ -21316,7 +21755,7 @@ ${cap.raw}`);
       }, 250);
     }
     playSoundCue(this, "goal", { delayMs: 250 });
-    new import_obsidian29.Notice(t("goalDone", { goal }));
+    new import_obsidian30.Notice(t("goalDone", { goal }));
   }
   isPlayMode() {
     return resolvePlayMode(this.settings.gamifyEnabled, this.local.playMode);
@@ -21343,7 +21782,7 @@ ${cap.raw}`);
     if (!next.fxSound) stopPendingSounds();
     await this.saveSettings();
     this.notify("sound");
-    if (notice) new import_obsidian29.Notice(next.fxSound ? t("soundOnNotice", { v: next.fxVolume }) : t("soundOffNotice"));
+    if (notice) new import_obsidian30.Notice(next.fxSound ? t("soundOnNotice", { v: next.fxVolume }) : t("soundOffNotice"));
   }
   setSoundEnabled(on, { notice = false } = {}) {
     const nextOn = !!on, cur = normalizeVolume(this.settings.fxVolume);
@@ -21361,7 +21800,7 @@ ${cap.raw}`);
     FX.setTheme(next);
     await this.saveSettings();
     this.notify("theme");
-    if (notice) new import_obsidian29.Notice(t("themeChanged", { name: t(next === "cyber" ? "themeCyber" : "themeDefault") }));
+    if (notice) new import_obsidian30.Notice(t("themeChanged", { name: t(next === "cyber" ? "themeCyber" : "themeDefault") }));
   }
   toggleUiTheme(opts = {}) {
     return this.setUiTheme(nextTheme(this.settings.uiTheme), opts);
@@ -21393,7 +21832,7 @@ ${cap.raw}`);
     const m = this.mobile;
     const l = Object.assign({ goalHist: {}, walkMode: "main", walkRange: "all", walkStyle: "standard", lastAutoOpen: "", mine: [], playMode: null }, this.lsGet("local") || {});
     if (!l.dev) l.dev = (m ? "m-" : "d-") + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    if (!l.name) l.name = m ? import_obsidian29.Platform.isIosApp ? import_obsidian29.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian29.Platform.isMacOS ? "Mac" : import_obsidian29.Platform.isWin ? "Windows" : "Linux";
+    if (!l.name) l.name = m ? import_obsidian30.Platform.isIosApp ? import_obsidian30.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian30.Platform.isMacOS ? "Mac" : import_obsidian30.Platform.isWin ? "Windows" : "Linux";
     this.lsSet("local", l);
     return l;
   }
@@ -21447,76 +21886,8 @@ ${cap.raw}`);
   emitMap(evt) {
     for (const mv of this.mapViews()) mv.onWalkEvent?.(evt);
   }
-  async walkFromMap({ item = null, scope = null, inboxDraft = null, openScenario = false, openProbe = false, mergeCards = null, mergeRetireTag = "merged", redTeamItems = null, redTeamMode = "redteam" } = {}) {
-    const ws = this.app.workspace;
-    if (inboxDraft || mergeCards?.length) {
-      this.local.walkMode = "inbox";
-      this.saveLocal();
-    } else if (item) {
-      const wantLang = !!item.lang;
-      if (wantLang && this.poolService.langOn()) this.local.walkMode = "lang";
-      else if (this.local.walkMode === "inbox" || this.local.walkMode === "tutor" || this.local.walkMode === "lang" !== wantLang) {
-        this.local.walkMode = "main";
-      }
-      this.saveLocal();
-    } else if (scope && (this.local.walkMode === "inbox" || this.local.walkMode === "tutor")) {
-      this.local.walkMode = "main";
-      this.saveLocal();
-    }
-    this.pruneDuplicateViews();
-    let leaf = this.pickViewLeaf(ws.getLeavesOfType(VIEW));
-    if (!leaf) {
-      leaf = this.mobile ? ws.getLeaf("tab") : ws.getRightLeaf(false);
-      this._skipNextViewOpenRender = true;
-      try {
-        await leaf.setViewState({ type: VIEW, active: true });
-      } finally {
-        this._skipNextViewOpenRender = false;
-      }
-    } else await leaf.loadIfDeferred?.();
-    const vw = leaf.view;
-    if (vw instanceof CardView) {
-      if (mergeCards?.length) {
-        vw._mapScope = null;
-        vw._pinItem = null;
-        vw._openScenarioUid = null;
-        vw._openProbeUid = null;
-        vw._redTeamUid = null;
-        vw._redTeamItems = null;
-        vw._redTeamMode = null;
-        vw._mergeCards = mergeCards.slice(0, MERGE_BASKET_MAX);
-        vw._mergeMode = true;
-        vw._mergeRetireTag = mergeRetireTag || "merged";
-        vw._mergeRetireDefault = mergeRetireTag === "crystallized";
-        vw._mergePreview = "";
-      } else if (inboxDraft) {
-        vw._mapScope = null;
-        vw._pinItem = null;
-        vw._openScenarioUid = null;
-        vw._openProbeUid = null;
-        vw._redTeamUid = null;
-        vw._redTeamItems = null;
-        vw._redTeamMode = null;
-        vw._focusDraftUid = itemUid(inboxDraft);
-      } else {
-        vw._mapScope = scope || null;
-        vw._pinItem = item || null;
-        vw._openScenarioUid = openScenario && item ? itemUid(item) : null;
-        vw._openProbeUid = openProbe && item ? itemUid(item) : null;
-        vw._redTeamUid = redTeamItems?.length >= 2 && item ? itemUid(item) : null;
-        vw._redTeamItems = redTeamItems?.length >= 2 ? redTeamItems : null;
-        vw._redTeamMode = redTeamItems?.length >= 2 ? redTeamMode : null;
-      }
-      const done = this.tracker.goalDone(), wantTarget = vw.target > 0 ? vw.target : this.tracker.goalTarget();
-      if (!inboxDraft && !mergeCards?.length && done >= wantTarget) {
-        vw.target = done + Math.max(1, scope ? Math.min(10, scope.keys?.size || 1) : 1);
-        vw.targetDay = this.tracker.businessDay();
-      }
-      vw.wrappedUp = false;
-      await vw.render();
-    }
-    ws.revealLeaf(leaf);
-    ws.setActiveLeaf(leaf, { focus: true });
+  walkFromMap(opts = {}) {
+    return openWalkSession(this, opts);
   }
   views() {
     return this.app.workspace.getLeavesOfType(VIEW).map((l) => l.view).filter((v) => v instanceof CardView);
