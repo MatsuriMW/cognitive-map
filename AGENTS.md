@@ -26,3 +26,9 @@ npm run check && oxlint src test scripts esbuild.config.mjs eslint.config.mjs
 - 同步主库并热重载用 `npm run build:sync`，随后跑 `obsidian vault=<Vault名> dev:errors` 验零报错；操作正式库前先备份 `fsrs-state.json` 与 `data.json`，默认只做无损检查。
 - 常规改动走单一主题 PR（英文小写 `kebab-case` 分支，未全绿前 `--draft`，收齐云端 `review-loop` 意见在同分支补 commit 复审；未经授权禁直推 `main` 或自合并）。
 - **发版**：通过 PR 预先同步 `manifest.json`、`package.json`、`versions.json`（自动校验）及 `package-lock.json`（手动同步），合入 `main` 后由 `.github/workflows/release.yml` 自动发无 `v` 前缀标签与 3 个附件（`#minor` / `#major` 仅在本地 `sync.sh` 自动升版）。
+
+## 审查重点（Review Focus）
+
+- **排程与双端同步不变量**：核对 `bornDay` 优先级、自然周周一 00:00 业务日边界与显式时钟注入；`audit_all` 只读复查（「✓ 过了」）严禁写 `revlog`、计入 `goalDone` 或扰动 FSRS；账本空扫描必须拒绝误清已有记录；检查 FSRS 与 AnkiConnect / Upstash 双排程的离线回退与冲突合并边界。
+- **可逆、跨端与版本卫生**：无真实 `undo` 不得静默改写笔记（禁假 `undo: () => false`）；保持 `isDesktopOnly: false`（零 Node API / 禁裸 `innerHTML`）；核对 `src/i18n/i18n-zh.js` 与 `src/i18n/i18n-en.js` 双语键对等及 `manifest.json`/`package.json`/`versions.json` 三端同步；禁个人路径、私库名与凭证。
+- **跳过不审**：构建产物 `main.js`、`package-lock.json`，以及未改动的文档图示（`docs/*.png`、`docs/*.svg`）。
