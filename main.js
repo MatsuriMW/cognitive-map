@@ -2634,101 +2634,6 @@ function formatRevlogCsv(revlog) {
   }
   return lines.join("\n") + "\n";
 }
-function adoptDiskState(disk, revlogCap) {
-  if (!disk || disk.v !== 1 || !disk.cards || typeof disk.cards !== "object" || !disk.byDay || typeof disk.byDay !== "object") return null;
-  if (!Array.isArray(disk.revlog) || disk.revlog.length > revlogCap || disk.bridges && !Array.isArray(disk.bridges)) return null;
-  let prevTs = -Infinity, prevCid = "";
-  for (let i = 0; i < disk.revlog.length; i++) {
-    const r = disk.revlog[i];
-    if (!Array.isArray(r) || r.length < 4 || r[0] < prevTs || r[0] === prevTs && r[1] === prevCid) return null;
-    prevTs = r[0];
-    prevCid = r[1];
-  }
-  return {
-    v: 1,
-    updatedAt: disk.updatedAt || 0,
-    cards: disk.cards,
-    byDay: disk.byDay,
-    revlog: disk.revlog,
-    ...disk.tutor && Object.keys(disk.tutor).length ? { tutor: disk.tutor } : {},
-    ...disk.bridges?.length ? { bridges: disk.bridges.filter((s) => typeof s === "string" && s.includes("|")).slice(-500) } : {}
-  };
-}
-function mergeFsrsState(disk, local, revlogCap) {
-  const empty = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
-  const a = disk || empty(), b = local || empty();
-  const cards = { ...a.cards };
-  for (const [k, rv] of Object.entries(b.cards || {})) {
-    const dv = cards[k];
-    if (!dv || (rv.last || 0) > (dv.last || 0) || (rv.last || 0) === (dv.last || 0) && (rv.reps || 0) >= (dv.reps || 0)) {
-      cards[k] = rv;
-    }
-  }
-  const byDay = { ...a.byDay };
-  for (const [d, n] of Object.entries(b.byDay || {})) byDay[d] = Math.max(byDay[d] || 0, Number(n) || 0);
-  const seen = /* @__PURE__ */ new Map();
-  for (const row of [...a.revlog || [], ...b.revlog || []]) {
-    if (Array.isArray(row) && row.length >= 4) seen.set(`${row[0]}:${row[1]}`, row);
-  }
-  const revlog = [...seen.values()].sort((x, y) => x[0] - y[0]).slice(-revlogCap);
-  const tutor = { ...a.tutor };
-  for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
-  const bridgeSet = new Set([...a.bridges || [], ...b.bridges || []].filter((s) => typeof s === "string" && s.includes("|")));
-  const bridges = [...bridgeSet].sort().slice(-500);
-  return {
-    v: 1,
-    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
-    cards,
-    byDay,
-    revlog,
-    ...Object.keys(tutor).length ? { tutor } : {},
-    ...bridges.length ? { bridges } : {}
-  };
-}
-function captureAnswerSnap(state, cardId, siblings, biz, nowMs2) {
-  const cards = state?.cards || {};
-  const hadCard = Object.prototype.hasOwnProperty.call(cards, cardId);
-  return {
-    cardId,
-    biz,
-    nowMs: nowMs2,
-    hadCard,
-    prevCard: hadCard ? { ...cards[cardId] } : null,
-    siblings: (siblings || []).map((sid) => {
-      const existed = Object.prototype.hasOwnProperty.call(cards, sid);
-      return { sid, existed, prevBuriedDay: existed ? cards[sid]?.buriedDay ?? null : null };
-    })
-  };
-}
-function restoreAnswerSnap(state, snap) {
-  if (!state || !snap) return;
-  const cards = state.cards || (state.cards = {});
-  if (snap.hadCard) cards[snap.cardId] = { ...snap.prevCard };
-  else delete cards[snap.cardId];
-  for (const { sid, existed, prevBuriedDay } of snap.siblings || []) {
-    if (!existed) {
-      delete cards[sid];
-      continue;
-    }
-    if (!cards[sid]) continue;
-    if (prevBuriedDay) cards[sid].buriedDay = prevBuriedDay;
-    else delete cards[sid].buriedDay;
-  }
-  if (state.byDay && snap.biz && Object.prototype.hasOwnProperty.call(state.byDay, snap.biz)) {
-    const nextCount = (Number(state.byDay[snap.biz]) || 0) - 1;
-    if (nextCount > 0) state.byDay[snap.biz] = nextCount;
-    else delete state.byDay[snap.biz];
-  }
-  if (Array.isArray(state.revlog)) {
-    for (let i = state.revlog.length - 1; i >= 0; i--) {
-      const r = state.revlog[i];
-      if (Array.isArray(r) && r[0] === snap.nowMs && r[1] === snap.cardId) {
-        state.revlog.splice(i, 1);
-        break;
-      }
-    }
-  }
-}
 
 // src/core/gamify.js
 var FX_PACKS = ["marimba", "paper", "chime"];
@@ -6265,6 +6170,241 @@ var ReviewTracker = class {
   }
 };
 
+// src/core/fsrs-state.js
+var ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function sanitizeSeen(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k && typeof v === "string" && ISO_DAY_RE.test(v)) out[k] = v;
+  }
+  return out;
+}
+function adoptDiskState(disk, revlogCap) {
+  if (!disk || disk.v !== 1 || !disk.cards || typeof disk.cards !== "object" || !disk.byDay || typeof disk.byDay !== "object") return null;
+  if (!Array.isArray(disk.revlog) || disk.revlog.length > revlogCap || disk.bridges && !Array.isArray(disk.bridges)) return null;
+  if (disk.seen != null && (typeof disk.seen !== "object" || Array.isArray(disk.seen))) return null;
+  let prevTs = -Infinity, prevCid = "";
+  for (let i = 0; i < disk.revlog.length; i++) {
+    const r = disk.revlog[i];
+    if (!Array.isArray(r) || r.length < 4 || r[0] < prevTs || r[0] === prevTs && r[1] === prevCid) return null;
+    prevTs = r[0];
+    prevCid = r[1];
+  }
+  const seen = sanitizeSeen(disk.seen);
+  return {
+    v: 1,
+    updatedAt: disk.updatedAt || 0,
+    cards: disk.cards,
+    byDay: disk.byDay,
+    revlog: disk.revlog,
+    ...disk.tutor && Object.keys(disk.tutor).length ? { tutor: disk.tutor } : {},
+    ...disk.bridges?.length ? { bridges: disk.bridges.filter((s) => typeof s === "string" && s.includes("|")).slice(-500) } : {},
+    ...Object.keys(seen).length ? { seen } : {},
+    ...disk.seenInit ? { seenInit: true } : {}
+  };
+}
+function mergeFsrsState(disk, local, revlogCap) {
+  const empty = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
+  const a = disk || empty(), b = local || empty();
+  const cards = { ...a.cards };
+  for (const [k, rv] of Object.entries(b.cards || {})) {
+    const dv = cards[k];
+    if (!dv || (rv.last || 0) > (dv.last || 0) || (rv.last || 0) === (dv.last || 0) && (rv.reps || 0) >= (dv.reps || 0)) {
+      cards[k] = rv;
+    }
+  }
+  const byDay = { ...a.byDay };
+  for (const [d, n] of Object.entries(b.byDay || {})) byDay[d] = Math.max(byDay[d] || 0, Number(n) || 0);
+  const seenRows = /* @__PURE__ */ new Map();
+  for (const row of [...a.revlog || [], ...b.revlog || []]) {
+    if (Array.isArray(row) && row.length >= 4) seenRows.set(`${row[0]}:${row[1]}`, row);
+  }
+  const revlog = [...seenRows.values()].sort((x, y) => x[0] - y[0]).slice(-revlogCap);
+  const tutor = { ...a.tutor };
+  for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
+  const bridgeSet = new Set([...a.bridges || [], ...b.bridges || []].filter((s) => typeof s === "string" && s.includes("|")));
+  const bridges = [...bridgeSet].sort().slice(-500);
+  const seen = sanitizeSeen(a.seen);
+  for (const [k, d] of Object.entries(sanitizeSeen(b.seen))) {
+    if (!seen[k] || d < seen[k]) seen[k] = d;
+  }
+  const seenInit = !!(a.seenInit || b.seenInit);
+  return {
+    v: 1,
+    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
+    cards,
+    byDay,
+    revlog,
+    ...Object.keys(tutor).length ? { tutor } : {},
+    ...bridges.length ? { bridges } : {},
+    ...Object.keys(seen).length ? { seen } : {},
+    ...seenInit ? { seenInit: true } : {}
+  };
+}
+function reconcileFirstSeen(state, entries, todayBiz) {
+  const seeded = !!state?.seenInit;
+  const prev = sanitizeSeen(state?.seen);
+  if (!entries?.length) return { seen: prev, seenInit: seeded, changed: false };
+  const today = typeof todayBiz === "string" && ISO_DAY_RE.test(todayBiz) ? todayBiz : "";
+  const next = {};
+  const liveKeys = /* @__PURE__ */ new Set();
+  let changed = !seeded;
+  for (const entry of entries) {
+    const key = String(entry?.key || "");
+    if (!key) continue;
+    liveKeys.add(key);
+    const fb = typeof entry.fallbackDay === "string" && ISO_DAY_RE.test(entry.fallbackDay) ? entry.fallbackDay : "";
+    const existing = prev[key] || "";
+    if (existing) {
+      const val = fb && fb < existing ? fb : existing;
+      if (val !== existing) changed = true;
+      next[key] = val;
+    } else {
+      const val = !seeded ? fb || today : entry.isJournal && fb ? fb : today || fb;
+      if (val) {
+        next[key] = val;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) {
+    for (const k of Object.keys(prev)) {
+      if (!liveKeys.has(k)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  return { seen: next, seenInit: true, changed };
+}
+function captureAnswerSnap(state, cardId, siblings, biz, nowMs2) {
+  const cards = state?.cards || {};
+  const hadCard = Object.prototype.hasOwnProperty.call(cards, cardId);
+  return {
+    cardId,
+    biz,
+    nowMs: nowMs2,
+    hadCard,
+    prevCard: hadCard ? { ...cards[cardId] } : null,
+    siblings: (siblings || []).map((sid) => {
+      const existed = Object.prototype.hasOwnProperty.call(cards, sid);
+      return { sid, existed, prevBuriedDay: existed ? cards[sid]?.buriedDay ?? null : null };
+    })
+  };
+}
+function restoreAnswerSnap(state, snap) {
+  if (!state || !snap) return;
+  const cards = state.cards || (state.cards = {});
+  if (snap.hadCard) cards[snap.cardId] = { ...snap.prevCard };
+  else delete cards[snap.cardId];
+  for (const { sid, existed, prevBuriedDay } of snap.siblings || []) {
+    if (!existed) {
+      delete cards[sid];
+      continue;
+    }
+    if (!cards[sid]) continue;
+    if (prevBuriedDay) cards[sid].buriedDay = prevBuriedDay;
+    else delete cards[sid].buriedDay;
+  }
+  if (state.byDay && snap.biz && Object.prototype.hasOwnProperty.call(state.byDay, snap.biz)) {
+    const nextCount = (Number(state.byDay[snap.biz]) || 0) - 1;
+    if (nextCount > 0) state.byDay[snap.biz] = nextCount;
+    else delete state.byDay[snap.biz];
+  }
+  if (Array.isArray(state.revlog)) {
+    for (let i = state.revlog.length - 1; i >= 0; i--) {
+      const r = state.revlog[i];
+      if (Array.isArray(r) && r[0] === snap.nowMs && r[1] === snap.cardId) {
+        state.revlog.splice(i, 1);
+        break;
+      }
+    }
+  }
+}
+
+// src/core/review-scope.js
+var ISO_DAY_RE2 = /^\d{4}-\d{2}-\d{2}$/;
+function isIsoDay(s) {
+  return typeof s === "string" && ISO_DAY_RE2.test(s) && shiftIsoDay(s, 0) === s;
+}
+function isoDayFromMs(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return "";
+  return [
+    String(d.getFullYear()).padStart(4, "0"),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0")
+  ].join("-");
+}
+function resolveCardBornDay(item, {
+  journalDay = "",
+  firstSeenDay = "",
+  addedDays = [],
+  ankiCreatedDay = "",
+  dayOfMs = isoDayFromMs
+} = {}) {
+  if (isIsoDay(journalDay)) return journalDay;
+  const candidates = [firstSeenDay, ...Array.isArray(addedDays) ? addedDays : [], ankiCreatedDay].filter(isIsoDay);
+  if (candidates.length) {
+    candidates.sort();
+    return candidates[0];
+  }
+  return item?.at > 0 ? dayOfMs(item.at) : "";
+}
+
+// src/host/card-ledger.js
+function ankiDayOf(plugin, it) {
+  const nid = Number(plugin?.ankiClient?.nidOf?.(it));
+  if (!Number.isFinite(nid) || nid <= 1e11) return "";
+  return plugin.tracker.businessDay(nid);
+}
+function journalDayOf(plugin, file, cache = null) {
+  if (cache?.has(file)) return cache.get(file);
+  const jd = plugin?.poolService?.journalDate?.(file);
+  const day = jd ? jd.format("YYYY-MM-DD") : "";
+  cache?.set(file, day);
+  return day;
+}
+function cardBornDay(plugin, it) {
+  const local = plugin?.scheduler?.local;
+  const nk = local ? local.noteKey(it) : "";
+  const journalDay = journalDayOf(plugin, it?.file);
+  const firstSeenDay = nk ? local?.state?.seen?.[nk] || "" : "";
+  const addedDays = local ? local.subCardsOf(it).map((sc) => local.state.cards?.[sc.cardId]?.added).filter(Boolean) : [];
+  const ankiCreatedDay = ankiDayOf(plugin, it);
+  const dayOfMs = (ms) => plugin.tracker.businessDay(ms);
+  return resolveCardBornDay(it, { journalDay, firstSeenDay, addedDays, ankiCreatedDay, dayOfMs });
+}
+function syncPoolFirstSeen(plugin, pool) {
+  const local = plugin?.scheduler?.local;
+  if (!local || !pool) return false;
+  if (local._seenPoolAt === pool.at && local.state?.seenInit) return false;
+  const jCache = /* @__PURE__ */ new Map();
+  const dayOfMs = (ms) => plugin.tracker.businessDay(ms);
+  const entries = allCards(pool).map((it) => {
+    const journalDay = journalDayOf(plugin, it.file, jCache);
+    const addedDays = local.subCardsOf(it).map((sc) => local.state.cards?.[sc.cardId]?.added).filter(Boolean);
+    const ankiCreatedDay = ankiDayOf(plugin, it);
+    return {
+      key: local.noteKey(it),
+      isJournal: !!journalDay,
+      fallbackDay: resolveCardBornDay(it, { journalDay, addedDays, ankiCreatedDay, dayOfMs })
+    };
+  });
+  const res = reconcileFirstSeen(local.state, entries, plugin.tracker.businessDay());
+  local._seenPoolAt = pool.at;
+  if (res.changed) {
+    local.state.seen = res.seen;
+    local.state.seenInit = true;
+    local.markDirty();
+    return true;
+  }
+  return false;
+}
+
 // src/host/local-scheduler.js
 var emptyState = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
 var mergeState = (disk, local) => mergeFsrsState(disk, local, FSRS_REVLOG_CAP);
@@ -6960,7 +7100,7 @@ var SchedulerRouter = class {
     return this.active().canSuspendCard;
   }
   init() {
-    return this.isLocal() ? this.local.init() : Promise.resolve();
+    return this.local.init();
   }
   flush(opts) {
     return this.local.loaded ? this.local.flush(opts) : Promise.resolve();
@@ -6968,7 +7108,14 @@ var SchedulerRouter = class {
   noteKey(it) {
     return this.active().noteKey(it);
   }
+  syncFirstSeen(pool) {
+    return syncPoolFirstSeen(this.plugin, pool);
+  }
+  bornDayOf(it) {
+    return cardBornDay(this.plugin, it);
+  }
   openNotes(pool) {
+    if (pool) this.syncFirstSeen(pool);
     return this.active().openNotes(pool);
   }
   hasFreshPacingCache() {
@@ -12694,6 +12841,7 @@ function futureCardMetric(c, simNow) {
   };
 }
 function cardExistedAt(c, targetMs, targetIso) {
+  if (c.bornDay && targetIso) return c.bornDay <= targetIso;
   const minAdded = cardTimeMeta(c).minAdded;
   if (minAdded && targetIso) return minAdded <= targetIso;
   if (c.it?.at > 0) return c.it.at <= targetMs;

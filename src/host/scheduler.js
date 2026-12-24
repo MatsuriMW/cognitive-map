@@ -1,5 +1,6 @@
 import { computeUpcomingDue } from "../core/gamify.js";
 import { t } from "../i18n/i18n.js";
+import { cardBornDay, syncPoolFirstSeen } from "./card-ledger.js";
 import { LocalScheduler } from "./local-scheduler.js";
 import { allCards } from "./pool.js";
 
@@ -115,10 +116,15 @@ export class SchedulerRouter {
     get enabled() { return this.active().enabled; }
     get canAnswer() { return this.active().canAnswer; }
     get canSuspendCard() { return this.active().canSuspendCard; }
-    init() { return this.isLocal() ? this.local.init() : Promise.resolve(); }
+    init() { return this.local.init(); }
     flush(opts) { return this.local.loaded ? this.local.flush(opts) : Promise.resolve(); }
     noteKey(it) { return this.active().noteKey(it); }
-    openNotes(pool) { return this.active().openNotes(pool); }
+    syncFirstSeen(pool) { return syncPoolFirstSeen(this.plugin, pool); }
+    bornDayOf(it) { return cardBornDay(this.plugin, it); }
+    openNotes(pool) {
+        if (pool) this.syncFirstSeen(pool);
+        return this.active().openNotes(pool);
+    }
     hasFreshPacingCache() { return this.active().hasFreshPacingCache(); }
     recentAddedCount(pool) { return this.active().recentAddedCount(pool); }
     reviewDays() { return this.active().reviewDays(); }
