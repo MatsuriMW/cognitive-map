@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS } from "../src/constants.js";
+import { DEFAULTS } from "../src/core/constants.js";
 import {
     advanceFlow,
     canBurnCard,
@@ -31,14 +31,18 @@ import {
     recordDayCount,
     recordDayLeech,
     recordSessionAnswer,
+    recordSessionBridge,
     recordSessionBurn,
     recordSessionHelped,
     recordSessionLeech,
+    recordSessionTutor,
     resolvePlayMode,
+    revertDayAnswer,
+    revertSessionAnswer,
     sortByWalkStyle,
     stageOf,
-} from "../src/gamify.js";
-import { shiftIsoDay } from "../src/card-meta.js";
+} from "../src/core/gamify.js";
+import { shiftIsoDay } from "../src/core/card-meta.js";
 
 test("normalizeFxPack and resolvePlayMode default Play ON while honoring per-device override", () => {
     assert.equal(normalizeFxPack("marimba"), "marimba");
@@ -467,4 +471,39 @@ test("goalMilestone, mapInboxKey, and helped counters power low-friction triage 
     const q = dailyQuests("2026-12-09", { helped: 1 }, { canAnswer: false, hasInboxOrTutor: true, hasReunion: false, subjectCount: 0, goal: 20 });
     const pruneQ = q.items.find((it) => it.id === "prune");
     assert.ok(pruneQ && pruneQ.done);
+
+    const r2 = createSessionRecap();
+    recordSessionAnswer(r2, { ms: 5000, rescued: true, majorMilestone: true, subject: "CS" });
+    revertSessionAnswer(r2, { ms: 5000, rescued: true, majorMilestone: true, subject: "CS" });
+    assert.equal(r2.answered, 0);
+    assert.equal(r2.ms, 0);
+    assert.equal(r2.rescued, 0);
+    assert.equal(r2.milestones, 0);
+    assert.equal(r2.subjects.CS, undefined);
+
+    const dp2 = ensureDayPlay({}, "2026-12-08", 7);
+    recordDayAnswer(dp2, { rescued: true, majorMilestone: true, focused: true, reunion: true, subject: "CS" });
+    revertDayAnswer(dp2, { rescued: true, majorMilestone: true, focused: true, reunion: true, subject: "CS" });
+    assert.equal(dp2.rescued, 0);
+    assert.equal(dp2.milestones, 0);
+    assert.equal(dp2.focusAnswered, 0);
+    assert.equal(dp2.reunionHit, 0);
+    assert.equal(dp2.subjects.CS, undefined);
+
+    // Round 6: deepen quest gated on hasAiTutor + bridgesVerified tracking
+    const qWithAi = dailyQuests("2026-12-09", { tutorActed: 0, bridgesVerified: 1 }, {
+        canAnswer: false, hasInboxOrTutor: false, hasAiTutor: true, hasReunion: false, subjectCount: 0, goal: 20,
+    });
+    const deepQ = qWithAi.items.find((x) => x.id === "deepen");
+    assert.ok(deepQ && deepQ.done, "deepen quest activates when hasAiTutor is set and completes on verified bridge");
+
+    const dp3 = ensureDayPlay({}, "2026-12-08", 7);
+    recordDayCount(dp3, "bridgesVerified", 2);
+    assert.equal(dayPlayToRecap(dp3).bridges, 2);
+
+    const rec3 = createSessionRecap();
+    recordSessionTutor(rec3, 2);
+    recordSessionBridge(rec3, 3);
+    assert.equal(rec3.tutor, 2);
+    assert.equal(rec3.bridges, 3);
 });

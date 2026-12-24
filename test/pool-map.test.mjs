@@ -1,16 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS } from "../src/constants.js";
-import { buildHelpedLookup, bumpTutorDepth, getTutorDepthMap, helpedCountInLookup } from "../src/alpha-log.js";
-import { mergeState } from "../src/local-scheduler.js";
-import { drawOverlays, drawRuler } from "../src/pool-map-overlays.js";
-import { PoolMapCanvas } from "../src/pool-map-canvas.js";
-import { MAP_WIKI_URL, renderMapGuide } from "../src/pool-map-inspector.js";
-import { PoolMapView } from "../src/pool-map-view.js";
-import { auditPool, pillarHeight } from "../src/pool-audit.js";
-import { SchedulerRouter } from "../src/scheduler.js";
-import { ReviewTracker } from "../src/tracker.js";
-import { applyMapWalkPlan } from "../src/ui-shared.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { buildHelpedLookup, bumpTutorDepth, getTutorDepthMap, helpedCountInLookup } from "../src/host/alpha-log.js";
+import { mergeState } from "../src/host/local-scheduler.js";
+import { drawOverlays, drawRuler } from "../src/ui/pool-map-overlays.js";
+import { collectBridgeNeighbors, drawGrid, drawPillar } from "../src/ui/pool-map-shapes.js";
+import { PoolMapCanvas } from "../src/ui/pool-map-canvas.js";
+import { MAP_WIKI_URL, renderMapGuide } from "../src/ui/pool-map-inspector.js";
+import { PoolMapView } from "../src/ui/pool-map-view.js";
+import { auditPool, pillarHeight } from "../src/core/pool-audit.js";
+import { SchedulerRouter } from "../src/host/scheduler.js";
+import { ReviewTracker } from "../src/host/tracker.js";
+import { applyMapWalkPlan } from "../src/ui/ui-shared.js";
 
 test("Map rotation fixes the chosen ground pivot, and ground and screen coordinates round-trip", () => {
     const cv = Object.assign(Object.create(PoolMapCanvas.prototype), {
@@ -323,4 +324,230 @@ test("Map handles live helped/tutor stats, burn undo, passive refill select, goa
     assert.equal(MAP_WIKI_URL, "https://github.com/MatsuriMW/cognitive-map/wiki");
     const horizon = cv.ground(400, -10000);
     assert.ok(Number.isFinite(horizon.x) && Number.isFinite(horizon.y));
+
+    const orderedPlan = applyMapWalkPlan([
+        { file: { path: "A.md" }, line: 1 },
+        { file: { path: "B.md" }, line: 2 },
+        { file: { path: "C.md" }, line: 3 },
+    ], {
+        scope: { keys: new Set(["A.md#1", "C.md#3"]), orderedKeys: ["C.md#3", "A.md#1"] },
+    });
+    assert.deepEqual(orderedPlan.map(x => `${x.file.path}#${x.line}`), ["C.md#3", "A.md#1"]);
+
+    view.onWalkEvent({ type: "previewDraft", preview: { uid: "", links: ["sys"], text: "Draft preview" } });
+    assert.ok(view.canvas.ghostPreview);
+    view.onWalkEvent({ type: "previewDraft", preview: null });
+    assert.equal(view.canvas.ghostPreview, null);
+
+    // #ct/check watchtower pillar and boundaryMode floor/overlays draw safely
+    c.it.typeTag = "#ct/check";
+    c.districtObj.boundaryZone = "cliff";
+    c.districtObj.watchtowers = 0;
+    cv.boundaryMode = true;
+    cv.cliffFill = "#e0a53c24";
+    cv.cliffStroke = "#e0a53cbb";
+    cv.blue = ["#51aef4", "#216ab4", "#103765"];
+    cv.fresh = ["#e4f4ff", "#7ba6c7", "#436e93"];
+    cv.rock = ["#738599", "#45566c", "#253344"];
+    cv.legacy = ["#aabacb", "#76899f", "#4e6074"];
+    cv.slab = "#d0dbe6";
+    cv.litSlab = "#dde8f5";
+    cv.cbd = "#d2e9ff";
+    cv.base = "#ecf1f8";
+    cv.shadow = "#0b172a44";
+    cv.hits = [];
+    cv.emptyHits = [];
+    assert.doesNotThrow(() => {
+        cv.floor();
+        drawPillar(cv, c, 1000);
+        drawOverlays(cv, 1000);
+    });
+    assert.equal(saveDepth, 0);
+});
+
+test("PoolMapCanvas supports right-drag pan, 2-finger pinch+pan, and double-click zoom", () => {
+    const winHandlers = new Map();
+    const elListeners = new Map();
+    const el = {
+        style: {},
+        clientWidth: 800,
+        clientHeight: 600,
+        width: 800,
+        height: 600,
+        getContext: () => ({}),
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+        addEventListener(type, fn) { elListeners.set(type, fn); },
+        removeEventListener(type) { elListeners.delete(type); },
+        setPointerCapture() {},
+        remove() {},
+    };
+    const host = {
+        ownerDocument: {
+            defaultView: {
+                ResizeObserver: class { observe() {} disconnect() {} },
+                performance: { now: () => 100 },
+                requestAnimationFrame: () => 1,
+                cancelAnimationFrame() {},
+                addEventListener(type, fn) { winHandlers.set(type, fn); },
+                removeEventListener(type) { winHandlers.delete(type); },
+            },
+        },
+        createEl: () => el,
+    };
+    const picked = [];
+    const cv = new PoolMapCanvas(host, (c) => picked.push(c));
+    cv.map = { w: 700, h: 482, cards: [], districts: [], empty: [] };
+    cv.width = 800; cv.height = 600;
+    cv.scale = 1; cv.ca = 1; cv.sa = 0;
+    cv.updateCenter();
+    cv.invalidate = () => {};
+
+    // Right-drag pan
+    el.onpointerdown({ button: 2, pointerId: 1, clientX: 100, clientY: 100, shiftKey: false });
+    el.onpointermove({ pointerId: 1, clientX: 150, clientY: 130, shiftKey: false });
+    assert.equal(cv.panX, 50);
+    assert.equal(cv.panY, 30);
+    assert.equal(cv._suppressCtx, true);
+    let ctxPrevented = false;
+    elListeners.get("contextmenu")?.({ preventDefault() { ctxPrevented = true; } });
+    assert.equal(ctxPrevented, true);
+    el.onpointerup({ button: 2, pointerId: 1, clientX: 150, clientY: 130 });
+
+    // 2-finger pinch + midpoint pan
+    cv.panX = 0; cv.panY = 0; cv.zoom = 1;
+    el.onpointerdown({ button: 0, pointerId: 10, clientX: 100, clientY: 100 });
+    el.onpointerdown({ button: 0, pointerId: 11, clientX: 200, clientY: 100 });
+    el.onpointermove({ pointerId: 10, clientX: 120, clientY: 140 });
+    assert.notEqual(cv.panY, 0, "2-finger midpoint shift pans camera");
+    el.onpointerup({ button: 0, pointerId: 10, clientX: 120, clientY: 140 });
+    el.onpointerup({ button: 0, pointerId: 11, clientX: 200, clientY: 100 });
+
+    // Double-click empty ground animates zoom
+    let animCall = null;
+    cv.animateTo = (wx, wy, wz, z) => { animCall = { wx, wy, wz, z }; };
+    el.ondblclick({ clientX: 400, clientY: 300 });
+    assert.ok(animCall && animCall.z > 1);
+
+    cv.dispose();
+    assert.equal(winHandlers.size, 0, "dispose removes window key/blur listeners");
+});
+
+test("animateAngle, animated reset, focusCourt, collectBridgeNeighbors, and legend spotlight rendering work seamlessly", () => {
+    // 1. animateAngle & animated reset
+    const cv = Object.assign(Object.create(PoolMapCanvas.prototype), {
+        invalidate() {}, scale: 1.3, cx: 500, cy: 300, width: 800, height: 600,
+        map: { w: 700, h: 482, cards: [], districts: [], empty: [] },
+        win: { performance: { now: () => 0 } },
+    });
+    cv.reset();
+    cv.pivot = { x: 40, y: -25 };
+    cv.animateAngle(cv.angle + Math.PI / 2);
+    assert.ok(cv.cameraAnim?.pivotRotate, "animateAngle schedules pivot-preserving rotation");
+    assert.ok(Math.abs(cv.cameraAnim.pivotRotate.delta - Math.PI / 2) < 1e-6);
+    cv.reset(true);
+    assert.ok(cv.cameraAnim?.fullReset, "reset(true) schedules smooth full reset");
+    cv.reset();
+    assert.equal(cv.cameraAnim, null, "sync reset() stays immediate for deterministic callers");
+
+    // 2. focusCourt zoom & repeat toggle back to parent district
+    const d = { name: "Tech", x: -120, y: -60, w: 180, h: 140 };
+    const r = { name: "Cache", x: -100, y: -40, w: 50, h: 40 };
+    cv.focusCourt(d, r, true);
+    assert.equal(cv.focusedDistrict, d);
+    assert.equal(cv.focusedCourt, r);
+    assert.ok((cv.cameraAnim?.to?.zoom || cv.zoom) >= 2.2);
+    cv.focusCourt(d, r, true);
+    assert.equal(cv.focusedDistrict, d);
+    assert.equal(cv.focusedCourt, null, "repeat focusCourt returns up to parent district");
+
+    // 3. collectBridgeNeighbors resolves shared link names with verified & cross-district priority
+    const c1 = { uid: "a#1", district: "D1", court: "Alpha", noteKey: "k1", links: ["beta", "gamma"], record: { s: 10 }, it: { text: "[[Beta]] [[Gamma]]" } };
+    const c2 = { uid: "b#1", district: "D2", court: "Beta", noteKey: "k2", links: ["beta"], record: { s: 15 }, it: { text: "[[Beta]]" } };
+    const c3 = { uid: "c#1", district: "D1", court: "Gamma", noteKey: "k3", links: ["gamma"], record: { s: 40 }, it: { text: "[[Gamma]]" } };
+    const cSameCourt = { uid: "d#1", district: "D1", court: "Alpha", noteKey: "k4", links: ["beta"], record: { s: 99 }, it: { text: "" } };
+    const mapStub = {
+        cards: [c1, c2, c3, cSameCourt],
+        linkIndex: new Map([["beta", [c1, c2, cSameCourt]], ["gamma", [c1, c3]]]),
+        linkNames: new Map([["beta", "Beta"], ["gamma", "Gamma"]]),
+    };
+    const neighbors = collectBridgeNeighbors(c1, mapStub, { verifiedBridges: new Set(["k1|k3"]) });
+    assert.equal(neighbors.length, 2, "excludes same-court card");
+    assert.equal(neighbors[0].card, c3, "verified bridge sorts first");
+    assert.equal(neighbors[0].verified, true);
+    assert.deepEqual(neighbors[0].sharedLinks, ["Gamma"]);
+    assert.equal(neighbors[1].card, c2);
+    assert.deepEqual(neighbors[1].sharedLinks, ["Beta"]);
+
+    // 4. drawFloor / drawPillar / drawOverlays with legendHighlight, bridgeFocus, hoverCardActive, courtHits
+    let saveDepth = 0;
+    const ctxStub = {
+        save() { saveDepth++; }, restore() { saveDepth--; }, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, ellipse() {}, roundRect() {},
+        fill() {}, stroke() {}, setLineDash() {}, measureText: () => ({ width: 24 }), fillText() {},
+    };
+    Object.assign(c1, { x: 0, y: 0, size: 10, height: 20, solid: 20, stage: 2, recall: 1, category: "active_fsrs" });
+    Object.assign(c2, { x: 30, y: 10, size: 10, height: 15, solid: 15, stage: 1, recall: 1, category: "active_fsrs" });
+    Object.assign(c3, { x: -25, y: 15, size: 10, height: 18, solid: 18, stage: 2, recall: 1, category: "active_fsrs" });
+    d.courts = [r]; r.cards = [c1]; d.cards = [c1, c3];
+    const renderCv = Object.assign(Object.create(PoolMapCanvas.prototype), {
+        ctx: ctxStub, width: 900, height: 600, scale: 3, cx: 450, cy: 300, ca: 1, sa: 0,
+        tx: 0, ty: 0, zoom: 2, angle: 0, pivot: { x: 0, y: 0 },
+        map: { w: 200, h: 140, districts: [d], cards: [c1, c2, c3], empty: [], linkIndex: mapStub.linkIndex, linkNames: mapStub.linkNames },
+        trail: [], pulses: [], rail: [], districtHits: [], courtHits: [], hits: [], emptyHits: [],
+        verifiedBridges: new Set(["k1|k3"]), legendHighlight: new Set([c1, c3]),
+        _legendXray: true, bridgeFocus: c2, hovered: c1, hoverCardActive: true, focusedCourt: r,
+        paper: "#fff", ink: "#000", edge: "#888", accent: "#06c", hot: ["#f90"], root: ["#123", "#234", "#345"],
+        monument: ["#eee"], blue: ["#51aef4", "#216ab4", "#103765"], fresh: ["#e4f4ff", "#7ba6c7", "#436e93"],
+        rock: ["#738599", "#45566c", "#253344"], legacy: ["#aabacb", "#76899f", "#4e6074"],
+        slab: "#d0dbe6", litSlab: "#dde8f5", cbd: "#d2e9ff", base: "#ecf1f8", shadow: "#0b172a44",
+    });
+    assert.doesNotThrow(() => {
+        renderCv.floor();
+        drawPillar(renderCv, c1, 1000);
+        drawPillar(renderCv, c2, 1000);
+        drawOverlays(renderCv, 1000);
+    });
+    assert.equal(saveDepth, 0);
+    assert.ok(renderCv.courtHits.some(h => h.r === r), "zoomed-in court label registers clickable hit box");
+});
+
+test("healthMode palette, drawGrid frame, priority district labels, rulerHits, and point-array focusBounds work cleanly", () => {
+    let saveDepth = 0;
+    const ctxStub = {
+        save() { saveDepth++; }, restore() { saveDepth--; }, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, ellipse() {}, roundRect() {},
+        fill() {}, stroke() {}, setLineDash() {}, measureText: () => ({ width: 20 }), fillText() {},
+    };
+    const dInactiveHuge = { name: "HugeEmpty", x: -80, y: -50, w: 120, h: 100, count: 500, active: 0, drafts: 0, courts: [], cards: [] };
+    const cAct = { uid: "a1", district: "ActiveSmall", court: "Alpha", x: 50, y: 10, size: 10, height: 26, solid: 26, stage: 2, recall: 0.8, category: "active_fsrs", links: [], record: { s: 25 } };
+    const dActiveSmall = { name: "ActiveSmall", x: 35, y: 0, w: 40, h: 35, count: 5, active: 1, drafts: 0, courts: [], cards: [cAct] };
+    dInactiveHuge.courts = [{ name: "HugeEmpty", x: -80, y: -50, w: 120, h: 100, cards: [] }];
+    dActiveSmall.courts = [{ name: "Alpha", x: 35, y: 0, w: 40, h: 35, cards: [cAct] }];
+
+    const cv = Object.assign(Object.create(PoolMapCanvas.prototype), {
+        ctx: ctxStub, width: 900, height: 600, scale: 1.5, cx: 450, cy: 300, ca: 1, sa: 0,
+        tx: 0, ty: 0, zoom: 1, angle: 0, pivot: { x: 0, y: 0 },
+        map: { w: 200, h: 140, districts: [dInactiveHuge, dActiveSmall], cards: [cAct], empty: [] },
+        trail: [], pulses: [], rail: [], rulerHits: [], districtHits: [], courtHits: [], hits: [], emptyHits: [],
+        healthMode: true, hoveredRuler: 7, activeRulerDays: 7,
+        gridColor: "#333", paper: "#fff", ink: "#000", edge: "#888", accent: "#06c", hot: ["#f90"],
+        root: ["#123", "#234", "#345"], monument: ["#eee"], blue: ["#51aef4", "#216ab4", "#103765"],
+        fresh: ["#e4f4ff", "#7ba6c7", "#436e93"], rock: ["#738599", "#45566c", "#253344"], legacy: ["#aabacb", "#76899f", "#4e6074"],
+        healthGood: ["#4bd29b", "#2a8c66", "#16503a"], healthWarn: ["#f2b755", "#be7c1e", "#6d450c"], healthBad: ["#f27676", "#b84545", "#692222"],
+        weatherWarn: "#e8a849",
+        invalidate() {}, win: { performance: { now: () => 0 } },
+    });
+    assert.doesNotThrow(() => {
+        drawGrid(cv);
+        drawPillar(cv, cAct, 1000);
+        drawOverlays(cv, 1000);
+        drawRuler(cv);
+    });
+    assert.equal(saveDepth, 0);
+    assert.ok(cv.rulerHits.length >= 5, "drawRuler registers clickable day ticks");
+    assert.ok(cv.districtHits.some(h => h.d === dActiveSmall), "active district wins priority label even when smaller");
+
+    // focusBounds accepts card arrays in addition to district boxes
+    cv.focusBounds([cAct, { x: -40, y: -20, size: 10 }]);
+    assert.ok((cv.cameraAnim?.to?.zoom || cv.zoom) >= 1.15);
 });

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { shiftIsoDay } from "../src/card-meta.js";
+import { shiftIsoDay } from "../src/core/card-meta.js";
 import {
     buildAlphaProfile,
     buildCustomRuleSet,
@@ -16,8 +16,8 @@ import {
     parsePendingKeys,
     rankAndDedupeCandidates,
     redactText,
-} from "../src/delta.js";
-import { buildPrivateRe, trimSlashes } from "../src/utils.js";
+} from "../src/core/delta.js";
+import { buildPrivateRe, trimSlashes } from "../src/core/utils.js";
 
 const EMPTY_LABELS = () => ({ promoted: 0, dismissed: 0, pending: 0, unlabeled: 0 });
 const EMPTY_OUTCOMES = () => ({ helped: 0, retired: 0 });

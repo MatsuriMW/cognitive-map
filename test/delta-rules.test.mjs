@@ -22,7 +22,7 @@ import {
     redactText,
     scoreAlphaSignal,
     splitBeliefArrow,
-} from "../src/delta.js";
+} from "../src/core/delta.js";
 
 test("parseCustomRules parses literals, CJK/emoji, #ct/* tags, safe /regex/iu, and flags invalid patterns", () => {
     const raw = [
@@ -160,6 +160,7 @@ test("buildAlphaProfile and scoreAlphaSignal boost _helped topics and filter/dep
         "---",
         "- 2026-12-06 `obs1` [obsolete] [[Webpack4]] · Old/Build.md#L4",
         "- 2026-12-06 `mrg1` [merged] [[CSS]] · Notes/CSS.md#L8",
+        "- 2026-12-06 `cry1` [crystallized] [[Cache]] · Notes/Cache.md#L9",
         "- 2026-12-07 `hk1` [obsolete] [[Redis]] · Concepts/Redis.md#L10",
     ].join("\n");
 
@@ -167,6 +168,7 @@ test("buildAlphaProfile and scoreAlphaSignal boost _helped topics and filter/dep
     assert.equal(prof.helpedTopics.get("redis"), 2);
     assert.equal(prof.obsoleteKeys.has("obs1"), true);
     assert.equal(prof.obsoleteKeys.has("mrg1"), false, "[merged] key must not be treated as obsolete");
+    assert.equal(prof.obsoleteKeys.has("cry1"), false, "[crystallized] key must not be treated as obsolete");
     assert.equal(prof.obsoleteKeys.has("hk1"), false, "helped key takes precedence over obsolete");
     assert.equal(prof.obsoleteTopics.has("webpack4"), true);
     assert.equal(prof.obsoleteTopics.has("redis"), false);
@@ -184,4 +186,36 @@ test("buildAlphaProfile and scoreAlphaSignal boost _helped topics and filter/dep
     // P0 or /btw on obsolete topic is NOT penalized
     assert.equal(scoreAlphaSignal({ tier: "P0", isBtw: false, projects: ["Webpack4"], query: "loader", text: "什么是 loader？" }, prof).bonus, 0);
     assert.equal(scoreAlphaSignal({ tier: "P1", isBtw: true, projects: ["Webpack4"], query: "loader", text: "为什么用 loader？" }, prof).bonus, 0);
+});
+
+test("findExistingCardMatch ignores generic body-only ASCII hits while matching direct concept stems/wikilinks", () => {
+    const indexed = indexExistingCards([
+        {
+            file: { path: "Econ/SupplyAndDemand.md" },
+            line: 2,
+            links: ["supply and demand"],
+            text: "- [[Supply and Demand]] Market clearing equilibrium #card\n  - Requires active agent participation and price discovery in competitive auctions.",
+        },
+        {
+            file: { path: "AI/AgentCard.md" },
+            line: 0,
+            links: ["agent"],
+            text: "- [[Agent]] 什么是多智能体上下文隔离？ #card\n  - 避免工具状态与记忆互相污染。",
+        },
+    ]);
+
+    const bodyFalsePositive = findExistingCardMatch({
+        text: "为什么 agent 在分布式事务失败恢复时需要补偿幂等键？",
+        query: "agent",
+        conceptHint: "",
+    }, null, [indexed[0]]);
+    assert.equal(bodyFalsePositive, null, "body-only 'active agent' in unrelated Supply and Demand card must not match generic query 'agent'");
+
+    const stemHit = findExistingCardMatch({
+        text: "什么是 Agent？",
+        query: "agent",
+        conceptHint: "Agent",
+    }, null, [indexed[1]]);
+    assert.ok(stemHit, "direct concept stem/wikilink card must still match");
+    assert.equal(stemHit.ref, "AI/AgentCard.md#L1");
 });

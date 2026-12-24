@@ -151,3 +151,8 @@ export class Menu {
 }
 export const MarkdownRenderer = { render: async () => {} };
 export function setIcon() {}
+export class Scope { register() {} }
+export class Plugin {}
+export class PluginSettingTab {}
+export class Setting {}
+export const Platform = { isMobile: false };

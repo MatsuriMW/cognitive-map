@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { deltaKey } from "../src/delta.js";
+import { deltaKey } from "../src/core/delta.js";
 import { collectReplay, diffReplay } from "../scripts/replay-delta.mjs";
 
 test("collectReplay tags historical decisions, respects block-level privateLinks, and diffReplay spots changes", () => {

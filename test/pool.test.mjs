@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allCards, CardPool } from "../src/pool.js";
-import { DEFAULTS } from "../src/constants.js";
-import { initI18n } from "../src/i18n.js";
+import { allCards, CardPool } from "../src/host/pool.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { initI18n } from "../src/i18n/i18n.js";
 
 function createVaultHarness(fileMap, caches = {}, dailyOpts = {}) {
     const files = new Map();

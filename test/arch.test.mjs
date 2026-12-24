@@ -2,122 +2,52 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { STR } from "../src/i18n.js";
+import eslintConfig from "../eslint.config.mjs";
+import { STR } from "../src/i18n/i18n.js";
+import { checkDirectiveComments, checkLayersAndCycles, runArchLint } from "../scripts/lint-arch.mjs";
 
 const SRC_DIR = path.resolve("src");
-const LAYERS = {
-    "constants.js": 0,
-    "utils.js": 0,
-    "card-meta.js": 0,
-    "card-text.js": 0,
-    "delta.js": 0,
-    "delta-draft.js": 0,
-    "delta-rules.js": 0,
-    "fsrs.js": 0,
-    "gamify.js": 0,
-    "i18n.js": 0,
-    "subjects.js": 0,
-    "pool-audit.js": 0,
-    "alpha-log.js": 1,
-    "anki.js": 1,
-    "harvest.js": 1,
-    "inbox.js": 1,
-    "local-scheduler.js": 1,
-    "pool.js": 1,
-    "relay.js": 1,
-    "scheduler.js": 1,
-    "tracker.js": 1,
-    "tutor-llm.js": 1,
-    "vault-edit.js": 1,
-    "dom.js": 2,
-    "audio-fx.js": 2,
-    "focus.js": 2,
-    "fx.js": 2,
-    "gamepad.js": 2,
-    "gamify-ui.js": 2,
-    "harvest-view.js": 2,
-    "inbox-tools.js": 2,
-    "interlude.js": 2,
-    "settings.js": 2,
-    "swipe.js": 2,
-    "sync-panel.js": 2,
-    "triage-view.js": 2,
-    "tutor-chat.js": 2,
-    "ui-shared.js": 2,
-    "pool-map-canvas.js": 2,
-    "pool-map-inspector.js": 2,
-    "pool-map-overlays.js": 2,
-    "pool-map-shapes.js": 2,
-    "pool-map-view.js": 2,
-    "view.js": 2,
-    "walk-card.js": 2,
-    "main.js": 3,
-};
 
-const NODE_BUILTINS = new Set([
-    "assert", "buffer", "child_process", "crypto", "events", "fs", "http", "https",
-    "net", "os", "path", "process", "stream", "timers", "url", "util", "vm", "zlib",
-    "electron",
-]);
-
-function readSrcFiles() {
-    return fs.readdirSync(SRC_DIR).filter((f) => f.endsWith(".js")).sort();
+function readSrcFiles(dir = SRC_DIR, base = dir, out = []) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const abs = path.join(dir, ent.name);
+        if (ent.isDirectory()) readSrcFiles(abs, base, out);
+        else if (ent.name.endsWith(".js")) out.push(path.relative(base, abs).replace(/\\/g, "/"));
+    }
+    return out.sort();
 }
 
-function parseImports(code) {
-    const specs = [];
-    for (const m of code.matchAll(/(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g)) {
-        specs.push(m[1]);
-    }
-    return specs;
-}
-
-test("all src/*.js files are declared in LAYERS and stay <= 450 lines", () => {
-    const files = readSrcFiles();
-    assert.deepEqual(files, Object.keys(LAYERS).sort());
-    for (const f of files) {
-        const lines = fs.readFileSync(path.join(SRC_DIR, f), "utf8").split("\n").length;
-        assert.ok(lines <= 450, `${f} has ${lines} lines (limit 450)`);
-    }
+test("path-derived lint-arch passes cleanly on the real src/ tree", () => {
+    const res = runArchLint();
+    assert.equal(res.ok, true, res.errors.join("\n"));
+    assert.ok(res.fileCount >= 60);
 });
 
-test("strict acyclic layer hierarchy and zero Node/Electron imports", () => {
-    const graph = new Map();
-    for (const f of readSrcFiles()) {
-        const layer = LAYERS[f];
-        const code = fs.readFileSync(path.join(SRC_DIR, f), "utf8");
-        const deps = [];
-        for (const spec of parseImports(code)) {
-            if (spec.startsWith("node:") || NODE_BUILTINS.has(spec)) {
-                assert.fail(`${f} imports forbidden Node/Electron module: ${spec}`);
-            }
-            if (layer === 0 && (spec === "obsidian" || spec.startsWith("@codemirror/"))) {
-                assert.fail(`L0 module ${f} cannot import ${spec}`);
-            }
-            if (layer === 1 && spec.startsWith("@codemirror/")) {
-                assert.fail(`L1 module ${f} cannot import ${spec}`);
-            }
-            if (spec.startsWith("./")) {
-                const target = spec.slice(2);
-                assert.ok(target in LAYERS, `${f} imports unknown module ${target}`);
-                assert.notEqual(target, "main.js", `${f} cannot import entry main.js`);
-                assert.ok(LAYERS[target] <= layer, `Layer violation: ${f} (L${layer}) imports ${target} (L${LAYERS[target]})`);
-                deps.push(target);
-            }
-        }
-        graph.set(f, deps);
-    }
+test("lint-arch blocks stray root files, layer leaks, cycles, and unreasoned suppressions", () => {
+    const layerErrs = checkLayersAndCycles({
+        "stray.js": "export const x = 1;\n",
+        "core/bad.js": 'import { y } from "../host/h.js";\nexport const x = y;\n',
+        "host/h.js": 'import { x } from "../core/bad.js";\nexport const y = x;\n',
+        "main.js": "export default {};\n",
+    });
+    assert.ok(layerErrs.some((e) => e.includes("Unlayered path: src/stray.js")));
+    assert.ok(layerErrs.some((e) => e.includes("Layer violation: src/core/bad.js")));
+    assert.ok(layerErrs.some((e) => e.includes("Circular dependency")));
 
-    // Cycle check via DFS
-    const state = new Map();
-    const visit = (node, trail = []) => {
-        if (state.get(node) === 1) assert.fail(`Circular dependency: ${[...trail, node].join(" -> ")}`);
-        if (state.get(node) === 2) return;
-        state.set(node, 1);
-        for (const next of graph.get(node) || []) visit(next, [...trail, node]);
-        state.set(node, 2);
-    };
-    for (const f of graph.keys()) visit(f);
+    const dirErrs = checkDirectiveComments({
+        "core/bad.js": "// eslint-disable-next-line no-undef\n// @ts-ignore\n// @ts-expect-error\nexport const a = 1;\n",
+        "core/good.js": "// eslint-disable-next-line no-undef -- ambient\n// @ts-expect-error -- stub\nexport const b = 1;\n",
+        "core/safe.js": 'export const s = "// eslint-disable-next-line foo // @ts-ignore";\n',
+    });
+    assert.equal(dirErrs.length, 3, dirErrs.join("; "));
+
+    const astOnlyErrs = checkLayersAndCycles({
+        "core/safe.js": 'export const note = "import { bad } from \'../host/bad.js\';";\n// export { x } from "../ui/leak.js";\n',
+        "core/broken.js": "export const broken = (\n",
+        "main.js": "export default {};\n",
+    });
+    assert.ok(!astOnlyErrs.some((e) => e.includes("core/safe.js")), astOnlyErrs.join("; "));
+    assert.ok(astOnlyErrs.some((e) => e.includes("Syntax parse error in src/core/broken.js")), astOnlyErrs.join("; "));
 });
 
 test("STR.zh and STR.en have identical keys and zero unused i18n keys", () => {
@@ -126,11 +56,11 @@ test("STR.zh and STR.en have identical keys and zero unused i18n keys", () => {
     assert.deepEqual([...zhKeys].filter((k) => !enKeys.has(k)), []);
     assert.deepEqual([...enKeys].filter((k) => !zhKeys.has(k)), []);
 
-    const i18nBody = fs.readFileSync(path.join(SRC_DIR, "i18n.js"), "utf8").split("export function initI18n")[1] || "";
+    const i18nBody = fs.readFileSync(path.join(SRC_DIR, "i18n/i18n.js"), "utf8").split("export function initI18n")[1] || "";
     const corpus = [
         i18nBody,
         ...readSrcFiles()
-            .filter((f) => f !== "i18n.js")
+            .filter((f) => !f.startsWith("i18n/"))
             .map((f) => fs.readFileSync(path.join(SRC_DIR, f), "utf8")),
     ].join("\n");
     const dynamic = new Set(["ease1", "ease2", "ease3", "ease4", "r7", "r30", "rAll"]);
@@ -162,4 +92,33 @@ test("manifest.json, package.json, and versions.json stay version-synced", () =>
     const versions = JSON.parse(fs.readFileSync(path.resolve("versions.json"), "utf8"));
     assert.equal(manifest.version, pkg.version);
     assert.equal(versions[manifest.version], manifest.minAppVersion);
+});
+
+test("eslint L0 no-restricted-globals uses path globs for src/core and src/i18n", () => {
+    const l0RuleBlock = eslintConfig.find((entry) => entry.rules?.["no-restricted-globals"]);
+    assert.ok(l0RuleBlock, "eslint.config.mjs must define an L0 no-restricted-globals override");
+    assert.deepEqual([...l0RuleBlock.files].sort(), ["src/core/**/*.js", "src/i18n/**/*.js"]);
+});
+
+test("docs architectural SVGs are valid XML documents without Z(S, reps) formula regression", () => {
+    const expectedSvgs = [
+        "cognitive-map-architecture.svg",
+        "cognitive-map-architecture-en.svg",
+        "cognitive-map-dsr-anatomy.svg",
+        "cognitive-map-dsr-anatomy-en.svg",
+        "cognitive-map-pillar-dynamics.svg",
+        "cognitive-map-pillar-dynamics-en.svg",
+        "cognitive-map-pillar-tiers.svg",
+        "cognitive-map-pillar-tiers-en.svg",
+    ];
+    const docsDir = path.resolve("docs");
+    const actualSvgs = fs.readdirSync(docsDir).filter((f) => f.endsWith(".svg")).sort();
+    assert.deepEqual(actualSvgs, [...expectedSvgs].sort());
+    for (const file of expectedSvgs) {
+        const raw = fs.readFileSync(path.join(docsDir, file), "utf8").trim();
+        assert.ok(raw.startsWith("<svg"), `${file} must start with <svg`);
+        assert.ok(raw.endsWith("</svg>"), `${file} must end with </svg>`);
+        assert.equal((raw.match(/<svg\b/g) || []).length, (raw.match(/<\/svg>/g) || []).length, `${file} has unbalanced <svg> tags`);
+        assert.ok(!/Z\s*\(\s*S\s*,\s*reps\s*\)/.test(raw), `${file} contains deprecated Z(S, reps) formula`);
+    }
 });

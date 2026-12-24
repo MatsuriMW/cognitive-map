@@ -10,7 +10,7 @@ import {
     normalizeProviderUrl,
     parseTutorResponse,
     resolveTutorEngine,
-} from "../src/tutor-llm.js";
+} from "../src/host/tutor-llm.js";
 
 test("resolveTutorEngine falls back to builtin without agent-deck and respects choice when present", () => {
     assert.equal(resolveTutorEngine("auto", false), "builtin");

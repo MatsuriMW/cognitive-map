@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { AnkiClient } from "../src/anki.js";
-import { CLAIM_STALE_MS, DEFAULTS, ONLINE_MS, RELAY_KEYS } from "../src/constants.js";
-import { initI18n, t } from "../src/i18n.js";
-import { CardPool } from "../src/pool.js";
-import { Relay, SyncManager } from "../src/relay.js";
-import { SubjectIndex } from "../src/subjects.js";
-import { ReviewTracker, todayKey } from "../src/tracker.js";
+import { AnkiClient } from "../src/host/anki.js";
+import { CLAIM_STALE_MS, DEFAULTS, ONLINE_MS, RELAY_KEYS } from "../src/core/constants.js";
+import { initI18n, t } from "../src/i18n/i18n.js";
+import { CardPool } from "../src/host/pool.js";
+import { Relay, SyncManager } from "../src/host/relay.js";
+import { SubjectIndex } from "../src/host/subjects.js";
+import { ReviewTracker, todayKey } from "../src/host/tracker.js";
 import { createFetchRequestUrl, setRequestUrl } from "./helpers/obsidian-stub.mjs";
 
 function listen(server) {

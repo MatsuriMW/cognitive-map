@@ -1,6 +1,6 @@
 import js from "@eslint/js";
 
-const RESTRICTED_SYNTAX = [
+const BASE_RESTRICTED = [
     {
         selector: "AssignmentExpression[left.type='MemberExpression'][left.property.name=/^(innerHTML|outerHTML)$/]",
         message: "Avoid raw innerHTML/outerHTML assignment; use Obsidian DOM helpers instead.",
@@ -17,7 +17,60 @@ const RESTRICTED_SYNTAX = [
         selector: "TemplateElement[value.raw=/(^|[\\\\/])\\.obsidian([\\\\/]|$)/]",
         message: "Never hardcode '.obsidian' in template literals; use vault configDir or manifest.dir.",
     },
+    {
+        selector: "Property[key.name='undo'] > ArrowFunctionExpression[body.type='Literal'][body.value=false], Property[key.name='undo'] > :matches(ArrowFunctionExpression, FunctionExpression) > BlockStatement[body.length=1] > ReturnStatement[argument.type='Literal'][argument.value=false]",
+        message: "Never ship a fake no-op undo returning literal false; implement real state restoration or omit undo.",
+    },
 ];
+
+const SCOPED_RESTRICTED = [
+    {
+        allow: ["src/host/bridges.js"],
+        selector: "MemberExpression[object.property.name='plugins'][property.name='plugins'], MemberExpression[object.property.name='plugins'][property.value='plugins'], VariableDeclarator[id.type='ObjectPattern']:matches([init.property.name='plugins'], [init.expression.property.name='plugins']) Property[key.name='plugins']",
+        message: "Probe external plugins only through src/host/bridges.js.",
+    },
+    {
+        allow: ["src/host/alpha-log.js"],
+        selector: "Literal[value=/_(?:dismissed|promoted|helped|retired)\\.md\\b/], TemplateElement[value.raw=/_(?:dismissed|promoted|helped|retired)\\.md\\b/]",
+        message: "Access Cognitive Delta lifecycle logs (_dismissed/_promoted/_helped/_retired.md) only through src/host/alpha-log.js.",
+    },
+    {
+        allow: ["src/core/item-ref.js"],
+        selector: "CallExpression[callee.name='trimSlashes'] MemberExpression[property.name='inboxFolder']",
+        message: "Read normalized inboxFolder via getInboxDir(plugin) from src/core/item-ref.js.",
+    },
+    {
+        allow: ["src/core/item-ref.js"],
+        selector: "TemplateLiteral:has(MemberExpression[property.name='path']) > TemplateElement[value.raw=/^#L/]",
+        message: "Build 1-based source locators via itemSrcRef(item) from src/core/item-ref.js (prevents 0-based #L off-by-one bugs).",
+    },
+    {
+        allow: ["src/host/vault-edit.js", "src/main.js"],
+        selector: "AssignmentExpression[left.type='MemberExpression'][left.property.name='cache']:matches([left.object.name='poolService'], [left.object.property.name='poolService'])",
+        message: "Invalidate pool cache via invalidateVaultCaches() or plugin.notify('pool') instead of mutating poolService.cache directly.",
+    },
+    {
+        allow: ["src/ui/audio-fx.js", "src/ui/fx.js", "src/ui/sound-controller.js"],
+        selector: "Identifier[name='AudioFX']",
+        message: "Play sound cues via playSoundCue() / stopPendingSounds() in src/ui/sound-controller.js instead of referencing AudioFX directly.",
+    },
+];
+
+const RESTRICTED_RULES_ALL = [
+    ...BASE_RESTRICTED,
+    ...SCOPED_RESTRICTED.map(({ selector, message }) => ({ selector, message })),
+];
+
+const SCOPED_OVERRIDES = [...new Set(SCOPED_RESTRICTED.flatMap((s) => s.allow))].map((file) => ({
+    files: [file],
+    rules: {
+        "no-restricted-syntax": [
+            "error",
+            ...BASE_RESTRICTED,
+            ...SCOPED_RESTRICTED.filter((s) => !s.allow.includes(file)).map(({ selector, message }) => ({ selector, message })),
+        ],
+    },
+}));
 
 const BROWSER_OBSIDIAN_GLOBALS = {
     window: "readonly",
@@ -74,25 +127,14 @@ export default [
             "prefer-const": ["error", { destructuring: "all" }],
             "eqeqeq": ["error", "always", { null: "ignore" }],
             "no-empty": ["error", { allowEmptyCatch: true }],
+            "no-console": ["error", { allow: ["warn", "error"] }],
             "no-unused-expressions": "error",
-            "no-restricted-syntax": ["error", ...RESTRICTED_SYNTAX],
+            "no-restricted-syntax": ["error", ...RESTRICTED_RULES_ALL],
         },
     },
+    ...SCOPED_OVERRIDES,
     {
-        files: [
-            "src/constants.js",
-            "src/utils.js",
-            "src/card-meta.js",
-            "src/card-text.js",
-            "src/delta.js",
-            "src/delta-draft.js",
-            "src/delta-rules.js",
-            "src/fsrs.js",
-            "src/gamify.js",
-            "src/i18n.js",
-            "src/subjects.js",
-            "src/pool-audit.js",
-        ],
+        files: ["src/core/**/*.js", "src/i18n/**/*.js"],
         rules: {
             "no-restricted-globals": [
                 "error",

@@ -23,7 +23,7 @@ import {
     previewRatings,
     reviewCard,
     shortTermStability,
-} from "../src/fsrs.js";
+} from "../src/core/fsrs.js";
 
 test("FSRS weight normalization and input validation handle FSRS-6 (21) and FSRS-5 (19)", () => {
     assert.equal(normalizeWeights("").length, 21);

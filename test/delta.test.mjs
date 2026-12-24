@@ -1,17 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseSrcRef } from "../src/card-meta.js";
+import { parseSrcRef } from "../src/core/card-meta.js";
 import {
     BTW_WEIGHT_BONUS,
+    CARD_OR_CLOZE_RE,
     buildTemplateDraft,
     classifyQuestion,
     extractJournalCandidates,
+    normalizeDeltaText,
     normalizeLlmDraft,
     parseBtwInput,
     parseDreamMemoryCandidate,
+    parsePendingNorms,
     rankAndDedupeCandidates,
     redactText,
-} from "../src/delta.js";
+} from "../src/core/delta.js";
 
 test("parseBtwInput recognizes literal /btw, Claude XML command, and DSH btw prefixes", () => {
     assert.deepEqual(parseBtwInput("/btw 什么是幂等性？"), { isBtw: true, text: "什么是幂等性？", origin: "slash-btw" });
@@ -374,4 +377,60 @@ test("parseDreamMemoryCandidate extracts multi-line answer body and extractJourn
     assert.match(doneCands[0].answer, /从 0 指数爬升/);
     assert.equal(doneCands[1].source, "deck:done");
     assert.equal(doneCands[1].suggestedType, "#ct/correction");
+
+    const topoRes = rankAndDedupeCandidates([
+        { key: "t1", tier: "P1", baseScore: 60, score: 60, isBtw: false, reasons: ["contrast"], projects: ["NewSpot"], text: "[[NewSpot]] 为什么需要？", query: "NewSpot", date: "2026-12-13" },
+        { key: "t2", tier: "P1", baseScore: 60, score: 60, isBtw: false, reasons: ["contrast"], projects: ["OldSat"], text: "[[OldSat]] 为什么慢？", query: "OldSat", date: "2026-12-13" },
+    ], {
+        topologyProfile: {
+            spotlightTopics: new Set(["newspot"]),
+            frontierTopics: new Set(),
+            debtTopics: new Set(),
+            saturatedTopics: new Set(["oldsat"]),
+        },
+    });
+    assert.equal(topoRes.candidates[0].key, "t1");
+    assert.equal(topoRes.candidates[0].score, 76);
+    assert.equal(topoRes.candidates[0].reasons.includes("spotlight"), true);
+    assert.equal(topoRes.candidates[1].score, 54);
+    assert.equal(topoRes.candidates[1].saturated, true);
+});
+
+test("delta skips attached #card, card children, verification/UI chatter, and cross-session Tutor duplicates", () => {
+    assert.equal(CARD_OR_CLOZE_RE.test("- 讲解#card"), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- [[自媒体]]#card"), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- topic #flashcard"), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- topic #card-reverse"), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- {{c1::cloze}} body"), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- ==cloze=="), true);
+    assert.equal(CARD_OR_CLOZE_RE.test("- 讨论 #card-walk 插件改动"), false);
+
+    const journalMd = [
+        "- 什么是“零整比高”？ ==维修配件总价远超整车售价==",
+        "  - 什么是“零整比高”？",
+        "  - 为什么配件折扣会影响零整比？",
+        "- [[自媒体]] 讲解#card",
+        "  - 什么是黄金三秒？",
+        "- 为什么 [[FSRS]] 间隔增长取决于 Retrievability 而不是固定乘数？",
+    ].join("\n");
+    const cands = extractJournalCandidates("日记/2026_12_13.md", journalMd, {
+        fileDate: "2026-12-13",
+        startDate: "2026-12-10",
+        endDate: "2026-12-13",
+    });
+    assert.equal(cands.length, 1);
+    assert.match(cands[0].text, /FSRS/);
+
+    assert.equal(classifyQuestion("What is the Project verification phrase for RouteOmega?", { mode: "transcript" }), null);
+    assert.equal(classifyQuestion("刷新之后会不会重置状态？", { mode: "transcript" }), null);
+
+    const queueMd = "- [ ] [[route-omega]] 为什么局部均衡不能直接外推全局最优？ #ct/tutor <!-- cw:src=codex:old-sid#R1;cool=2026-12-12;key=old111 -->";
+    const pendingNorms = parsePendingNorms(queueMd);
+    assert.equal(pendingNorms.has(normalizeDeltaText("为什么局部均衡不能直接外推全局最优？")), true);
+    const ranked = rankAndDedupeCandidates([
+        { key: "new222", tier: "P1", baseScore: 70, score: 70, isBtw: false, reasons: ["contrast"], projects: ["route-omega"], text: "为什么局部均衡不能直接外推全局最优？", date: "2026-12-13" },
+        { key: "keep333", tier: "P1", baseScore: 70, score: 70, isBtw: false, reasons: ["concept"], projects: ["db"], text: "什么是 MVCC 的 ReadView 可见性规则？", date: "2026-12-13" },
+    ], { pendingNorms });
+    assert.equal(ranked.stats.skippedPending, 1);
+    assert.deepEqual(ranked.candidates.map((c) => c.key), ["keep333"]);
 });

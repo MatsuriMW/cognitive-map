@@ -1,7 +1,7 @@
 # Cognitive Map × Cognitive Delta：认知增量工作流与卡片分类 Spec
 
-- **版本与状态**：`Cognitive Map v1.7.0`（46 个 `src/*.js` 模块），**Cognitive Delta Loop（认知增量循环）** 全链条已完整落地并可用（独立运行或与 Agent Deck / `daily-delta` 协作），并在 2.5D 认知地图中直接呈现 Inbox 施工架、`_helped.md` Alpha CBD 照明与 `_retired.md` 城市更新计数。
-- **与 `DESIGN.md` 的关系**：[DESIGN.md](../DESIGN.md) 概括插件整体能力、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步；[card-architecture-visualization-spec.md](./card-architecture-visualization-spec.md) 定义 2.5D 认知地图可视化与建筑映射；本文定义面向认知债务治理的分类契约、跨源收集、Alpha 正负效用反哺排序、候诊室极低摩擦分诊、独立排程规格、性能基线与验证门禁。
+- **版本与状态**：**56 个 `src/*.js` 模块**（全阶段落地），**Cognitive Delta Loop（认知增量循环）** 全链条已完整落地并可用（独立运行或与 Agent Deck / `daily-delta` 协作），并与 2.5D 认知地图全面打通 Inbox 施工架与落位预演、`_helped.md` Alpha CBD / Wild Hit 正信号确认、`[crystallized]` 街坊结晶及 `Map → Delta` 拓扑反哺排序（详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)）。
+- **与 `DESIGN.md` 的关系**：[DESIGN.md](../DESIGN.md) 概括插件整体能力、Anki / 内置 FSRS-6 双排程与 Upstash 实时同步；[card-architecture-visualization-spec.md](./card-architecture-visualization-spec.md) 定义 2.5D 认知地图可视化与建筑映射；[cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md) 定义 `Map → Delta` 双向飞轮、街坊结晶、跨卡盲审演练、野生命中与哨塔架构；本文定义面向认知债务治理的分类契约、跨源收集、Alpha 正负效用反哺排序、候诊室极低摩擦分诊、独立排程规格、性能基线与验证门禁。
 
 ---
 
@@ -104,7 +104,7 @@ flowchart LR
   - `Card Inbox/_dismissed.md`：记录主动「放过」或合并清理源草稿时的去重 `key`（超过 90 天自动修剪）。
   - `Card Inbox/_promoted.md`：记录「收进」「保存并收进」或「直接收进」正式笔记的 `key`，用于 7 天周预算计数并在同时间窗内阻止重复扫回。
   - `Card Inbox/_helped.md`：记录刷卡时按外置 `★` 按钮或 `S` 键标注「现实用上了」的卡片 `key`、`[[主题]]` 与来源路径，既驱动卡片正面 `★ N` 徽章，也通过 `buildAlphaProfile()` 对后续收割中的同主题新候选赋予 `+12..+18` 正向提权（`★ 高效用域`）。
-  - `Card Inbox/_retired.md`：记录「已过时退卡（`[obsolete]`）」与多卡合并退卡（`[merged]`）的卡片 `key`、`[[主题]]` 与来源路径；`buildAlphaProfile()` 会跳过 `[obsolete]` 的 `key` 并对非 `P0`/非 `/btw` 的淘汰旧主题温和降权（`-10`），同时豁免 `[merged]` 合并退卡。
+  - `Card Inbox/_retired.md`：记录「已过时退卡（`[obsolete]`）」、多卡合并退卡（`[merged]`）与街坊结晶退卡（`[crystallized]`）的卡片 `key`、`[[主题]]` 与来源路径；`buildAlphaProfile()` 会跳过 `[obsolete]` 的 `key` 并对非 `P0`/非 `/btw` 的淘汰旧主题温和降权（`-10`），同时通过 `EXEMPT_RETIRE_TAGS` 同时豁免 `[merged]` 与 `[crystallized]`。
 
 ```markdown
 - [[HTTP]] 幂等与安全的核心区别： #ct/contrast <!-- cw:src=日记/2026_12_07.md#L42;seen=2;cool=2026-12-08;reason=跨项目 · ❓追问;key=a1b2c3 -->
@@ -227,11 +227,11 @@ flowchart LR
 | `fsrsBurySiblings` | `boolean` | `false` | 作答同笔记某张子卡后，自动将未暂停兄弟卡搁置到明天 |
 | `fsrsFuzz` | `boolean` | `true` | 开启负载均衡随机扰动（Fuzz） |
 
-### 6.2 分层架构（46 个 `src/*.js` 模块，全部 `<= 450` 行）与核心能力
+### 6.2 分层架构（56 个 `src/*.js` 模块，全部 `<= 520` 行）与核心能力
 - **严格四层架构（[test/arch.test.mjs](../test/arch.test.mjs) 强制校验模块清单、有向无环、零 Node/Electron API、双语键完全对称且无未用键）**：
-  - **L0 纯逻辑（12）**：`constants.js`、`utils.js`、`card-meta.js`、`card-text.js`、`delta.js`、`delta-draft.js`、`delta-rules.js`、`fsrs.js`、`gamify.js`、`i18n.js`、`subjects.js`、`pool-audit.js`。
-  - **L1 服务层（11）**：`alpha-log.js`、`anki.js`、`harvest.js`、`inbox.js`、`local-scheduler.js`、`pool.js`、`relay.js`、`scheduler.js`、`tracker.js`、`tutor-llm.js`、`vault-edit.js`。
-  - **L2 视图与交互（22）**：`audio-fx.js`、`dom.js`、`focus.js`、`fx.js`、`gamepad.js`、`gamify-ui.js`、`harvest-view.js`、`inbox-tools.js`、`interlude.js`、`pool-map-canvas.js`、`pool-map-inspector.js`、`pool-map-overlays.js`、`pool-map-shapes.js`、`pool-map-view.js`、`settings.js`、`swipe.js`、`sync-panel.js`、`triage-view.js`、`tutor-chat.js`、`ui-shared.js`、`view.js`、`walk-card.js`。
+  - **L0 纯逻辑（16）**：`constants.js`、`utils.js`、`card-meta.js`、`card-text.js`、`delta.js`、`delta-draft.js`、`delta-rules.js`、`fsrs.js`、`gamify.js`、`i18n.js`、`i18n-en.js`、`i18n-zh.js`、`item-ref.js`、`pool-audit.js`、`pool-map-time.js`、`pool-topology.js`。
+  - **L1 服务层（15）**：`ai-boundary.js`、`alpha-log.js`、`anki.js`、`bridges.js`、`harvest.js`、`inbox.js`、`local-scheduler.js`、`pool.js`、`relay.js`、`scheduler.js`、`state-sync.js`、`subjects.js`、`tracker.js`、`tutor-llm.js`、`vault-edit.js`。
+  - **L2 视图与交互（24）**：`audio-fx.js`、`dom.js`、`focus.js`、`fx.js`、`gamepad.js`、`gamify-ui.js`、`harvest-view.js`、`inbox-tools.js`、`interlude.js`、`pool-map-canvas.js`、`pool-map-inspector.js`、`pool-map-overlays.js`、`pool-map-shapes.js`、`pool-map-time-ui.js`、`pool-map-view.js`、`redteam-tutor.js`、`settings.js`、`swipe.js`、`sync-panel.js`、`triage-view.js`、`tutor-chat.js`、`ui-shared.js`、`view.js`、`walk-card.js`。
   - **L3 入口（1）**：`main.js`（注册 `open`、`open-map`、`sync-now`、`toggle-play-mode`、`harvest-delta`、`send-to-tutor`、`send-to-inbox` 7 条命令）。
 
 1. **卡型识别、清洗与不越界加权**：[src/card-text.js](../src/card-text.js) 与 [src/pool.js](../src/pool.js) 统一剥离 `#ct/*` 与 `<!-- cw:... -->`，避免英文标签拉高语言判定误伤并保持 `ctxMd()` 与学科索引兼容。`walkPool()` 沿缩进父链继承 `#ct/*`（自身优先、同行按 `cardTypes` 取首项）；`drawWeigher()` 对 `typeBoost` 放开至 `0.1`，`due` 始终优先于 `new`。
@@ -289,9 +289,9 @@ flowchart LR
 - 暂不合入未进入 Anki 正式版的实验性 FSRS-7；
 - 永不静默写卡直入正式牌组、不自造非 Markdown 私有语法、不批量回标历史存量旧卡、不引入焦虑向惩罚指标。
 
-### 8.3 质量门禁（v1.7.0）
-- **构建与单测**：`npm run check`（ESLint + Node 单测 + `esbuild` 打包 `main.js` + `node --check main.js`）。
-- **静态扫描**：`/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`（**74** 文件 0 告警、0 报错）。
+### 8.3 质量门禁
+- **构建与单测**：`npm run check`（ESLint + 198 项 Node 单测 + `esbuild` 打包 `main.js` + `node --check main.js`）。
+- **静态扫描**：`/opt/homebrew/bin/oxlint src test scripts esbuild.config.mjs eslint.config.mjs`（**92** 文件 0 告警、0 报错）。
 - **脱敏检查**：`python3 ~/claude/obsidian-plugins/redact.py . --check`（0 隐私词或路径泄露）。
-- **体积约束**：全部 46 个 `src/*.js` 模块单文件严格 `<= 450` 行。
-- **实库与脚本冒烟**：`npm run build:sync` 后在运行态执行 `obsidian vault=<vault> dev:errors`（零 `card-walk` 报错），以及 `node scripts/replay-delta.mjs --days 7 --json` 离线回放零报错。
+- **体积约束**：全部 56 个 `src/*.js` 模块单文件严格 `<= 520` 行。
+- **实库与脚本冒烟**：`npm run build:sync` 后在运行态执行 `obsidian vault=<vault> dev:errors`（零 `card-walk` 报错），以及 `node scripts/replay-delta.mjs --vault <vault-dir> --days 7 --json` 离线回放零报错。

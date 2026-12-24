@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULTS } from "../src/constants.js";
-import { logHelpedCard, logRetiredCard, readHelpedCount, readWeeklyPromotedCount } from "../src/alpha-log.js";
-import { parseCwMeta } from "../src/card-meta.js";
+import { DEFAULTS } from "../src/core/constants.js";
+import { logHelpedCard, logRetiredCard, readHelpedCount, readWeeklyPromotedCount } from "../src/host/alpha-log.js";
+import { parseCwMeta } from "../src/core/card-meta.js";
 import {
     buildBeliefTemplate,
     classifyQuestion,
@@ -13,15 +13,15 @@ import {
     extractPastedChatCandidates,
     redactText,
     splitBeliefArrow,
-} from "../src/delta.js";
-import { stageOf } from "../src/gamify.js";
-import { consolidateWithLlm, extractDeepDeltaWithLlm, enableDefaultInbox, harvestDelta, saveInboxDraft } from "../src/harvest.js";
-import { dismissMany, promoteBlockDirect, promoteDraft, replaceCardBlock } from "../src/inbox.js";
-import { LocalScheduler } from "../src/local-scheduler.js";
-import { CardPool, allCards } from "../src/pool.js";
-import { SubjectIndex } from "../src/subjects.js";
-import { buildTutorSystemPrompt } from "../src/tutor-llm.js";
-import { clearLastUndo, handleViewKey, triggerLastUndo, undoNotice } from "../src/ui-shared.js";
+} from "../src/core/delta.js";
+import { stageOf } from "../src/core/gamify.js";
+import { consolidateWithLlm, extractDeepDeltaWithLlm, enableDefaultInbox, harvestDelta, saveInboxDraft } from "../src/host/harvest.js";
+import { dismissMany, promoteBlockDirect, promoteDraft, replaceCardBlock } from "../src/host/inbox.js";
+import { LocalScheduler } from "../src/host/local-scheduler.js";
+import { CardPool, allCards } from "../src/host/pool.js";
+import { SubjectIndex } from "../src/host/subjects.js";
+import { buildTutorSystemPrompt } from "../src/host/tutor-llm.js";
+import { clearLastUndo, handleViewKey, triggerLastUndo, undoNotice } from "../src/ui/ui-shared.js";
 import { collectReplay } from "../scripts/replay-delta.mjs";
 import { setRequestUrl } from "./helpers/obsidian-stub.mjs";
 
@@ -281,4 +281,18 @@ test("E2E Cognitive Delta Loop: preset -> custom rules & beliefs -> paste/AI min
         globalThis.createFragment = prevCreateFrag;
         globalThis.window = prevWin;
     }
+
+    // Wild Hit detection inside harvestDelta respects existing checks and returns wildHits
+    p._files.set("日记/2026-12-09.md", {
+        file: { path: "日记/2026-12-09.md", basename: "2026-12-09", stat: { ctime: Date.UTC(2026, 11, 9) } },
+        content: p._files.get("日记/2026-12-09.md").content + "\n- 今天接口上线复核了 [[HTTP]] PUT 整体替换资源逻辑，漏传字段未清空。\n",
+    });
+    p._files.set("Notes/HTTP.md", {
+        file: { path: "Notes/HTTP.md", basename: "HTTP", stat: { ctime: Date.UTC(2026, 11, 8) } },
+        content: "- [[HTTP]] PUT 请求必须整体替换资源 #ct/check #card\n  - 漏传字段不可静默清空\n",
+    });
+    p.poolService.cache = null;
+    const hWild = await harvestDelta(p, { days: 3 });
+    assert.ok(Array.isArray(hWild.wildHits));
+    assert.ok(hWild.wildHits.some((h) => h.cardRef === "Notes/HTTP.md#L1"));
 });
