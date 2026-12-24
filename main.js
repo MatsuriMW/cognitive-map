@@ -156,6 +156,68 @@ var DEFAULTS = {
   tutorApiKey: ""
 };
 
+// src/core/utils.js
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var withTimeout = (promise, ms, msg = "timeout") => {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(msg)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
+function fnv(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+var split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
+var splitLines = (s) => String(s ?? "").split(/\r?\n/);
+var detectEol = (s) => String(s ?? "").includes("\r\n") ? "\r\n" : "\n";
+var escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function buildPrivateRe(privateLinks) {
+  const names = split(privateLinks);
+  return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
+}
+var trimSlash = (s) => String(s || "").replace(/\/+$/, "");
+var trimSlashes = (s) => String(s || "").replace(/^\/+|\/+$/g, "");
+var withTrailingSlash = (s) => String(s || "").replace(/\/?$/, "/");
+var posNum = (v, min = 1, fallback = min) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min ? n : fallback;
+};
+var shortErr = (e, max = 80) => String(e?.message || e || "").slice(0, max);
+var omitId = ({ id: _id, ...rest }) => rest;
+var isTerminalAnswer = (x) => x?.state === "applied" || x?.state === "rejected";
+function parseHash(arr) {
+  const o = {};
+  for (let i = 0; arr && i + 1 < arr.length; i += 2) {
+    try {
+      o[arr[i]] = JSON.parse(arr[i + 1]);
+    } catch {
+    }
+  }
+  return o;
+}
+function rng(seedStr) {
+  let h = 1779033703 ^ seedStr.length;
+  for (let i = 0; i < seedStr.length; i++) {
+    h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353);
+    h = h << 13 | h >>> 19;
+  }
+  return () => {
+    h = Math.imul(h ^ h >>> 16, 2246822507);
+    h = Math.imul(h ^ h >>> 13, 3266489909);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  };
+}
+function weightedShuffle(arr, rand, weight) {
+  return arr.map((x) => [Math.pow(rand(), 1 / Math.max(weight(x), 1e-6)), x]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+}
+
 // src/core/card-meta.js
 var CT_TAG_STRIP_RE = /[ \t]*#ct\/[a-z0-9-]+(?![\w-])/gi;
 var CW_COMMENT_STRIP_RE = /[ \t]*<!--\s*cw:[\s\S]*?-->/gi;
@@ -167,7 +229,7 @@ var HAS_FENCE_RE = /```|~~~/;
 var _ctRaw = null;
 var _ctVal = null;
 function splitFenceSegments(text) {
-  const lines = String(text ?? "").split("\n");
+  const lines = splitLines(text);
   const segs = [];
   let buf = [], inFence = false, fenceChar = "", fenceLen = 0;
   const flush = (fenced) => {
@@ -332,66 +394,6 @@ function formatTutorPrompt(template, { typeOrTutor, contextOrSrc, text, reason }
     reason: String(reason || "").trim() || "-"
   };
   return String(template || "").replace(/\{(typeOrTutor|contextOrSrc|text|reason)\}/g, (_, k) => map[k]);
-}
-
-// src/core/utils.js
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-var withTimeout = (promise, ms, msg = "timeout") => {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(msg)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-};
-function fnv(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36);
-}
-var split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
-var escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function buildPrivateRe(privateLinks) {
-  const names = split(privateLinks);
-  return names.length ? new RegExp(`\\[\\[(?:[^\\]|]*/)?(?:${names.map(escapeRe).join("|")})(?:[|#\\]])`) : null;
-}
-var trimSlash = (s) => String(s || "").replace(/\/+$/, "");
-var trimSlashes = (s) => String(s || "").replace(/^\/+|\/+$/g, "");
-var withTrailingSlash = (s) => String(s || "").replace(/\/?$/, "/");
-var posNum = (v, min = 1, fallback = min) => {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= min ? n : fallback;
-};
-var shortErr = (e, max = 80) => String(e?.message || e || "").slice(0, max);
-var omitId = ({ id: _id, ...rest }) => rest;
-var isTerminalAnswer = (x) => x?.state === "applied" || x?.state === "rejected";
-function parseHash(arr) {
-  const o = {};
-  for (let i = 0; arr && i + 1 < arr.length; i += 2) {
-    try {
-      o[arr[i]] = JSON.parse(arr[i + 1]);
-    } catch {
-    }
-  }
-  return o;
-}
-function rng(seedStr) {
-  let h = 1779033703 ^ seedStr.length;
-  for (let i = 0; i < seedStr.length; i++) {
-    h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353);
-    h = h << 13 | h >>> 19;
-  }
-  return () => {
-    h = Math.imul(h ^ h >>> 16, 2246822507);
-    h = Math.imul(h ^ h >>> 13, 3266489909);
-    h ^= h >>> 16;
-    return (h >>> 0) / 4294967296;
-  };
-}
-function weightedShuffle(arr, rand, weight) {
-  return arr.map((x) => [Math.pow(rand(), 1 / Math.max(weight(x), 1e-6)), x]).sort((a, b) => b[0] - a[0]).map((x) => x[1]);
 }
 
 // src/core/item-ref.js
@@ -2258,7 +2260,7 @@ function blockLineIndex(blocks) {
 }
 function rankedBlockIds(it, fileCache = null) {
   const end = it.end ?? it.line, cand = [];
-  String(it.text || "").split("\n").forEach((l, i) => {
+  splitLines(it.text).forEach((l, i) => {
     const id = extractBlockId(l);
     if (id) cand.push({ id, line: it.line + i });
   });
@@ -2300,14 +2302,14 @@ function isForeignText(text, hasLinks) {
   const blanks = extractClozeBlanks(text);
   const foreign = (x) => /^[A-Za-z぀-ヿ][A-Za-z぀-ヿ\s'’.,!?-]*$/.test(x) || /[぀-ヿ]/.test(x) && /^[぀-ヿ一-鿿\s]+$/.test(x);
   if (!blanks.length || !blanks.every(foreign)) return false;
-  const first = plain(String(text).split("\n")[0]);
+  const first = plain(splitLines(text)[0]);
   const latin = (first.match(/[A-Za-z]/g) || []).length;
   const cjk = (first.match(/[一-鿿]/g) || []).length;
   const sentence = (first.match(/[A-Za-z]+ +[A-Za-z]+/g) || []).length >= 2;
   return !hasLinks || latin > cjk && sentence;
 }
 function cardMd(text) {
-  const L = cardText(text).split("\n").filter((l) => !isBlockIdLine(l)).map(stripBlockId);
+  const L = splitLines(cardText(text)).filter((l) => !isBlockIdLine(l)).map(stripBlockId);
   let ind = Infinity;
   const norm = L.map((l) => {
     const t2 = l.includes("    ") ? l.replace(/ {4}/g, "	") : l;
@@ -2340,7 +2342,7 @@ function ctxMd(L, s, e, it, own) {
   for (let k = s; k <= e; k++) {
     if (k === it.line) {
       const ind = indent(L[k]).slice(base.length);
-      own.split("\n").forEach((l2, i) => out.push(l2 && ind + l2 + (i ? "" : SELF_MARK)));
+      splitLines(own).forEach((l2, i) => out.push(l2 && ind + l2 + (i ? "" : SELF_MARK)));
       k = it.end;
       continue;
     }
@@ -2351,7 +2353,7 @@ function ctxMd(L, s, e, it, own) {
   return out.join("\n");
 }
 function stripCardMarks(text, kind) {
-  const L = String(text).split("\n");
+  const L = splitLines(text);
   if (kind === "card") {
     const k = L.findIndex((l) => CARD_TAG_FULL_RE.test(l));
     if (k < 0) return null;
@@ -2595,7 +2597,7 @@ function memoryStateFromSm2(easeFactor, interval, sm2Retention = 0.9, w = FSRS6_
 }
 function parseSubjectWeights(raw) {
   const map = /* @__PURE__ */ new Map();
-  for (const line of String(raw ?? "").split("\n")) {
+  for (const line of splitLines(raw)) {
     const s = line.trim();
     if (!s || s.startsWith("#")) continue;
     const idx = s.search(/[:：]/);
@@ -2606,7 +2608,7 @@ function parseSubjectWeights(raw) {
   return map;
 }
 function isValidSubjectWeightsInput(raw) {
-  const lines = String(raw ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const lines = splitLines(raw).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   return lines.every((line) => {
     const idx = line.search(/[:：]/);
     return idx > 0 && !!line.slice(0, idx).trim() && !!line.slice(idx + 1).trim() && isValidWeightsInput(line.slice(idx + 1));
@@ -3123,7 +3125,7 @@ function mapFace(it, info, revealed) {
   const md = cardMd(it.text).replace(/<!--\s*nid:.*?-->/gi, "");
   if (revealed) return clozeReveal(md);
   if (it.kind === "cloze") return clozeMask(md, info.targetCloze ?? null);
-  const [head, ...rest] = md.split("\n");
+  const [head, ...rest] = splitLines(md);
   if (info.reverse && rest.length) return cardMd(rest.join("\n"));
   return clozeMask(head, null);
 }
@@ -3161,7 +3163,7 @@ function tutorFoundationDepth(count) {
 function classify(c) {
   if (c.draft) return "inbox_draft";
   if (c.height > PILLAR_BASE_HEIGHT) return "active_fsrs";
-  const md = cardMd(c.it.text), stem = md.split("\n")[0];
+  const md = cardMd(c.it.text), stem = splitLines(md)[0];
   const multi = md.includes("\n"), cloze = /==.+?==|\{(?:\{c)?\d+:/.test(md);
   if (c.duplicate || !cloze && plain(md).length > 240) return "overgrown_or_dupid";
   if (c.legacy || /<!--\s*nid:\s*\d+/i.test(md)) return "anki_legacy";
@@ -3327,7 +3329,8 @@ function layout(cards, subjectOrder = []) {
 function appendLinkToSubjectRules(subjectsText, subjectName, linkName) {
   const cleanLink = String(linkName || "").trim(), target = String(subjectName || "").trim();
   if (!cleanLink || !target) return { text: String(subjectsText || ""), changed: false };
-  const lines = String(subjectsText || "").split("\n");
+  const eol = detectEol(subjectsText);
+  const lines = splitLines(subjectsText);
   let changed = false;
   const out = lines.map((line) => {
     const m = line.match(/^(\s*)([^：:]+)([：:])(.*)$/);
@@ -3340,7 +3343,7 @@ function appendLinkToSubjectRules(subjectsText, subjectName, linkName) {
     const left = existing.join(", ");
     return `${m[1]}${m[2]}${m[3]} ${foldersPart != null ? `${left} | ${foldersPart.trim()}` : left}`;
   });
-  return { text: out.join("\n"), changed };
+  return { text: out.join(eol), changed };
 }
 function generateUniqueBlockId(existingIds, rand = Math.random) {
   const used = existingIds instanceof Set ? existingIds : new Set([...existingIds || []].map((s) => String(s).toLowerCase()));
@@ -3359,7 +3362,7 @@ function auditPool(entries, boosts = [], now = Date.now(), subjectOrder = []) {
   const links = /* @__PURE__ */ new Map(), names = /* @__PURE__ */ new Map(), linkIndex = /* @__PURE__ */ new Map();
   const cards = entries.map((entry) => {
     const { it, blockId } = entry;
-    const id = blockId || (it.text.includes("^") ? it.text.split("\n").map(extractBlockId).find(Boolean) : null);
+    const id = blockId || (it.text.includes("^") ? splitLines(it.text).map(extractBlockId).find(Boolean) : null);
     if (it.text.includes("[[")) {
       for (const name of extractWikiLinks(it.text, { basename: true })) names.set(name.toLowerCase(), name);
     }
@@ -4043,7 +4046,7 @@ function getCardIndexMeta(indexed) {
 function indexExistingCards(existingCards) {
   return (existingCards || []).map((card) => {
     const clean = cardText(stripBlockId(String(card.text || ""))).trim();
-    const stem = clean.split("\n")[0] || clean;
+    const stem = splitLines(clean)[0] || clean;
     const rawLinks = Array.isArray(card.links) ? stem.includes("[[") ? [...card.links, ...extractWikiLinks(stem)] : card.links : [...extractWikiLinks(clean), ...extractWikiLinks(stem)];
     const linkSet = /* @__PURE__ */ new Set();
     for (const l of rawLinks) {
@@ -4188,7 +4191,7 @@ function countRecentEntries(raw, startIso, endIso) {
   return n;
 }
 function extractPastedChatCandidates(raw, { todayIso = "", classifyFn, deltaKeyFn, redactFn, customRules = null } = {}) {
-  const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+  const lines = splitLines(raw);
   const turns = [];
   let cur = null;
   const flush = () => {
@@ -4258,10 +4261,10 @@ function buildTemplateDraft(cand, { coolIso = "", style = "card", typeTag = "", 
   const topic = proj || (hint.length <= 24 ? hint : "") || cleanQuery;
   const linkPrefix = !hasWiki && topic ? `[[${topic}]] ` : "";
   if (style === "cloze") {
-    const ansOne = (ans.split("\n")[0] || topic || "核心要点").replace(/==/g, "").slice(0, 120);
+    const ansOne = (splitLines(ans)[0] || topic || "核心要点").replace(/==/g, "").slice(0, 120);
     return `- ${linkPrefix}${q}：==${ansOne}== ${tag}${cw ? " " + cw : ""}`;
   }
-  const bodyLine = ans ? ans.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 3).join(" ") : "（待补充核心答案）";
+  const bodyLine = ans ? splitLines(ans).map((l) => l.trim()).filter(Boolean).slice(0, 3).join(" ") : "（待补充核心答案）";
   return `- ${linkPrefix}${q} ${tag} #card${cw ? " " + cw : ""}
   - ${bodyLine}`;
 }
@@ -5339,7 +5342,7 @@ function getSemanticEmbedder(plugin) {
 
 // src/host/subjects.js
 function parseSubjects(text) {
-  return String(text || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+  return splitLines(text).map((l) => l.trim()).filter(Boolean).map((l) => {
     const m = l.match(/^([^：:]+)[：:](.*)$/);
     if (!m) return null;
     const [links, folders] = m[2].split("|");
@@ -5570,13 +5573,14 @@ function invalidateVaultCaches(plugin, { pool = true, pulse = false } = {}) {
   if (pulse) plugin._deltaPulse = null;
 }
 function locateBlockLine(L, hintLine, expectedText) {
-  const expLines = expectedText.split("\n"), n = expLines.length, first = expLines[0];
-  if (hintLine >= 0 && hintLine + n <= L.length && L[hintLine] === first && L.slice(hintLine, hintLine + n).join("\n") === expectedText) {
+  const normL = L.map((l) => String(l).replace(/\r$/, ""));
+  const expLines = splitLines(expectedText), n = expLines.length, first = expLines[0], expJoined = expLines.join("\n");
+  if (hintLine >= 0 && hintLine + n <= normL.length && normL[hintLine] === first && normL.slice(hintLine, hintLine + n).join("\n") === expJoined) {
     return hintLine;
   }
   let found = -1;
-  for (let i = 0; i + n <= L.length; i++) {
-    if (L[i] === first && L.slice(i, i + n).join("\n") === expectedText) {
+  for (let i = 0; i + n <= normL.length; i++) {
+    if (normL[i] === first && normL.slice(i, i + n).join("\n") === expJoined) {
       if (found >= 0) return -1;
       found = i;
     }
@@ -5584,28 +5588,30 @@ function locateBlockLine(L, hintLine, expectedText) {
   return found;
 }
 function removeExactBlockText(data, line, expectedText) {
-  const L = data.split("\n"), n = expectedText.split("\n").length;
+  const eol = detectEol(data);
+  const L = splitLines(data), n = splitLines(expectedText).length;
   const at = locateBlockLine(L, line, expectedText);
   if (at < 0) return null;
   let delCount = n;
   if (at + n < L.length && L[at + n].trim() === "") delCount++;
   else if (at > 0 && L[at - 1].trim() === "" && at + n === L.length) {
     L.splice(at - 1, n + 1);
-    return L.join("\n");
+    return L.join(eol);
   }
   L.splice(at, delCount);
-  return L.join("\n");
+  return L.join(eol);
 }
 async function swapExactBlock(vault, file, line, fromText, toText) {
   let before = "", after = "", ok = false;
   await vault.process(file, (data) => {
     before = data;
-    const L = data.split("\n"), n = fromText.split("\n").length;
+    const eol = detectEol(data);
+    const L = splitLines(data), n = splitLines(fromText).length;
     const at = locateBlockLine(L, line, fromText);
     if (at < 0) return data;
-    L.splice(at, n, ...toText.split("\n"));
+    L.splice(at, n, ...splitLines(toText));
     ok = true;
-    after = L.join("\n");
+    after = L.join(eol);
     return after;
   });
   return { ok, before, after };
@@ -5650,8 +5656,9 @@ async function appendLine(vault, filePath, headerIfCreate, line, emptyOnUndo = "
   } else {
     await vault.process(f, (data) => {
       before = data;
-      const trimmed = data.replace(/\n+$/, "");
-      after = (trimmed ? trimmed + "\n" : "") + line + "\n";
+      const eol = detectEol(data);
+      const trimmed = data.replace(/(?:\r?\n)+$/, "");
+      after = (trimmed ? trimmed + eol : "") + line + eol;
       return after;
     });
   }
@@ -5778,7 +5785,7 @@ var CardPool = class {
     const parseFile = (f, raw, inInbox, fc) => {
       const out = { card: [], cloze: [], inbox: [], tutor: [] };
       if (!CARD_TAG_DETECT_RE.test(raw) && !CLOZE_DETECT_RE.test(raw) && !(inInbox && /#ct\/tutor(?![\w-])/i.test(raw))) return out;
-      const L = raw.split("\n");
+      const L = splitLines(raw);
       const c = fc || {};
       const items = c.listItems || [];
       const jd = this.journalDate(f, dc), born = jd ? jd.valueOf() : f.stat.ctime;
@@ -6197,12 +6204,13 @@ var ReviewTracker = class {
       let f = vault.getAbstractFileByPath(path);
       if (!f) f = await vault.create(path, wrote.line + "\n");
       else await vault.process(f, (data) => {
-        const L = data.split("\n");
+        const eol = detectEol(data);
+        const L = splitLines(data);
         const at = merge ? L.indexOf(last.line) : -1;
         if (at >= 0) {
           wrote = { ...tot, line: lineOf(tot) };
           L[at] = wrote.line;
-          return L.join("\n");
+          return L.join(eol);
         }
         let i = 0;
         if (L[0] === "---") {
@@ -6210,7 +6218,7 @@ var ReviewTracker = class {
           if (e > 0) i = e + 1;
         }
         L.splice(i, 0, wrote.line);
-        return L.join("\n");
+        return L.join(eol);
       });
       this.lastReview = { ...wrote, path };
     } catch (e) {
@@ -9579,7 +9587,7 @@ ${st.src}`);
       score,
       card: matched.card,
       cardRef: matched.ref,
-      cardText: redactText(stripBlockId(cardText(matched.card.text || "").split("\n")[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")).trim(), 140),
+      cardText: redactText(stripBlockId(splitLines(cardText(matched.card.text || ""))[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")).trim(), 140),
       evidence: st.text,
       evidenceSrc: st.src,
       topic: matched.topic,
@@ -10222,23 +10230,21 @@ ${(blocks || []).join("\n").slice(0, 400)}`) }, { coolIso, reasonLabel: langCode
 
 // src/host/inbox.js
 function insertIntoTarget(data, cleaned, beforeRe) {
-  const L = data.split("\n");
+  const eol = detectEol(data);
+  const L = splitLines(data);
   if (beforeRe) {
     const idx = L.findIndex((l) => beforeRe.test(l));
     if (idx >= 0) {
-      const ins = cleaned.split("\n");
+      const ins = splitLines(cleaned);
       if (idx > 0 && L[idx - 1].trim() !== "") ins.unshift("");
       ins.push("");
       L.splice(idx, 0, ...ins);
-      return L.join("\n");
+      return L.join(eol);
     }
   }
-  const trimmed = data.replace(/\n+$/, "");
-  return trimmed ? `${trimmed}
-
-${cleaned}
-` : `${cleaned}
-`;
+  const trimmed = data.replace(/(?:\r?\n)+$/, "");
+  const body = splitLines(cleaned).join(eol);
+  return trimmed ? `${trimmed}${eol}${eol}${body}${eol}` : `${body}${eol}`;
 }
 var fmtCw = (meta) => {
   const cw = buildCwComment(meta || {});
@@ -10261,7 +10267,7 @@ async function promoteDraft(plugin, draft, todayIso = "") {
   const srcCur = await vault.cachedRead(draft.file);
   if (removeExactBlockText(srcCur, draft.line, draft.text) == null) return { ok: false, reason: "changed" };
   const cleaned = stripCwMeta(draft.text).trimEnd();
-  if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
+  if (splitLines(await vault.cachedRead(targetFile)).join("\n").includes(splitLines(cleaned.trim()).join("\n"))) return { ok: false, reason: "dupTarget", targetPath };
   const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
   let beforeTarget = "", afterTarget = "";
   markInternalWrite(plugin);
@@ -10303,7 +10309,7 @@ async function promoteBlockDirect(plugin, blockText, { key = "", src = "", today
   if (!targetFile) return { ok: false, reason: "noTarget", targetPath };
   const raw = String(blockText || "").trim(), meta = parseCwMeta(raw), cleaned = stripCwMeta(raw).trimEnd();
   if (!cleaned) return { ok: false, reason: "changed" };
-  if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
+  if (splitLines(await vault.cachedRead(targetFile)).join("\n").includes(splitLines(cleaned.trim()).join("\n"))) return { ok: false, reason: "dupTarget", targetPath };
   const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
   let beforeTarget = "", afterTarget = "";
   markInternalWrite(plugin);
@@ -10430,7 +10436,7 @@ async function dismissMany(plugin, drafts, todayIso) {
 }
 async function deferDraft(plugin, draft, todayIso) {
   const base = draft.meta?.cool && draft.meta.cool > todayIso ? draft.meta.cool : todayIso;
-  const nextCool = shiftIsoDay(base, 1), lines = draft.text.split("\n");
+  const nextCool = shiftIsoDay(base, 1), lines = splitLines(draft.text);
   const idx = Math.max(0, lines.findIndex((l) => /<!--\s*cw:/.test(l)));
   lines[idx] = setCwCool(lines[idx], nextCool);
   markInternalWrite(plugin);
@@ -10452,7 +10458,7 @@ async function moveDraftToTutor(plugin, draft) {
   const vault = plugin.app.vault, inboxDir = getInboxDir(plugin);
   if (!inboxDir) return { ok: false, reason: "changed" };
   if (removeExactBlockText(await vault.cachedRead(draft.file), draft.line, draft.text) == null) return { ok: false, reason: "changed" };
-  const firstRaw = draft.text.split("\n")[0] || "";
+  const firstRaw = splitLines(draft.text)[0] || "";
   let summary = plain(firstRaw.replace(CARD_TAG_STRIP_RE, "")) || plain(draft.text);
   if (summary.length > 120) summary = summary.slice(0, 119) + "…";
   const meta = Object.keys(draft.meta || {}).length ? draft.meta : parseCwMeta(draft.text);
@@ -10544,7 +10550,7 @@ async function replaceCardBlock(plugin, item, nextRaw) {
   let cleaned = stripCwMeta(String(nextRaw || "").trim()).trimEnd();
   if (!cleaned) return { ok: false, reason: "changed" };
   const idRe = /(\s+\^[\w-]+)\s*$/;
-  const origLines = String(item.text || "").split("\n"), nextLines = cleaned.split("\n");
+  const origLines = splitLines(item.text), nextLines = splitLines(cleaned);
   const m0 = origLines[0].match(idRe);
   if (m0 && !idRe.test(nextLines[0])) {
     nextLines[0] += m0[1];
@@ -14283,7 +14289,7 @@ function clipRule(text, max) {
 function cleanRuleLine(rawText) {
   const clean = unCloze(cardMd(stripCognitiveMarks(rawText || ""))).replace(/!\[[^\]]*\]\([^)]*\)(?:\{:[^}]*\})?/g, "").replace(/!\[\[[^\]]*\]\]/g, "").replace(/\{:[^{}\n]+\}/g, "").replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__/g, "").replace(/\s*\^[a-z0-9-]+\s*$/gim, "").trim();
   const lines = [];
-  for (const raw of clean.split("\n")) {
+  for (const raw of splitLines(clean)) {
     let l = raw.replace(/^\s*(?:[-*+]|\d+[.)])(?:\s+|$)/, "").replace(/^\s*#{1,6}\s+/, "").trim();
     if (!l || /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/.test(l) || /^[-*_]{3,}$/.test(l) || l.startsWith("```") || /^[a-zA-Z][\w-]*::\s*/.test(l)) continue;
     if (l.startsWith("|") && l.endsWith("|")) {
@@ -15464,7 +15470,7 @@ async function doFixDupId(view, c) {
   const hit = rankedBlockIds(c.it, fc).find((x) => x.id.toLowerCase() === c.id.toLowerCase());
   const targetLine = hit ? hit.line : c.it.line;
   const inBlock = targetLine >= c.it.line && targetLine <= (c.it.end ?? c.it.line);
-  const raw = inBlock ? c.it.text : (await view.app.vault.cachedRead(c.it.file)).split("\n")[targetLine] || "";
+  const raw = inBlock ? c.it.text : splitLines(await view.app.vault.cachedRead(c.it.file))[targetLine] || "";
   const nextText = raw.replace(re, `$1^${newId}`);
   if (nextText === raw) {
     new import_obsidian15.Notice(t("changed"));
@@ -16137,7 +16143,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     const walkView = p.views()[0], st = walkView?.selected?.cwState?.st;
     if (st?.it) this.onWalkEvent({ type: "select", it: st.it, st, flow: walkView.flow }, { initial: true });
     if (solidifyText) {
-      const headLine = solidifyText.split("\n")[0].trim();
+      const headLine = splitLines(solidifyText)[0].trim();
       const hit = this.map.cards.find((x) => !x.draft && x.it.text.trim().startsWith(headLine));
       if (hit) {
         if (p.settings.fxAnim && !reducedMotion()) cv.addPulse({ card: hit, kind: "solidify", from: 0, label: t("promoteFloat") });
@@ -17427,7 +17433,7 @@ var import_obsidian21 = require("obsidian");
 // src/ui/redteam-tutor.js
 var import_obsidian20 = require("obsidian");
 function cardShortTitle(it) {
-  const first = String(it?.text || "").split("\n")[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/<!--[\s\S]*?-->/g, "").replace(/#[\w/-]+/g, "").replace(/\^[\w-]+/g, "").trim();
+  const first = splitLines(it?.text)[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/<!--[\s\S]*?-->/g, "").replace(/#[\w/-]+/g, "").replace(/\^[\w-]+/g, "").trim();
   return first.length > 36 ? first.slice(0, 35) + "…" : first || it?.file?.basename || "Card";
 }
 function pickWalkRedTeamCards(plugin, it, maxCards = 3) {
@@ -17833,7 +17839,7 @@ function openWildLapseTutor(view, rowEl, cand, matchedItem) {
     metaKey: cand.key || "",
     onReplace: matchedItem ? (nextText) => {
       matchedItem.text = nextText;
-      matchedItem.end = matchedItem.line + nextText.split("\n").length - 1;
+      matchedItem.end = matchedItem.line + splitLines(nextText).length - 1;
       cand.existingCardText = nextText;
     } : null
   });
@@ -17949,8 +17955,8 @@ function toggleInlineTutor(view, cardEl, st, reason, promptOverride = "", { auto
     const ta = box.createEl("textarea", { attr: { rows: 3 } });
     const today = p.tracker.businessDay();
     const src = st.metaSrc || itemSrcRef(st.it);
-    const cleanStem = stripBlockId(stripCognitiveMarks(cardText(st.it.text.split("\n")[0] || "")).replace(LIST_PREFIX_RE, "")).trim();
-    const snippet = String(rawReply || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ").slice(0, 140);
+    const cleanStem = stripBlockId(stripCognitiveMarks(cardText(splitLines(st.it.text)[0] || "")).replace(LIST_PREFIX_RE, "")).trim();
+    const snippet = splitLines(rawReply).map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ").slice(0, 140);
     const baseMd = detected || `- ${cleanStem} #ct/correction #card
   - ${snippet}`;
     const draftKey = st.metaKey || deltaKey(`tutor
@@ -18975,7 +18981,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
           new import_obsidian23.Notice(t(edRes.reason));
           return;
         }
-        const updated = { ...d, text: edRes.text, end: d.line + edRes.text.split("\n").length - 1 };
+        const updated = { ...d, text: edRes.text, end: d.line + splitLines(edRes.text).length - 1 };
         const promRes = await promoteDraft(p, updated, todayIso);
         if (!promRes.ok) {
           if (!edRes.unchanged) await edRes.undo();
@@ -19893,7 +19899,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   refreshHelped();
   const bc = it.ctx?.length ? c.createDiv({ cls: "cw-crumbs" }) : null, body = c.createDiv({ cls: "cw-text cw-md markdown-rendered" });
   bindInternalLinks(view.app, body, it.file.path);
-  let md = cardMd(it.text), lines = md.split("\n"), full = clozeReveal(md);
+  let md = cardMd(it.text), lines = splitLines(md), full = clozeReveal(md);
   const hiddenOf = (target, rev) => {
     if (it.kind === "card") {
       if (rev && lines.length > 1) return cardMd(lines.slice(1).join("\n")) + "\n\n…";
@@ -19961,7 +19967,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     const seq = st.paintSeq = (st.paintSeq || 0) + 1, m = st.revealed ? full : hiddenOf(st.target ?? null, st.reverse), x = st.level != null && it.ctx[st.level];
     let out = m;
     if (x) {
-      const L = (await view.app.vault.cachedRead(it.file)).split("\n"), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
+      const L = splitLines(await view.app.vault.cachedRead(it.file)), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
       if (disposed || seq !== st.paintSeq || !body.isConnected) return;
       if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) {
         new import_obsidian26.Notice(t("ctxStale"));
@@ -20022,9 +20028,9 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   if (!deferFirstPaint) paint();
   st.onReplace = (nextText) => {
     it.text = nextText;
-    it.end = it.line + nextText.split("\n").length - 1;
+    it.end = it.line + splitLines(nextText).length - 1;
     md = cardMd(nextText);
-    lines = md.split("\n");
+    lines = splitLines(md);
     full = clozeReveal(md);
     paint();
     if (!prev && !st.answered && statusEl) refill();
@@ -20322,7 +20328,7 @@ function answerButtons(view, row, el, st, cardEl) {
         let ansInfo = null, dayAnsInfo = null;
         if (trackPlay) {
           const subj = !st.it.lang && p.subjects.list().length ? p.subjects.of(st.it) : "";
-          const title = plain(cardMd(st.it.text).split("\n")[0]);
+          const title = plain(splitLines(cardMd(st.it.text))[0]);
           ansInfo = { rescued, majorMilestone: !!stageHit?.major, subject: subj, prevIvl: effPrev, at: st.it.at || 0, lateTier, title, path: st.it.file.path, line: st.it.line };
           dayAnsInfo = { ...ansInfo, focused: !!view.focus.focused, reunion: effPrev != null && Number(effPrev) >= 30 || lateTier >= 2 };
           recordSessionAnswer(view.recap, { ms: st.ms || 0, ...ansInfo });

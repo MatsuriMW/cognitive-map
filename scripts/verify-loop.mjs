@@ -17,7 +17,7 @@ const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 const ANSI_OSC_RE = new RegExp(`${ESC}\\]8;;.*?(?:${ESC}\\\\|${BEL})`, "g");
 const ANSI_CSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g");
-const NPM_WRAPPER_RE = /^(?:npm error |npm WARN |ELIFECYCLE |Command failed with exit code)/i;
+const NPM_WRAPPER_RE = /^(?:npm error\s+(?:Lifecycle script|code|path|command|errno|A complete log)|npm error |npm WARN |npm ERR!|ELIFECYCLE\b|Command failed with exit code|Node\.js v\d)/i;
 
 const ROUTE_RULES = [
   {
@@ -118,11 +118,11 @@ export function extractTopErrors(text, limit = 5) {
 
   for (const line of lines) {
     if (NPM_WRAPPER_RE.test(line)) continue;
+    if (/^(?:✗|✖|×)\s*failing tests:?$/i.test(line)) continue;
     if (
-      /^\S+\.(?:m?js|cjs):\d+(?::\d+)?[:\s]/.test(line)
-      || line.startsWith("✖")
-      || line.startsWith("AssertionError")
-      || line.startsWith("SyntaxError")
+      /^(?:✗|✖|×|not ok\b|test at .+:\d+(?::\d+)?$|AssertionError\b|SyntaxError\b|TypeError\b|ReferenceError\b|RangeError\b|error\[E\d+\])/i.test(line)
+      || /^\S+\.(?:m?js|cjs|ts):\d+(?::\d+)?[:\s]/.test(line)
+      || /\S+:\d+(?::\d+)?:\s*error:\s+/i.test(line)
       || line.includes("error:")
     ) {
       push(highSignal, line);
@@ -210,8 +210,16 @@ export function readArtifactBudget(root = DEFAULT_ROOT) {
   };
 }
 
-function makeStep(id, label, cmd, args, skipReason = null) {
-  return { id, label, cmd, args, skipReason };
+function makeStep(id, label, cmd, args, skipReason = null, { stripGitEnv = false } = {}) {
+  return { id, label, cmd, args, skipReason, stripGitEnv };
+}
+
+export function cleanGitEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/i.test(key)) delete env[key];
+  }
+  return env;
 }
 
 function detectOxlint() {
@@ -239,7 +247,7 @@ export function resolveExecutable(
       return { bin: execPath, args: [npmExecPath, ...args] };
     }
     if (platform === "win32") {
-      const bundledCli = path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+      const bundledCli = path.win32.join(path.win32.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
       if (existsSync(bundledCli)) {
         return { bin: execPath, args: [bundledCli, ...args] };
       }
@@ -275,7 +283,7 @@ export function planVerification({
       makeStep("test", "npm test", npmCmd, ["test"]),
       makeStep("build", "npm run build", npmCmd, ["run", "build"]),
       makeStep("syntax-check", "node --check main.js", "node", ["--check", "main.js"]),
-      makeStep("git-diff-check", "git diff --check", "git", ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--check"]),
+      makeStep("git-diff-check", "git diff --check", "git", ["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--check"], null, { stripGitEnv: true }),
     ];
     if (hasStaged) {
       steps.push(makeStep(
@@ -283,6 +291,8 @@ export function planVerification({
         "git diff --cached --check",
         "git",
         ["-c", "core.quotepath=false", "diff", "--cached", "--no-ext-diff", "--check"],
+        null,
+        { stripGitEnv: true },
       ));
     }
     return { mode, steps, flags, unmappedSrcFiles: [] };
@@ -344,6 +354,7 @@ export function planVerification({
 function runGit(root, args) {
   return spawnSync("git", ["-c", "core.quotepath=false", ...args], {
     cwd: root,
+    env: cleanGitEnv(),
     encoding: "utf8",
     windowsHide: true,
   });
@@ -404,7 +415,7 @@ export function collectGitChanges(root = DEFAULT_ROOT, baseOverride = null, { wo
   };
 }
 
-function runCommandChronological(cmd, args, cwd, timeoutMs = 180000) {
+function runCommandChronological(cmd, args, cwd, timeoutMs = 180000, { stripGitEnv = false } = {}) {
   return new Promise((resolve) => {
     const chunks = [];
     let settled = false;
@@ -420,6 +431,7 @@ function runCommandChronological(cmd, args, cwd, timeoutMs = 180000) {
     const { bin, args: resolvedArgs } = resolveExecutable(cmd, args);
     const child = spawn(bin, resolvedArgs, {
       cwd,
+      env: stripGitEnv ? cleanGitEnv() : process.env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -529,7 +541,7 @@ async function main() {
     }
     const logPath = path.join(logDir, `${String(i + 1).padStart(2, "0")}-${step.id}.log`);
     const started = Date.now();
-    const res = await runCommandChronological(step.cmd, step.args, DEFAULT_ROOT);
+    const res = await runCommandChronological(step.cmd, step.args, DEFAULT_ROOT, 180000, { stripGitEnv: step.stripGitEnv });
     const durationMs = Date.now() - started;
     fs.writeFileSync(logPath, res.output, "utf8");
     const ok = res.exitCode === 0;

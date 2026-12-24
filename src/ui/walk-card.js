@@ -1,4 +1,5 @@
 import { Component, Keymap, MarkdownRenderer, Notice } from "obsidian";
+import { splitLines } from "../core/utils.js";
 import { logRetiredCard, readHelpedCount } from "../host/alpha-log.js";
 import { BURN_MIN_DAYS, MATURE_SCENARIO_MIN_DAYS } from "../core/constants.js";
 import { SELF_MARK, cardMd, clozeMask, clozeReveal, ctxMd, listEnds, plain } from "../core/card-text.js";
@@ -73,7 +74,7 @@ export function renderWalkCard(view, parent, it, depth, opts = {}) {
     const bc = it.ctx?.length ? c.createDiv({ cls: "cw-crumbs" }) : null, body = c.createDiv({ cls: "cw-text cw-md markdown-rendered" });
     bindInternalLinks(view.app, body, it.file.path);
 
-    let md = cardMd(it.text), lines = md.split("\n"), full = clozeReveal(md);
+    let md = cardMd(it.text), lines = splitLines(md), full = clozeReveal(md);
     const hiddenOf = (target, rev) => {
         if (it.kind === "card") {
             if (rev && lines.length > 1) return cardMd(lines.slice(1).join("\n")) + "\n\n…";
@@ -129,7 +130,7 @@ export function renderWalkCard(view, parent, it, depth, opts = {}) {
         const seq = (st.paintSeq = (st.paintSeq || 0) + 1), m = st.revealed ? full : hiddenOf(st.target ?? null, st.reverse), x = st.level != null && it.ctx[st.level];
         let out = m;
         if (x) {
-            const L = (await view.app.vault.cachedRead(it.file)).split("\n"), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
+            const L = splitLines(await view.app.vault.cachedRead(it.file)), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
             if (disposed || seq !== st.paintSeq || !body.isConnected) return;
             if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) { new Notice(t("ctxStale")); st.level = null; crumbs(); }
             else out = ctxMd(L, x.line, end, it, !st.revealed && it.kind === "card" ? lines[0] + (lines.length > 1 ? "\n\t- …" : "") : m);
@@ -175,9 +176,9 @@ export function renderWalkCard(view, parent, it, depth, opts = {}) {
     if (!deferFirstPaint) paint();
     st.onReplace = (nextText) => {
         it.text = nextText;
-        it.end = it.line + nextText.split("\n").length - 1;
+        it.end = it.line + splitLines(nextText).length - 1;
         md = cardMd(nextText);
-        lines = md.split("\n");
+        lines = splitLines(md);
         full = clozeReveal(md);
         paint();
         if (!prev && !st.answered && statusEl) refill();
@@ -422,7 +423,7 @@ function answerButtons(view, row, el, st, cardEl) {
                 let ansInfo = null, dayAnsInfo = null;
                 if (trackPlay) {
                     const subj = !st.it.lang && p.subjects.list().length ? p.subjects.of(st.it) : "";
-                    const title = plain(cardMd(st.it.text).split("\n")[0]);
+                    const title = plain(splitLines(cardMd(st.it.text))[0]);
                     ansInfo = { rescued, majorMilestone: !!stageHit?.major, subject: subj, prevIvl: effPrev, at: st.it.at || 0, lateTier, title, path: st.it.file.path, line: st.it.line };
                     dayAnsInfo = { ...ansInfo, focused: !!view.focus.focused, reunion: (effPrev != null && Number(effPrev) >= 30) || lateTier >= 2 };
                     recordSessionAnswer(view.recap, { ms: st.ms || 0, ...ansInfo });

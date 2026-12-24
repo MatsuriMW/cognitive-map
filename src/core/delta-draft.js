@@ -1,4 +1,5 @@
 import { deltaKey } from "./delta-rules.js";
+import { splitLines } from "./utils.js";
 
 export const sanitizeCwVal = (s) => String(s || "").replace(/-->/g, "->").replace(/[\r\n]+/g, " ").trim().replace(/;/g, "%3B");
 
@@ -22,10 +23,10 @@ export function buildTemplateDraft(cand, { coolIso = "", style = "card", typeTag
     const topic = proj || (hint.length <= 24 ? hint : "") || cleanQuery;
     const linkPrefix = !hasWiki && topic ? `[[${topic}]] ` : "";
     if (style === "cloze") {
-        const ansOne = (ans.split("\n")[0] || topic || "核心要点").replace(/==/g, "").slice(0, 120);
+        const ansOne = (splitLines(ans)[0] || topic || "核心要点").replace(/==/g, "").slice(0, 120);
         return `- ${linkPrefix}${q}：==${ansOne}== ${tag}${cw ? " " + cw : ""}`;
     }
-    const bodyLine = ans ? ans.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 3).join(" ") : "（待补充核心答案）";
+    const bodyLine = ans ? splitLines(ans).map((l) => l.trim()).filter(Boolean).slice(0, 3).join(" ") : "（待补充核心答案）";
     return `- ${linkPrefix}${q} ${tag} #card${cw ? " " + cw : ""}\n  - ${bodyLine}`;
 }
 

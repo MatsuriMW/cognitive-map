@@ -109,3 +109,12 @@ test("rankedBlockIds prioritizes own line > trailing end+1 > child line", () => 
     assert.deepEqual(rankedBlockIds(it, fc).map((x) => x.id), ["own-id", "trail-id", "child-id", "child-id"]);
     assert.equal(rankedBlockIds({ line: 4, end: 6, text: "- stem\n  - child ^child-id" }, { blocks: { "trail-id": { position: { start: { line: 7 } } } } })[0].id, "trail-id");
 });
+
+test("card-text helpers handle Windows CRLF cleanly", () => {
+    assert.equal(cardMd("- 问题 #card\r\n  - 答案\r\n  ^q-1\r\n"), "- 问题\n  - 答案");
+    assert.equal(stripCardMarks("- 问题 #card\r\n  - ==答案==", "card"), "- 问题\n  - 答案");
+    assert.deepEqual(rankedBlockIds({ line: 0, end: 2, text: "- stem ^top\r\n  - child ^sub" }).map((x) => x.id), ["top", "sub"]);
+    const lines = ["- 父项", "  - 卡片 #card", "    - 答案", "  - 兄弟 ==高亮== ^q-2"];
+    const out = ctxMd(lines, 0, 3, { line: 1, end: 2 }, "- 卡片\r\n\t- …");
+    assert.equal(out, `- 父项\n  - 卡片${SELF_MARK}\n  \t- …\n  - 兄弟 ==高亮==`);
+});

@@ -21,6 +21,10 @@ const BASE_RESTRICTED = [
         selector: "Property[key.name='undo'] > ArrowFunctionExpression[body.type='Literal'][body.value=false], Property[key.name='undo'] > :matches(ArrowFunctionExpression, FunctionExpression) > BlockStatement[body.length=1] > ReturnStatement[argument.type='Literal'][argument.value=false]",
         message: "Never ship a fake no-op undo returning literal false; implement real state restoration or omit undo.",
     },
+    {
+        selector: "CallExpression[callee.type='MemberExpression']:matches([callee.property.name='split'], [callee.property.value='split']) > Literal.arguments:first-child:matches([value=/^\\n$/], [regex.pattern=/^\\\\n$/])",
+        message: "Avoid bare .split('\\n') or .split(/\\n/); use splitLines() from src/core/utils.js for Windows CRLF safety.",
+    },
 ];
 
 const SCOPED_RESTRICTED = [

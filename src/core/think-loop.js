@@ -2,6 +2,7 @@ import { stripCognitiveMarks } from "./card-meta.js";
 import { cardMd, cardText, plain, unCloze } from "./card-text.js";
 import { PILLAR_BASE_HEIGHT } from "./pool-audit.js";
 import { pickRedTeamBundle } from "./pool-topology.js";
+import { splitLines } from "./utils.js";
 
 const EVAL_CUE_RE = /验收|红线|反例|必须检查|边界条件|什么时候会失效|什么情况下会出问题|\b(?:redline|check(?:list)?|verify|fails?\s+when|counterexample)\b/i;
 const ANALYZE_CUE_RE = /区别|对比|vs\.?|原以为|误区|踩坑|容易混|纠错|≠|→|\b(?:contrast|difference\s+between|instead\s+of|pitfall|misconception)\b/i;
@@ -119,7 +120,7 @@ function cleanRuleLine(rawText) {
         .replace(/\s*\^[a-z0-9-]+\s*$/gim, "")
         .trim();
     const lines = [];
-    for (const raw of clean.split("\n")) {
+    for (const raw of splitLines(clean)) {
         let l = raw.replace(/^\s*(?:[-*+]|\d+[.)])(?:\s+|$)/, "").replace(/^\s*#{1,6}\s+/, "").trim();
         if (!l || /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/.test(l) || /^[-*_]{3,}$/.test(l) || l.startsWith("```") || /^[a-zA-Z][\w-]*::\s*/.test(l)) continue;
         if (l.startsWith("|") && l.endsWith("|")) {

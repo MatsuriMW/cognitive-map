@@ -277,3 +277,29 @@ test("CardPool.walk deduplicates concurrent scans and discards stale scan when i
     await inflight;
     assert.equal(poolService.cache, null, "stale in-flight scan must not overwrite invalidation");
 });
+
+test("CardPool.walk parses CRLF notes cleanly without trailing \\r in card text or block IDs", async () => {
+    const content = [
+        "- What is [[HTTP]] idempotency? #card ^c-crlf",
+        "  - Repeat calls yield same state",
+        "- A ==safe== method does not mutate state",
+    ].join("\r\n") + "\r\n";
+    const plugin = createVaultHarness({
+        "Knowledge/http.md": { content },
+    }, {
+        "Knowledge/http.md": {
+            listItems: [
+                { parent: -1, position: { start: { line: 0 }, end: { line: 0 } } },
+                { parent: 0, position: { start: { line: 1 }, end: { line: 1 } } },
+                { parent: -1, position: { start: { line: 2 }, end: { line: 2 } } },
+            ],
+            links: [{ link: "HTTP", position: { start: { line: 0 } } }],
+        },
+    });
+    const pool = await new CardPool(plugin).walk();
+    assert.equal(pool.card.length, 1);
+    assert.equal(pool.cloze.length, 1);
+    assert.ok(!pool.card[0].text.includes("\r"), "card text must not carry trailing \\r");
+    assert.ok(!pool.cloze[0].text.includes("\r"), "cloze text must not carry trailing \\r");
+    assert.equal(pool.card[0].text, "- What is [[HTTP]] idempotency? #card ^c-crlf\n  - Repeat calls yield same state");
+});

@@ -1,3 +1,5 @@
+import { splitLines } from "./utils.js";
+
 export const DAY_MS = 86400000;
 export const MIN_S = 0.001;
 export const MAX_S = 36500;
@@ -247,7 +249,7 @@ export function memoryStateFromSm2(easeFactor, interval, sm2Retention = 0.9, w =
 
 export function parseSubjectWeights(raw) {
     const map = new Map();
-    for (const line of String(raw ?? "").split("\n")) {
+    for (const line of splitLines(raw)) {
         const s = line.trim();
         if (!s || s.startsWith("#")) continue;
         const idx = s.search(/[:：]/);
@@ -259,7 +261,7 @@ export function parseSubjectWeights(raw) {
 }
 
 export function isValidSubjectWeightsInput(raw) {
-    const lines = String(raw ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    const lines = splitLines(raw).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
     return lines.every((line) => {
         const idx = line.search(/[:：]/);
         return idx > 0 && !!line.slice(0, idx).trim() && !!line.slice(idx + 1).trim() && isValidWeightsInput(line.slice(idx + 1));

@@ -96,3 +96,24 @@ test("ESLint clean negative controls allow sanctioned patterns without false pos
     ].join("\n");
     assert.deepEqual(await lintSrc(cleanCode), []);
 });
+
+test("ESLint CRLF guard blocks bare .split('\\n') / .split(/\\n/) while allowing CRLF-safe splits", async () => {
+    for (const bad of [
+        'export const a = s.split("\\n");',
+        "export const a = s.split('\\n');",
+        "export const a = s.split(/\\n/);",
+        "export const a = s.split(/\\n/g);",
+        'export const a = s?.split("\\n");',
+        'export const a = s["split"]("\\n");',
+        'export const a = s.split("\\n", 1);',
+    ]) {
+        assertViolation(await lintSrc(bad), "no-restricted-syntax", "splitLines");
+    }
+    for (const good of [
+        "export const a = s.split(/\\r?\\n/);",
+        "export const a = s.split(/\\n{2,}/);",
+        'export const a = s.split(",");',
+    ]) {
+        assert.deepEqual(await lintSrc(good), [], good);
+    }
+});

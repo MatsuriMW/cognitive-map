@@ -1,4 +1,5 @@
 import { stripCognitiveMarks } from "./card-meta.js";
+import { splitLines } from "./utils.js";
 
 export const BLOCK_ID_LINE_RE = /^\s*\^[\w-]+\s*$/;
 export const BLOCK_ID_END_RE = /(?:^|\s+)\^[\w-]+\s*$/;
@@ -40,7 +41,7 @@ function blockLineIndex(blocks) {
 
 export function rankedBlockIds(it, fileCache = null) {
     const end = it.end ?? it.line, cand = [];
-    String(it.text || "").split("\n").forEach((l, i) => {
+    splitLines(it.text).forEach((l, i) => {
         const id = extractBlockId(l);
         if (id) cand.push({ id, line: it.line + i });
     });
@@ -105,7 +106,7 @@ export function isForeignText(text, hasLinks) {
         /^[A-Za-z぀-ヿ][A-Za-z぀-ヿ\s'’.,!?-]*$/.test(x) ||
         (/[぀-ヿ]/.test(x) && /^[぀-ヿ一-鿿\s]+$/.test(x));
     if (!blanks.length || !blanks.every(foreign)) return false;
-    const first = plain(String(text).split("\n")[0]);
+    const first = plain(splitLines(text)[0]);
     const latin = (first.match(/[A-Za-z]/g) || []).length;
     const cjk = (first.match(/[一-鿿]/g) || []).length;
     const sentence = (first.match(/[A-Za-z]+ +[A-Za-z]+/g) || []).length >= 2;
@@ -114,7 +115,7 @@ export function isForeignText(text, hasLinks) {
 
 // 渲染用的 Markdown：去掉制卡标签、块 id、单独一行的 ^q-xxxx，整体去掉公共缩进（嵌套的卡不会被当成代码块）
 export function cardMd(text) {
-    const L = cardText(text).split("\n").filter((l) => !isBlockIdLine(l)).map(stripBlockId);
+    const L = splitLines(cardText(text)).filter((l) => !isBlockIdLine(l)).map(stripBlockId);
     let ind = Infinity;
     const norm = L.map((l) => {
         const t = l.includes("    ") ? l.replace(/ {4}/g, "\t") : l;
@@ -152,7 +153,7 @@ export function ctxMd(L, s, e, it, own) {
     for (let k = s; k <= e; k++) {
         if (k === it.line) {
             const ind = indent(L[k]).slice(base.length);
-            own.split("\n").forEach((l, i) => out.push(l && ind + l + (i ? "" : SELF_MARK)));
+            splitLines(own).forEach((l, i) => out.push(l && ind + l + (i ? "" : SELF_MARK)));
             k = it.end;
             continue;
         }
@@ -165,7 +166,7 @@ export function ctxMd(L, s, e, it, own) {
 
 // 剥离 #card 或挖空标记（文字原样留着）
 export function stripCardMarks(text, kind) {
-    const L = String(text).split("\n");
+    const L = splitLines(text);
     if (kind === "card") {
         const k = L.findIndex((l) => CARD_TAG_FULL_RE.test(l));
         if (k < 0) return null;

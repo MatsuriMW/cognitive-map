@@ -1,3 +1,5 @@
+import { splitLines } from "./utils.js";
+
 export const CT_TAG_STRIP_RE = /[ \t]*#ct\/[a-z0-9-]+(?![\w-])/gi;
 export const CW_COMMENT_STRIP_RE = /[ \t]*<!--\s*cw:[\s\S]*?-->/gi;
 export const CW_ALLOWED_KEYS = new Set(["src", "cool", "seen", "reason", "key"]);
@@ -10,7 +12,7 @@ let _ctRaw = null;
 let _ctVal = null;
 
 export function splitFenceSegments(text) {
-    const lines = String(text ?? "").split("\n");
+    const lines = splitLines(text);
     const segs = [];
     let buf = [], inFence = false, fenceChar = "", fenceLen = 0;
     const flush = (fenced) => {

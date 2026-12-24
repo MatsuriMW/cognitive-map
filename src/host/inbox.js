@@ -3,23 +3,25 @@ import { parseCwMeta, setCwCool, shiftIsoDay, stripCognitiveMarks, stripCwMeta }
 import { CARD_TAG_STRIP_RE, plain, unCloze } from "../core/card-text.js";
 import { buildCwComment } from "../core/delta.js";
 import { getInboxDir } from "../core/item-ref.js";
-import { trimSlashes } from "../core/utils.js";
+import { detectEol, splitLines, trimSlashes } from "../core/utils.js";
 import { appendLine, invalidateVaultCaches, markInternalWrite, removeExactBlock, removeExactBlockText, restoreExact, swapExactBlock } from "./vault-edit.js";
 
 function insertIntoTarget(data, cleaned, beforeRe) {
-    const L = data.split("\n");
+    const eol = detectEol(data);
+    const L = splitLines(data);
     if (beforeRe) {
         const idx = L.findIndex((l) => beforeRe.test(l));
         if (idx >= 0) {
-            const ins = cleaned.split("\n");
+            const ins = splitLines(cleaned);
             if (idx > 0 && L[idx - 1].trim() !== "") ins.unshift("");
             ins.push("");
             L.splice(idx, 0, ...ins);
-            return L.join("\n");
+            return L.join(eol);
         }
     }
-    const trimmed = data.replace(/\n+$/, "");
-    return trimmed ? `${trimmed}\n\n${cleaned}\n` : `${cleaned}\n`;
+    const trimmed = data.replace(/(?:\r?\n)+$/, "");
+    const body = splitLines(cleaned).join(eol);
+    return trimmed ? `${trimmed}${eol}${eol}${body}${eol}` : `${body}${eol}`;
 }
 
 const fmtCw = (meta) => {
@@ -43,7 +45,7 @@ export async function promoteDraft(plugin, draft, todayIso = "") {
     if (removeExactBlockText(srcCur, draft.line, draft.text) == null) return { ok: false, reason: "changed" };
 
     const cleaned = stripCwMeta(draft.text).trimEnd();
-    if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
+    if (splitLines(await vault.cachedRead(targetFile)).join("\n").includes(splitLines(cleaned.trim()).join("\n"))) return { ok: false, reason: "dupTarget", targetPath };
 
     const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
     let beforeTarget = "", afterTarget = "";
@@ -83,7 +85,7 @@ export async function promoteBlockDirect(plugin, blockText, { key = "", src = ""
 
     const raw = String(blockText || "").trim(), meta = parseCwMeta(raw), cleaned = stripCwMeta(raw).trimEnd();
     if (!cleaned) return { ok: false, reason: "changed" };
-    if ((await vault.cachedRead(targetFile)).includes(cleaned.trim())) return { ok: false, reason: "dupTarget", targetPath };
+    if (splitLines(await vault.cachedRead(targetFile)).join("\n").includes(splitLines(cleaned.trim()).join("\n"))) return { ok: false, reason: "dupTarget", targetPath };
 
     const beforeRe = parseAnchorRe(plugin.settings.inboxInsertBefore);
     let beforeTarget = "", afterTarget = "";
@@ -213,7 +215,7 @@ export async function dismissMany(plugin, drafts, todayIso) {
 
 export async function deferDraft(plugin, draft, todayIso) {
     const base = draft.meta?.cool && draft.meta.cool > todayIso ? draft.meta.cool : todayIso;
-    const nextCool = shiftIsoDay(base, 1), lines = draft.text.split("\n");
+    const nextCool = shiftIsoDay(base, 1), lines = splitLines(draft.text);
     const idx = Math.max(0, lines.findIndex((l) => /<!--\s*cw:/.test(l)));
     lines[idx] = setCwCool(lines[idx], nextCool);
     markInternalWrite(plugin);
@@ -236,7 +238,7 @@ export async function moveDraftToTutor(plugin, draft) {
     if (!inboxDir) return { ok: false, reason: "changed" };
     if (removeExactBlockText(await vault.cachedRead(draft.file), draft.line, draft.text) == null) return { ok: false, reason: "changed" };
 
-    const firstRaw = draft.text.split("\n")[0] || "";
+    const firstRaw = splitLines(draft.text)[0] || "";
     let summary = plain(firstRaw.replace(CARD_TAG_STRIP_RE, "")) || plain(draft.text);
     if (summary.length > 120) summary = summary.slice(0, 119) + "…";
     const meta = Object.keys(draft.meta || {}).length ? draft.meta : parseCwMeta(draft.text);
@@ -327,7 +329,7 @@ export async function replaceCardBlock(plugin, item, nextRaw) {
     let cleaned = stripCwMeta(String(nextRaw || "").trim()).trimEnd();
     if (!cleaned) return { ok: false, reason: "changed" };
     const idRe = /(\s+\^[\w-]+)\s*$/;
-    const origLines = String(item.text || "").split("\n"), nextLines = cleaned.split("\n");
+    const origLines = splitLines(item.text), nextLines = splitLines(cleaned);
     const m0 = origLines[0].match(idRe);
     if (m0 && !idRe.test(nextLines[0])) {
         nextLines[0] += m0[1];

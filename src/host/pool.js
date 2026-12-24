@@ -3,7 +3,7 @@ import { POOL_TTL_MS, RECENT_HALF_LIFE_MS } from "../core/constants.js";
 import { CARD_TAG_DETECT_RE, CLOZE_DETECT_RE, LIST_PREFIX_RE, cardText, extractClozeBlanks, isForeignText, listEnds, plain, stripBlockId, stripCardMarks } from "../core/card-text.js";
 import { detectCardType, isTutorQueueLine, parseCardTypes, parseCwMeta, stripCognitiveMarks } from "../core/card-meta.js";
 import { getInboxDir } from "../core/item-ref.js";
-import { buildPrivateRe, posNum, sleep, split, trimSlashes, withTrailingSlash } from "../core/utils.js";
+import { buildPrivateRe, posNum, sleep, split, splitLines, trimSlashes, withTrailingSlash } from "../core/utils.js";
 import { markInternalWrite, restoreExact, swapExactBlock } from "./vault-edit.js";
 
 const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -96,7 +96,7 @@ export class CardPool {
         const parseFile = (f, raw, inInbox, fc) => {
             const out = { card: [], cloze: [], inbox: [], tutor: [] };
             if (!CARD_TAG_DETECT_RE.test(raw) && !CLOZE_DETECT_RE.test(raw) && !(inInbox && /#ct\/tutor(?![\w-])/i.test(raw))) return out;
-            const L = raw.split("\n");
+            const L = splitLines(raw);
             const c = fc || {};
             const items = c.listItems || [];
             const jd = this.journalDate(f, dc), born = jd ? jd.valueOf() : f.stat.ctime;

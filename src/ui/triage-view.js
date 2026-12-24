@@ -1,4 +1,5 @@
 import { Menu, Notice } from "obsidian";
+import { splitLines } from "../core/utils.js";
 import { INBOX_BADGE_CAP } from "../core/constants.js";
 import { formatTutorPrompt } from "../core/card-meta.js";
 import { cardMd } from "../core/card-text.js";
@@ -145,7 +146,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
             try {
                 const edRes = await editDraft(p, d, ta.value);
                 if (!edRes.ok) { new Notice(t(edRes.reason)); return; }
-                const updated = { ...d, text: edRes.text, end: d.line + edRes.text.split("\n").length - 1 };
+                const updated = { ...d, text: edRes.text, end: d.line + splitLines(edRes.text).length - 1 };
                 const promRes = await promoteDraft(p, updated, todayIso);
                 if (!promRes.ok) {
                     if (!edRes.unchanged) await edRes.undo();
