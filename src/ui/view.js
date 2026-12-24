@@ -430,7 +430,7 @@ export class CardView extends ItemView {
     dismissWalk(c, { skipFlipOut = false } = {}) {
         if (!c.matches(LIVE_SEL)) return;
         const st = c.cwState?.st;
-        if (this.isAuditScope() && (st?.answered || st?.audited) && st?.it) {
+        if (this.isAuditScope() && (st?.audited || (st?.answered && st.ease !== 1)) && st?.it) {
             const uid = itemUid(st.it);
             if (uid) (this._scopePassed ||= new Set()).add(uid);
         }

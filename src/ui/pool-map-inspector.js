@@ -19,6 +19,7 @@ import { escapeRe, shortErr } from "../core/utils.js";
 import { invalidateVaultCaches, markInternalWrite, restoreExact, swapExactBlock } from "../host/vault-edit.js";
 
 export function summarizeMapPool(p, pool, helpedEntries) {
+    p.scheduler.syncFirstSeen?.(pool);
     const local = p.scheduler.local, dates = new Map(), weights = new Map();
     const rules = p.subjects.list(), helpedLookup = getCachedHelpedLookup(p, helpedEntries), tutorDepthMap = getTutorDepthMap(p);
     const cards = allCards(pool).map(it => {
@@ -32,8 +33,9 @@ export function summarizeMapPool(p, pool, helpedEntries) {
         const subCardIds = subs.map(sc => sc.cardId);
         if (!weights.has(subject)) weights.set(subject, local.resolveWeights(subject));
         const tutorCount = tutorDepthMap.get(key) || tutorDepthMap.get(itemUid(it)) || 0;
+        const bornDay = p.scheduler.bornDayOf ? p.scheduler.bornDayOf(it) : "";
         return {
-            it, journal, subject, blockId, noteKey: key, schedKey, records, subCardIds,
+            it, journal, subject, blockId, noteKey: key, schedKey, records, subCardIds, bornDay,
             helped: helpedCountInLookup(helpedLookup, it), tutorCount,
             weights: weights.get(subject), legacy: !!p.ankiClient.nidOf(it),
         };
@@ -46,7 +48,7 @@ export function summarizeMapPool(p, pool, helpedEntries) {
             file: d.file, line: d.line, end: d.end, text: d.text, kind: d.cards?.[0]?.kind || "card",
             links, type: d.type, typeTag: d.cards?.[0]?.typeTag || null,
         };
-        cards.push({ it, journal: true, subject, draft: d, noteKey: "", helped: 0, tutorCount: 0 });
+        cards.push({ it, journal: true, subject, draft: d, noteKey: "", bornDay: d.dateIso || "", helped: 0, tutorCount: 0 });
     }
     return cards;
 }

@@ -6,7 +6,8 @@ import { mergeState } from "../src/host/local-scheduler.js";
 import { drawOverlays, drawRuler } from "../src/ui/pool-map-overlays.js";
 import { collectBridgeNeighbors, drawGrid, drawPillar } from "../src/ui/pool-map-shapes.js";
 import { PoolMapCanvas } from "../src/ui/pool-map-canvas.js";
-import { MAP_WIKI_URL, renderMapGuide } from "../src/ui/pool-map-inspector.js";
+import { MAP_WIKI_URL, renderMapGuide, summarizeMapPool } from "../src/ui/pool-map-inspector.js";
+import { attachMapCreatedFilters, buildMapCreatedTests, buildMapFilterTests } from "../src/ui/pool-map-time-ui.js";
 import { PoolMapView } from "../src/ui/pool-map-view.js";
 import { auditPool, pillarHeight } from "../src/core/pool-audit.js";
 import { SchedulerRouter } from "../src/host/scheduler.js";
@@ -550,4 +551,126 @@ test("healthMode palette, drawGrid frame, priority district labels, rulerHits, a
     // focusBounds accepts card arrays in addition to district boxes
     cv.focusBounds([cAct, { x: -40, y: -20, size: 10 }]);
     assert.ok((cv.cameraAnim?.to?.zoom || cv.zoom) >= 1.15);
+});
+
+test("summarizeMapPool syncs firstSeen and populates bornDay for formal cards and inbox drafts", () => {
+    let syncedPool = null;
+    const item = { file: { path: "notes/a.md" }, line: 2, text: "- Q #card\n  - A", kind: "card", links: [] };
+    const draft = { file: { path: "Inbox/d.md" }, line: 0, end: 1, text: "- D #card", dateIso: "2026-12-23", cards: [] };
+    const pool = { card: [item], cloze: [], inbox: [draft] };
+    const plugin = {
+        scheduler: {
+            local: {
+                noteKey: () => "k:1",
+                subCardsOf: () => [],
+                state: { cards: {} },
+                resolveWeights: () => null,
+            },
+            noteKey: () => "k:1",
+            syncFirstSeen(pl) { syncedPool = pl; },
+            bornDayOf: (it) => (it === item ? "2026-12-24" : ""),
+        },
+        subjects: { list: () => [], ruleSubject: () => null },
+        poolService: { journalDate: () => null },
+        ankiClient: { nidOf: () => null },
+    };
+    const cards = summarizeMapPool(plugin, pool, []);
+    assert.equal(syncedPool, pool);
+    assert.equal(cards.length, 2);
+    assert.equal(cards[0].bornDay, "2026-12-24");
+    assert.equal(cards[1].bornDay, "2026-12-23");
+    assert.ok(cards[1].draft);
+});
+
+test("buildMapCreatedTests, buildMapFilterTests, and attachMapCreatedFilters filter natural day/week and preserve counts", () => {
+    const tests = buildMapCreatedTests("2026-12-24");
+    const todayCard = { draft: null, bornDay: "2026-12-24" };
+    const monCard = { draft: null, bornDay: "2026-12-21" };
+    const sunCard = { draft: null, bornDay: "2026-12-20" };
+    const draftToday = { draft: { text: "d" }, bornDay: "2026-12-24" };
+
+    assert.equal(tests.mapCreatedToday(todayCard), true);
+    assert.equal(tests.mapCreatedToday(monCard), false);
+    assert.equal(tests.mapCreatedToday(draftToday), false);
+
+    assert.equal(tests.mapCreatedWeek(todayCard), true);
+    assert.equal(tests.mapCreatedWeek(monCard), true);
+    assert.equal(tests.mapCreatedWeek(sunCard), false);
+    assert.equal(tests.mapCreatedWeek(draftToday), false);
+
+    const viewStub = {
+        plugin: { tracker: { businessDay: () => "2026-12-24" }, scheduler: { noteKey: () => "k" } },
+        notes: { open: new Set() },
+    };
+    const allTests = buildMapFilterTests(viewStub);
+    assert.equal(allTests.mapCreatedToday(todayCard), true);
+    assert.equal(allTests.mapCreatedWeek(monCard), true);
+
+    const makeBtn = (text) => {
+        const attrs = {};
+        return {
+            text, attrs, onclick: null,
+            setText(v) { this.text = v; },
+            setAttribute(k, v) { attrs[k] = v; },
+        };
+    };
+    const made = [];
+    const bar = {
+        createSpan: () => ({
+            createEl: (_tag, opts) => {
+                const b = makeBtn(opts.text);
+                made.push(b);
+                return b;
+            },
+        }),
+    };
+    let applied = 0;
+    const vw = { type: { value: "" }, apply() { applied++; } };
+    const ctrl = attachMapCreatedFilters(vw, bar);
+    ctrl.sync({ mapCreatedToday: 3, mapCreatedWeek: 8 });
+    assert.ok(made[0].text.endsWith("· 3"));
+    assert.ok(made[1].text.endsWith("· 8"));
+    assert.equal(made[0].attrs["aria-pressed"], "false");
+
+    made[0].onclick();
+    assert.equal(vw.type.value, "mapCreatedToday");
+    assert.equal(applied, 1);
+    ctrl.sync();
+    assert.ok(made[0].text.endsWith("· 3"));
+    assert.equal(made[0].attrs["aria-pressed"], "true");
+
+    made[0].onclick();
+    assert.equal(vw.type.value, "");
+    assert.equal(applied, 2);
+});
+
+test("PoolMapView.walkCurrentScope routes pure created presets and narrowed audit_all scopes", () => {
+    const calls = [];
+    const c1 = { uid: "notes/a.md#1", draft: null };
+    const c2 = { uid: "notes/b.md#2", draft: null };
+    const makeView = (overrides) => Object.assign(Object.create(PoolMapView.prototype), {
+        matches: [c1, c2],
+        area: { value: "" },
+        type: { value: "mapCreatedToday" },
+        search: { value: "" },
+        legendFilter: null,
+        plugin: { walkFromMap(intent) { calls.push(intent); } },
+        ...overrides,
+    });
+
+    makeView({}).walkCurrentScope();
+    assert.deepEqual(calls.at(-1), { preset: "today" });
+
+    makeView({ type: { value: "mapCreatedWeek" } }).walkCurrentScope();
+    assert.deepEqual(calls.at(-1), { preset: "week" });
+
+    makeView({ area: { value: "Tech" }, search: { value: "cache" } }).walkCurrentScope();
+    const scoped = calls.at(-1);
+    assert.equal(scoped.preset, undefined);
+    assert.equal(scoped.scope.mode, "audit_all");
+    assert.equal(scoped.scope.bypassGoal, true);
+    assert.equal(scoped.scope.bypassFilters, true);
+    assert.deepEqual([...scoped.scope.keys], ["notes/a.md#1", "notes/b.md#2"]);
+    assert.ok(scoped.scope.label.includes("Tech"));
+    assert.ok(scoped.scope.label.includes("cache"));
 });

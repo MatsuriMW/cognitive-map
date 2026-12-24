@@ -374,4 +374,6 @@ export const EN = {
     auditTry7d: "Review last 7 days instead",
     auditPassBtn: "✓ Pass",
     auditPassedStatus: "✓ Inspected (schedule unchanged)",
+    mapCreatedToday: "Made today",
+    mapCreatedWeek: "Made this week",
 };
