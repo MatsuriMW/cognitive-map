@@ -21,7 +21,11 @@ const NPM_WRAPPER_RE = /^(?:npm error |npm WARN |ELIFECYCLE |Command failed with
 
 const ROUTE_RULES = [
   {
-    match: (rel) => rel.startsWith("src/core/fsrs") || rel.startsWith("src/core/scheduler"),
+    match: (rel) =>
+      rel.startsWith("src/core/fsrs")
+      || rel.startsWith("src/core/review-scope")
+      || rel.startsWith("src/host/scheduler")
+      || rel.startsWith("src/host/local-scheduler"),
     tests: ["test/fsrs.test.mjs", "test/local-scheduler.test.mjs", "test/review-scope.test.mjs"],
   },
   {
