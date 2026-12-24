@@ -1,5 +1,6 @@
 import { FSRS_REVLOG_CAP, FSRS_REVLOG_FILE, FSRS_SAVE_DEBOUNCE_MS, FSRS_STATE_FILE, PACING_TTL_MS } from "../core/constants.js";
-import { DAY_MS, adoptDiskState, captureAnswerSnap, clamp, createNewCard, formatRevlogCsv, isoDayNum, memoryStateFromSm2, mergeFsrsState, normalizeWeights, parseEasyDays, parseSteps, parseSubjectWeights, previewRatings, restoreAnswerSnap, reviewCard } from "../core/fsrs.js";
+import { DAY_MS, clamp, createNewCard, formatRevlogCsv, isoDayNum, memoryStateFromSm2, normalizeWeights, parseEasyDays, parseSteps, parseSubjectWeights, previewRatings, reviewCard } from "../core/fsrs.js";
+import { adoptDiskState, captureAnswerSnap, mergeFsrsState, restoreAnswerSnap } from "../core/fsrs-state.js";
 import { buildGhostMap, stepGhostMap } from "../core/gamify.js";
 import { cardText, clozeNumbers, isReversedCard, rankedBlockIds } from "../core/card-text.js";
 import { lang, t } from "../i18n/i18n.js";

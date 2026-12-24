@@ -118,6 +118,7 @@ function futureCardMetric(c, simNow) {
 }
 
 function cardExistedAt(c, targetMs, targetIso) {
+    if (c.bornDay && targetIso) return c.bornDay <= targetIso;
     const minAdded = cardTimeMeta(c).minAdded;
     if (minAdded && targetIso) return minAdded <= targetIso;
     if (c.it?.at > 0) return c.it.at <= targetMs;
