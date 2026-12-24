@@ -110,9 +110,9 @@ export async function promoteBlockDirect(plugin, blockText, { key = "", src = ""
 }
 
 export async function editDraft(plugin, draft, nextText) {
-    const clean = String(nextText || "").trimEnd();
+    const clean = splitLines(nextText || "").join("\n").trimEnd();
     if (!clean.trim()) return { ok: false, reason: "changed" };
-    if (clean === draft.text) return { ok: true, text: clean, unchanged: true, undo: async () => true };
+    if (clean === splitLines(draft.text || "").join("\n")) return { ok: true, text: clean, unchanged: true, undo: async () => true };
     markInternalWrite(plugin);
     const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, clean);
     if (!res.ok) return { ok: false, reason: "changed" };

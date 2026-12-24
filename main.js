@@ -175,7 +175,17 @@ function fnv(str) {
 }
 var split = (v) => String(v || "").split(/[,，\n]/).map((x) => x.trim()).filter(Boolean);
 var splitLines = (s) => String(s ?? "").split(/\r?\n/);
-var detectEol = (s) => String(s ?? "").includes("\r\n") ? "\r\n" : "\n";
+var detectEol = (s) => {
+  const text = String(s ?? "");
+  let crlf = 0, lf = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\n") {
+      if (i > 0 && text[i - 1] === "\r") crlf++;
+      else lf++;
+    }
+  }
+  return crlf > lf ? "\r\n" : "\n";
+};
 var escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function buildPrivateRe(privateLinks) {
   const names = split(privateLinks);
@@ -10335,9 +10345,9 @@ async function promoteBlockDirect(plugin, blockText, { key = "", src = "", today
   };
 }
 async function editDraft(plugin, draft, nextText) {
-  const clean = String(nextText || "").trimEnd();
+  const clean = splitLines(nextText || "").join("\n").trimEnd();
   if (!clean.trim()) return { ok: false, reason: "changed" };
-  if (clean === draft.text) return { ok: true, text: clean, unchanged: true, undo: async () => true };
+  if (clean === splitLines(draft.text || "").join("\n")) return { ok: true, text: clean, unchanged: true, undo: async () => true };
   markInternalWrite(plugin);
   const res = await swapExactBlock(plugin.app.vault, draft.file, draft.line, draft.text, clean);
   if (!res.ok) return { ok: false, reason: "changed" };

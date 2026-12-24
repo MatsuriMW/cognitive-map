@@ -328,4 +328,17 @@ test("CRLF notes preserve \\r\\n across promoteDraft, undo, swapExactBlock, remo
     const rep = await replaceCardBlock(p, { file: noteFile, line: 3, text: "- new1\n- new2" }, "- updated1\n- updated2");
     assert.equal(rep.ok, true);
     assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- updated1\r\n- updated2\r\n- tail\r\n");
+
+    // editDraft normalizes CRLF input to LF in return value while preserving CRLF on disk
+    const draftEditP = makePlugin({ "Card Inbox/edit.md": "- q1\r\n  - a1\r\n" });
+    const draftEditFile = draftEditP._files.get("Card Inbox/edit.md").file;
+    const edSame = await editDraft(draftEditP, { file: draftEditFile, line: 0, text: "- q1\n  - a1" }, "- q1\r\n  - a1\r\n");
+    assert.equal(edSame.ok, true);
+    assert.equal(edSame.unchanged, true);
+    assert.equal(edSame.text, "- q1\n  - a1");
+    const edChanged = await editDraft(draftEditP, { file: draftEditFile, line: 0, text: "- q1\n  - a1" }, "- q2\r\n  - a2\r\n");
+    assert.equal(edChanged.ok, true);
+    assert.equal(edChanged.unchanged, false);
+    assert.equal(edChanged.text, "- q2\n  - a2");
+    assert.equal(draftEditP._files.get("Card Inbox/edit.md").content, "- q2\r\n  - a2\r\n");
 });
