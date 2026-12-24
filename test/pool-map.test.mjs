@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS } from "../src/core/constants.js";
+import { t } from "../src/i18n/i18n.js";
 import { buildHelpedLookup, bumpTutorDepth, getTutorDepthMap, helpedCountInLookup } from "../src/host/alpha-log.js";
 import { mergeState } from "../src/host/local-scheduler.js";
 import { drawOverlays, drawRuler } from "../src/ui/pool-map-overlays.js";
@@ -603,8 +604,8 @@ test("buildMapCreatedTests, buildMapFilterTests, and attachMapCreatedFilters fil
         notes: { open: new Set() },
     };
     const allTests = buildMapFilterTests(viewStub);
-    assert.equal(allTests.mapCreatedToday(todayCard), true);
-    assert.equal(allTests.mapCreatedWeek(monCard), true);
+    assert.equal("mapCreatedToday" in allTests, false, "status dropdown excludes orthogonal created filters");
+    assert.equal("mapCreatedWeek" in allTests, false, "status dropdown excludes orthogonal created filters");
 
     const makeBtn = (text) => {
         const attrs = {};
@@ -625,7 +626,7 @@ test("buildMapCreatedTests, buildMapFilterTests, and attachMapCreatedFilters fil
         }),
     };
     let applied = 0;
-    const vw = { type: { value: "" }, apply() { applied++; } };
+    const vw = { type: { value: "mapMissing" }, createdFilter: "", apply() { applied++; } };
     const ctrl = attachMapCreatedFilters(vw, bar);
     ctrl.sync({ mapCreatedToday: 3, mapCreatedWeek: 8 });
     assert.ok(made[0].text.endsWith("· 3"));
@@ -633,14 +634,16 @@ test("buildMapCreatedTests, buildMapFilterTests, and attachMapCreatedFilters fil
     assert.equal(made[0].attrs["aria-pressed"], "false");
 
     made[0].onclick();
-    assert.equal(vw.type.value, "mapCreatedToday");
+    assert.equal(vw.createdFilter, "mapCreatedToday");
+    assert.equal(vw.type.value, "mapMissing", "toggling created pill keeps status dropdown intact");
     assert.equal(applied, 1);
     ctrl.sync();
     assert.ok(made[0].text.endsWith("· 3"));
     assert.equal(made[0].attrs["aria-pressed"], "true");
 
     made[0].onclick();
-    assert.equal(vw.type.value, "");
+    assert.equal(vw.createdFilter, "");
+    assert.equal(vw.type.value, "mapMissing");
     assert.equal(applied, 2);
 });
 
@@ -651,7 +654,8 @@ test("PoolMapView.walkCurrentScope routes pure created presets and narrowed audi
     const makeView = (overrides) => Object.assign(Object.create(PoolMapView.prototype), {
         matches: [c1, c2],
         area: { value: "" },
-        type: { value: "mapCreatedToday" },
+        type: { value: "" },
+        createdFilter: "mapCreatedToday",
         search: { value: "" },
         legendFilter: null,
         plugin: { walkFromMap(intent) { calls.push(intent); } },
@@ -661,8 +665,17 @@ test("PoolMapView.walkCurrentScope routes pure created presets and narrowed audi
     makeView({}).walkCurrentScope();
     assert.deepEqual(calls.at(-1), { preset: "today" });
 
-    makeView({ type: { value: "mapCreatedWeek" } }).walkCurrentScope();
+    makeView({ createdFilter: "mapCreatedWeek" }).walkCurrentScope();
     assert.deepEqual(calls.at(-1), { preset: "week" });
+
+    makeView({ createdFilter: "mapCreatedWeek", type: { value: "mapMissing" } }).walkCurrentScope();
+    const combined = calls.at(-1);
+    assert.equal(combined.preset, undefined);
+    assert.equal(combined.scope.mode, "audit_all");
+    assert.equal(combined.scope.bypassGoal, true);
+    assert.equal(combined.scope.bypassFilters, true);
+    assert.ok(combined.scope.label.includes(t("mapCreatedWeek")));
+    assert.ok(combined.scope.label.includes(t("mapMissing")));
 
     makeView({ area: { value: "Tech" }, search: { value: "cache" } }).walkCurrentScope();
     const scoped = calls.at(-1);

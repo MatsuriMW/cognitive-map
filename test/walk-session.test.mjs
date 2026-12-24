@@ -5,6 +5,7 @@ import { createCreatedReviewScope } from "../src/core/review-scope.js";
 import { initI18n, t } from "../src/i18n/i18n.js";
 import { clearLastUndo, handleViewKey } from "../src/ui/ui-shared.js";
 import {
+    applyWalkSessionScope,
     openWalkSession,
     renderAuditEmptyState,
     renderAuditPassActions,
@@ -281,7 +282,7 @@ test("handleViewKey triggers .cw-audit-pass on Space and Enter", () => {
     assert.equal(passed, 2);
 });
 
-test("renderAuditEmptyState shows fallback buttons when empty and replay/exit when completed", () => {
+test("renderAuditEmptyState avoids duplicate exit button when empty and keeps replay/exit when completed", () => {
     const { plugin } = makeFakePlugin();
     let cleared = 0, rendered = 0;
     const view = {
@@ -293,7 +294,17 @@ test("renderAuditEmptyState shows fallback buttons when empty and replay/exit wh
     const emptyHost = makeFakeEl("div");
     const emptyBox = renderAuditEmptyState(view, emptyHost, createCreatedReviewScope("today", "2026-12-24", "今日新卡审阅"));
     assert.equal(emptyBox.children[0].textContent, t("auditEmptyToday"));
-    assert.equal(emptyBox.querySelectorAll("button").length, 2);
+    const todayBtns = emptyBox.querySelectorAll("button");
+    assert.equal(todayBtns.length, 1);
+    assert.equal(todayBtns[0].textContent, t("auditTryWeek"));
+
+    const empty7d = renderAuditEmptyState(view, makeFakeEl("div"), createCreatedReviewScope("7d", "2026-12-24", "近 7 天新卡审阅"));
+    assert.equal(empty7d.children[0].textContent, t("auditEmpty7d"));
+    assert.equal(empty7d.querySelectorAll("button").length, 0);
+
+    const narrowedBox = renderAuditEmptyState(view, makeFakeEl("div"), { label: "本周新造 · 某学科", mode: "audit_all" });
+    assert.equal(narrowedBox.children[0].textContent, t("finishHint"));
+    assert.equal(narrowedBox.querySelectorAll("button").length, 0);
 
     const doneHost = makeFakeEl("div");
     const doneBox = renderAuditEmptyState(view, doneHost, createCreatedReviewScope("today", "2026-12-24", "今日新卡审阅"), { completed: true, passedCount: 1 });
@@ -304,4 +315,24 @@ test("renderAuditEmptyState shows fallback buttons when empty and replay/exit wh
     assert.equal(rendered, 1);
     exitBtn.click();
     assert.equal(cleared, 1);
+});
+
+test("applyWalkSessionScope renders audit empty state for narrowed audit_all scopes without kind=created", () => {
+    const { plugin } = makeFakePlugin();
+    const view = {
+        plugin,
+        _mapScope: { label: "本周新造 · 空筛选", keys: new Set(["missing#1"]), mode: "audit_all", bypassGoal: true, bypassFilters: true },
+        _scopePassed: new Set(),
+        isAuditScope: () => true,
+        clearScope() {},
+        render() {},
+    };
+    const host = makeFakeEl("div");
+    const order = [];
+    const res = applyWalkSessionScope(view, host, { order, pool: { card: [], cloze: [], inbox: [] }, notes: null, todayBiz: "2026-12-24" });
+    assert.equal(res.handledEmpty, true);
+    const emptyBox = host.querySelector(".cw-audit-empty");
+    assert.ok(emptyBox, "narrowed audit_all empty scope should render cw-audit-empty");
+    assert.equal(emptyBox.children[0].textContent, t("finishHint"));
+    assert.equal(emptyBox.querySelectorAll("button").length, 0);
 });

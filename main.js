@@ -13695,7 +13695,6 @@ function buildMapCreatedTests(todayBiz) {
   };
 }
 function buildMapFilterTests(view) {
-  const todayBiz = view.plugin?.tracker?.businessDay?.() || "";
   return {
     ...Object.fromEntries(Object.keys(categories).map((id) => [id, (c) => c.category === id])),
     "mapShallowTower": (c) => !c.draft && (c.topology?.shallowTower || 0) > 0,
@@ -13705,8 +13704,7 @@ function buildMapFilterTests(view) {
     mapMissing: (c) => !c.draft && !c.links.length,
     mapUnsorted: (c) => !c.draft && c.links.length && !c.subject,
     "mapDuplicates": (c) => !c.draft && !!c.duplicate,
-    "mapDue": (c) => !c.draft && view.notes?.open.has(c.schedKey || view.plugin.scheduler.noteKey(c.it)),
-    ...buildMapCreatedTests(todayBiz)
+    "mapDue": (c) => !c.draft && view.notes?.open.has(c.schedKey || view.plugin.scheduler.noteKey(c.it))
   };
 }
 function buildMapWalkIntent(view) {
@@ -13715,22 +13713,24 @@ function buildMapWalkIntent(view) {
   if (!formal.length && view.matches[0]?.draft) {
     return { inboxDraft: view.matches[0].draft };
   }
+  const createdVal = view.createdFilter || "";
   const typeVal = view.type?.value || "";
   const areaVal = view.area?.value || "";
   const query = view.search?.value?.trim() || "";
   const parts = [
     areaVal === "__subjects__" ? t("mapCurated") : areaVal,
+    createdVal ? t(createdVal) : "",
     typeVal ? t(categories[typeVal] || typeVal) : "",
     view.legendFilter?.label,
     query
   ].filter(Boolean);
-  if (typeVal === "mapCreatedToday" || typeVal === "mapCreatedWeek") {
-    if (!areaVal && !query && !view.legendFilter) {
-      return { preset: typeVal === "mapCreatedToday" ? "today" : "week" };
+  if (createdVal === "mapCreatedToday" || createdVal === "mapCreatedWeek") {
+    if (!areaVal && !typeVal && !query && !view.legendFilter) {
+      return { preset: createdVal === "mapCreatedToday" ? "today" : "week" };
     }
     return {
       scope: {
-        label: parts.join(" · ") || t(typeVal),
+        label: parts.join(" · ") || t(createdVal),
         keys: new Set(formal.map((c) => c.uid)),
         mode: "audit_all",
         bypassGoal: true,
@@ -13749,15 +13749,14 @@ function attachMapCreatedFilters(view, bar) {
       attr: { "aria-pressed": "false" }
     });
     b.onclick = () => {
-      if (!view.type) return;
-      view.type.value = view.type.value === id ? "" : id;
+      view.createdFilter = view.createdFilter === id ? "" : id;
       view.apply();
     };
     return [id, b];
   });
   const lastCounts = {};
   const sync = (counts = null) => {
-    const cur = view.type?.value || "";
+    const cur = view.createdFilter || "";
     for (const [id, b] of btns) {
       if (counts && typeof counts[id] === "number") lastCounts[id] = counts[id];
       const n = lastCounts[id];
@@ -15927,7 +15926,8 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.mapNav?.dispose();
     this.canvas?.dispose();
     if (this.inspectMd) this.removeChild(this.inspectMd);
-    this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+    this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+    this.createdFilter = "";
     this.contentEl.empty();
   }
   async onClose() {
@@ -15939,7 +15939,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     const xray = keepCamera ? !!this.canvas?.xray : false, alphaMode = keepCamera ? !!this.canvas?.alphaMode : false;
     const follow = keepCamera ? !!this.canvas?.follow : false, boundaryMode = keepCamera ? !!this.canvas?.boundaryMode : false, healthMode = keepCamera ? !!this.canvas?.healthMode : false;
     const prevUid = keepCamera ? this.inspected?.uid : null;
-    const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "" } : null;
+    const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "", created: this.createdFilter || "" } : null;
     const p = this.plugin, el = this.contentEl, seq = ++this.seq;
     let status = null;
     if (!hadMap) {
@@ -16037,6 +16037,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.walkBtn = button(bar, null, "mapWalkScope", () => this.walkCurrentScope(), "cw-map-btn cw-map-walk-btn");
     this.clearBtn = button(bar, "x", "mapClear", () => {
       this.search.value = this.area.value = this.type.value = "";
+      this.createdFilter = "";
       this.legendFilter = null;
       closeMapPopovers(this.sceneEl);
       renderDraftPreviewBanner(this.sceneEl, null);
@@ -16130,6 +16131,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
       if (this.search) this.search.value = prevFilters.q;
       if (this.area && [...this.area.options].some((o) => o.value === prevFilters.area)) this.area.value = prevFilters.area;
       if (this.type && [...this.type.options].some((o) => o.value === prevFilters.type)) this.type.value = prevFilters.type;
+      this.createdFilter = prevFilters.created || "";
     }
     this.apply({ keepView: true });
     const walkView = p.views()[0], st = walkView?.selected?.cwState?.st;
@@ -16223,12 +16225,15 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.stats.empty();
     const tests = buildMapFilterTests(this);
     this.tests = tests;
-    const testEntries = Object.entries(tests);
+    this.createdTests = buildMapCreatedTests(this.plugin?.tracker?.businessDay?.() || "");
+    const testEntries = Object.entries(tests), createdEntries = Object.entries(this.createdTests);
     const counts = Object.fromEntries(testEntries.map(([id]) => [id, 0]));
+    const createdCounts = Object.fromEntries(createdEntries.map(([id]) => [id, 0]));
     for (const c of cards) {
       for (const [id, fn] of testEntries) if (fn(c)) counts[id]++;
+      for (const [id, fn] of createdEntries) if (fn(c)) createdCounts[id]++;
     }
-    this.createdCtrl?.sync(counts);
+    this.createdCtrl?.sync(createdCounts);
     const prev = this.type.value;
     this.type.empty();
     this.type.createEl("option", { text: t("mapTypes"), value: "" });
@@ -16259,11 +16264,11 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.mapHud?.syncMissions?.();
   }
   apply({ keepView = false } = {}) {
-    const q = this.search.value.trim().toLowerCase(), area = this.area.value, test = this.tests[this.type.value], lf = this.legendFilter;
+    const q = this.search.value.trim().toLowerCase(), area = this.area.value, test = this.tests[this.type.value], createdTest = this.createdTests?.[this.createdFilter], lf = this.legendFilter;
     const cv = this.canvas;
-    this.matches = this.map.cards.filter((c) => (!area || (area === "__subjects__" ? !!c.subject : c.district === area)) && (!test || test(c)) && (!lf || lf.test(c, cv?.metricOf ? cv.metricOf(c) : c)) && (!q || (c._search ?? (c._search = [c.it.text, c.it.file.path, ...c.links].join(" ").toLowerCase())).includes(q)));
+    this.matches = this.map.cards.filter((c) => (!area || (area === "__subjects__" ? !!c.subject : c.district === area)) && (!test || test(c)) && (!createdTest || createdTest(c)) && (!lf || lf.test(c, cv?.metricOf ? cv.metricOf(c) : c)) && (!q || (c._search ?? (c._search = [c.it.text, c.it.file.path, ...c.links].join(" ").toLowerCase())).includes(q)));
     for (const b of this.stats.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(b.dataset.filter === this.type.value));
-    const hasFilter = !!(q || area || this.type.value || lf);
+    const hasFilter = !!(q || area || this.type.value || this.createdFilter || lf);
     cv.filter = this.matches.length === this.map.cards.length ? null : new Set(this.matches);
     cv.filteredDistricts = cv.filter ? new Set(this.matches.map((c) => c.districtObj).filter(Boolean)) : null;
     cv.shallowHighlight = this.type.value === "mapShallowTower" || !!lf?.shallow;
@@ -19448,24 +19453,25 @@ function renderAuditEmptyState(view, container, scope, { completed = false, pass
   if (completed || passedCount > 0) {
     box.createDiv({ cls: "cw-text", text: t("auditDoneTitle", { label: scope?.label || "" }) });
     box.createDiv({ cls: "cw-hint", text: t("auditDoneHint", { n: passedCount }) });
-    const acts2 = box.createDiv({ cls: "cw-actions" });
-    const replay = acts2.createEl("button", { text: t("auditReplay"), cls: "mod-cta" });
+    const acts = box.createDiv({ cls: "cw-actions" });
+    const replay = acts.createEl("button", { text: t("auditReplay"), cls: "mod-cta" });
     replay.onclick = () => {
       view._scopePassed = /* @__PURE__ */ new Set();
       view.render();
     };
-    acts2.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
+    acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
     return box;
   }
-  const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : "auditEmpty7d";
+  const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : scope?.preset === "7d" ? "auditEmpty7d" : "finishHint";
   box.createDiv({ cls: "cw-text", text: t(msgKey) });
-  const acts = box.createDiv({ cls: "cw-actions" });
-  if (scope?.preset === "today") {
-    acts.createEl("button", { text: t("auditTryWeek"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "week" });
-  } else if (scope?.preset === "week") {
-    acts.createEl("button", { text: t("auditTry7d"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "7d" });
+  if (scope?.preset === "today" || scope?.preset === "week") {
+    const acts = box.createDiv({ cls: "cw-actions" });
+    if (scope.preset === "today") {
+      acts.createEl("button", { text: t("auditTryWeek"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "week" });
+    } else {
+      acts.createEl("button", { text: t("auditTry7d"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "7d" });
+    }
   }
-  acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
   return box;
 }
 function renderAuditPassActions(view, row, statusEl, st, cardEl) {
@@ -19530,7 +19536,7 @@ function applyWalkSessionScope(view, container, { order, pool, notes, todayBiz }
     view._pinItem = null;
   }
   if (view._mapScope) renderScopeBanner(view, container, { plan, pool, todayBiz });
-  if (!order.length && view._mapScope?.kind === "created") {
+  if (!order.length && (view.isAuditScope?.() || view._mapScope?.mode === "audit_all")) {
     const passed = view._scopePassed?.size || 0;
     renderAuditEmptyState(view, container, view._mapScope, { completed: passed > 0, passedCount: passed });
     return { handledEmpty: true, plan };
@@ -20805,29 +20811,33 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
     const src = { card: pick(pool.card), cloze: pick(pool.cloze) }, dueN = notes?.due || /* @__PURE__ */ new Set();
     const rand = rng(today + "#" + this.shift + "#" + mode + "#" + range + "#" + typeFilter), weigh = p.poolService.drawWeigher(notes), shuffle = (arr, r) => weightedShuffle(arr, r, weigh);
     const due = dueN.size ? shuffle([...src.card, ...src.cloze].filter((it) => dueN.has(p.scheduler.noteKey(it))), rand) : [];
-    const rtabs = nav.createSpan({ cls: "cw-tabs cw-range" });
-    for (const [r, key] of WALK_RANGES) rtabs.createEl("button", { text: t(key), cls: r === range ? "is-active" : "" }).onclick = async () => {
-      p.local.walkRange = r;
-      p.saveLocal();
-      this.render();
-    };
-    const bar = s.createDiv({ cls: "cw-walk-bar" });
-    bar.createEl("span", { cls: "cw-hint cw-walk-counts", text: t("counts", { c: src.card.length, z: src.cloze.length }) + (due.length ? t("dueN", { n: due.length }) : "") });
-    this.leftEl = bar.createSpan({ cls: "cw-hint cw-left" });
-    this.styleBtn = bar.createEl("button", { text: `${walkStyleLabel(normalizeWalkStyle(p.local.walkStyle))} ▾`, cls: "cw-style-btn", attr: { "aria-label": t("walkStyleTip") } });
-    this.styleBtn.onclick = (evt) => openWalkStyleMenu(this, evt, today);
-    this.wrapBtn = bar.createEl("button", { text: t("wrapUp"), cls: "cw-wrap-btn", attr: { "aria-label": t("wrapUpTip") } });
-    this.wrapBtn.setCssStyles({ display: "none" });
-    this.wrapBtn.onclick = () => {
-      if (this.wrappedUp) {
-        this.wrappedUp = false;
+    const bypass = !!this._mapScope?.bypassFilters;
+    this.leftEl = null;
+    if (!bypass) {
+      const rtabs = nav.createSpan({ cls: "cw-tabs cw-range" });
+      for (const [r, key] of WALK_RANGES) rtabs.createEl("button", { text: t(key), cls: r === range ? "is-active" : "" }).onclick = async () => {
+        p.local.walkRange = r;
+        p.saveLocal();
         this.render();
-      } else this.doWrapUp();
-    };
+      };
+      const bar = s.createDiv({ cls: "cw-walk-bar" });
+      bar.createEl("span", { cls: "cw-hint cw-walk-counts", text: t("counts", { c: src.card.length, z: src.cloze.length }) + (due.length ? t("dueN", { n: due.length }) : "") });
+      this.leftEl = bar.createSpan({ cls: "cw-hint cw-left" });
+      this.styleBtn = bar.createEl("button", { text: `${walkStyleLabel(normalizeWalkStyle(p.local.walkStyle))} ▾`, cls: "cw-style-btn", attr: { "aria-label": t("walkStyleTip") } });
+      this.styleBtn.onclick = (evt) => openWalkStyleMenu(this, evt, today);
+      this.wrapBtn = bar.createEl("button", { text: t("wrapUp"), cls: "cw-wrap-btn", attr: { "aria-label": t("wrapUpTip") } });
+      this.wrapBtn.setCssStyles({ display: "none" });
+      this.wrapBtn.onclick = () => {
+        if (this.wrappedUp) {
+          this.wrappedUp = false;
+          this.render();
+        } else this.doWrapUp();
+      };
+    }
     renderQuickReviewBar(this, s, { pool, todayBiz });
-    if (p.scheduler.enabled && !lang2 && !this._mapScope?.bypassFilters) renderPacingSlot(this, s, pool, stale);
-    if (subs.length && (mode === "main" || subj) && !this._mapScope?.bypassFilters) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
-    if (!lang2 && !this._mapScope?.bypassFilters) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
+    if (!bypass && p.scheduler.enabled && !lang2) renderPacingSlot(this, s, pool, stale);
+    if (!bypass && subs.length && (mode === "main" || subj)) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
+    if (!bypass && !lang2) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
     const order = [...due], taken = new Set(due);
     const lists = weightedShuffle(Object.keys(src), rand, () => 1).map((k) => shuffle(src[k], rand).filter((x) => !taken.has(x)));
     for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) order.push(l[i]);
@@ -20863,6 +20873,7 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
       renderWalkEmptyState(this, s, { held, lang: lang2, typeFilter, subj, days });
       return;
     }
+    if (!this.leftEl) this.leftEl = s.createDiv({ cls: "cw-walk-bar" }).createSpan({ cls: "cw-hint cw-left" });
     this.walkBox = s;
     if (this.targetDay !== today) {
       this.target = 0;

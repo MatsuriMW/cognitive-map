@@ -187,15 +187,19 @@ export function renderAuditEmptyState(view, container, scope, { completed = fals
         acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
         return box;
     }
-    const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : "auditEmpty7d";
+    const msgKey = scope?.preset === "today" ? "auditEmptyToday"
+        : scope?.preset === "week" ? "auditEmptyWeek"
+        : scope?.preset === "7d" ? "auditEmpty7d"
+        : "finishHint";
     box.createDiv({ cls: "cw-text", text: t(msgKey) });
-    const acts = box.createDiv({ cls: "cw-actions" });
-    if (scope?.preset === "today") {
-        acts.createEl("button", { text: t("auditTryWeek"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "week" });
-    } else if (scope?.preset === "week") {
-        acts.createEl("button", { text: t("auditTry7d"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "7d" });
+    if (scope?.preset === "today" || scope?.preset === "week") {
+        const acts = box.createDiv({ cls: "cw-actions" });
+        if (scope.preset === "today") {
+            acts.createEl("button", { text: t("auditTryWeek"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "week" });
+        } else {
+            acts.createEl("button", { text: t("auditTry7d"), cls: "mod-cta" }).onclick = () => openWalkSession(p, { preset: "7d" });
+        }
     }
-    acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
     return box;
 }
 
@@ -255,7 +259,7 @@ export function applyWalkSessionScope(view, container, { order, pool, notes, tod
         view._pinItem = null;
     }
     if (view._mapScope) renderScopeBanner(view, container, { plan, pool, todayBiz });
-    if (!order.length && view._mapScope?.kind === "created") {
+    if (!order.length && (view.isAuditScope?.() || view._mapScope?.mode === "audit_all")) {
         const passed = view._scopePassed?.size || 0;
         renderAuditEmptyState(view, container, view._mapScope, { completed: passed > 0, passedCount: passed });
         return { handledEmpty: true, plan };

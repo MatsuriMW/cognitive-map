@@ -13,7 +13,7 @@ import { PoolMapCanvas } from "./pool-map-canvas.js";
 import { applyMapTheme, attachMapHud } from "./pool-map-hud.js";
 import { renderMapGuide, renderMapInspector, runImportAnki, summarizeMapPool } from "./pool-map-inspector.js";
 import { attachMapNav, attachMapBoundaryControls, openCliffWatchtowerPopover, seedMapTrail } from "./pool-map-nav.js";
-import { attachMapCreatedFilters, attachMapMatchNav, attachMapTimeControls, bindMapKeys, buildMapFilterTests, buildMapWalkIntent, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
+import { attachMapCreatedFilters, attachMapMatchNav, attachMapTimeControls, bindMapKeys, buildMapCreatedTests, buildMapFilterTests, buildMapWalkIntent, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
 import { activeSpotlights, annotateMapTopology, classifyBoundaryZones, detectCrystallizeCourts, detectSilentMastery, resolveDraftPlacement, updateCardTopology } from "../core/pool-topology.js";
 import { applySovereignPolicies } from "../core/think-loop.js";
 import { shortErr, split } from "../core/utils.js";
@@ -68,7 +68,8 @@ export class PoolMapView extends ItemView {
         clearTimeout(this._searchTimer); this._searchTimer = null;
         this.timeCtrl?.dispose(); this.mapHud?.dispose(); this.mapNav?.dispose(); this.canvas?.dispose();
         if (this.inspectMd) this.removeChild(this.inspectMd);
-        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+        this.createdFilter = "";
         this.contentEl.empty();
     }
 
@@ -82,7 +83,7 @@ export class PoolMapView extends ItemView {
         const xray = keepCamera ? !!this.canvas?.xray : false, alphaMode = keepCamera ? !!this.canvas?.alphaMode : false;
         const follow = keepCamera ? !!this.canvas?.follow : false, boundaryMode = keepCamera ? !!this.canvas?.boundaryMode : false, healthMode = keepCamera ? !!this.canvas?.healthMode : false;
         const prevUid = keepCamera ? this.inspected?.uid : null;
-        const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "" } : null;
+        const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "", created: this.createdFilter || "" } : null;
         const p = this.plugin, el = this.contentEl, seq = ++this.seq;
         let status = null;
         if (!hadMap) { this.cleanup(false); el.addClass("cw-map"); status = el.createDiv({ cls: "cw-map-message", text: t("mapScan") }); }
@@ -163,7 +164,7 @@ export class PoolMapView extends ItemView {
         this.position = this.matchNav.pos;
         this.walkBtn = button(bar, null, "mapWalkScope", () => this.walkCurrentScope(), "cw-map-btn cw-map-walk-btn");
         this.clearBtn = button(bar, "x", "mapClear", () => {
-            this.search.value = this.area.value = this.type.value = ""; this.legendFilter = null;
+            this.search.value = this.area.value = this.type.value = ""; this.createdFilter = ""; this.legendFilter = null;
             closeMapPopovers(this.sceneEl); renderDraftPreviewBanner(this.sceneEl, null);
             if (this.canvas) { this.canvas.ghostPreview = this.canvas.legendHighlight = this.canvas.activeRulerDays = null; this.canvas._legendXray = this.canvas._legendShallow = false; this.canvas.reset(true); }
             this.apply({ keepView: true }); this.mapHud?.syncLegend();
@@ -237,6 +238,7 @@ export class PoolMapView extends ItemView {
             if (this.search) this.search.value = prevFilters.q;
             if (this.area && [...this.area.options].some((o) => o.value === prevFilters.area)) this.area.value = prevFilters.area;
             if (this.type && [...this.type.options].some((o) => o.value === prevFilters.type)) this.type.value = prevFilters.type;
+            this.createdFilter = prevFilters.created || "";
         }
         this.apply({ keepView: true });
 
@@ -330,12 +332,15 @@ export class PoolMapView extends ItemView {
         this.stats.empty();
         const tests = buildMapFilterTests(this);
         this.tests = tests;
-        const testEntries = Object.entries(tests);
+        this.createdTests = buildMapCreatedTests(this.plugin?.tracker?.businessDay?.() || "");
+        const testEntries = Object.entries(tests), createdEntries = Object.entries(this.createdTests);
         const counts = Object.fromEntries(testEntries.map(([id]) => [id, 0]));
+        const createdCounts = Object.fromEntries(createdEntries.map(([id]) => [id, 0]));
         for (const c of cards) {
             for (const [id, fn] of testEntries) if (fn(c)) counts[id]++;
+            for (const [id, fn] of createdEntries) if (fn(c)) createdCounts[id]++;
         }
-        this.createdCtrl?.sync(counts);
+        this.createdCtrl?.sync(createdCounts);
         const prev = this.type.value;
         this.type.empty();
         this.type.createEl("option", { text: t("mapTypes"), value: "" });
@@ -361,13 +366,13 @@ export class PoolMapView extends ItemView {
     }
 
     apply({ keepView = false } = {}) {
-        const q = this.search.value.trim().toLowerCase(), area = this.area.value, test = this.tests[this.type.value], lf = this.legendFilter;
+        const q = this.search.value.trim().toLowerCase(), area = this.area.value, test = this.tests[this.type.value], createdTest = this.createdTests?.[this.createdFilter], lf = this.legendFilter;
         const cv = this.canvas;
-        this.matches = this.map.cards.filter(c => (!area || (area === "__subjects__" ? !!c.subject : c.district === area)) && (!test || test(c)) &&
+        this.matches = this.map.cards.filter(c => (!area || (area === "__subjects__" ? !!c.subject : c.district === area)) && (!test || test(c)) && (!createdTest || createdTest(c)) &&
             (!lf || lf.test(c, cv?.metricOf ? cv.metricOf(c) : c)) &&
             (!q || (c._search ??= [c.it.text, c.it.file.path, ...c.links].join(" ").toLowerCase()).includes(q)));
         for (const b of this.stats.querySelectorAll("[data-filter]")) b.setAttribute("aria-pressed", String(b.dataset.filter === this.type.value));
-        const hasFilter = !!(q || area || this.type.value || lf);
+        const hasFilter = !!(q || area || this.type.value || this.createdFilter || lf);
         cv.filter = this.matches.length === this.map.cards.length ? null : new Set(this.matches);
         cv.filteredDistricts = cv.filter ? new Set(this.matches.map(c => c.districtObj).filter(Boolean)) : null;
         cv.shallowHighlight = this.type.value === "mapShallowTower" || !!lf?.shallow;

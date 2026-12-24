@@ -441,7 +441,7 @@ test("renderMapInspector doQueueTutor and doUncard notify with renderViews: true
 test("PoolMapView.loadMap keepCamera preserves helpedEntries and filter values after cleanup", async () => {
     const helped = [{ date: "2026-12-13", key: "k1", topic: "ai", src: "日记/2026_12_13.md#L1" }];
     let capturedFilters = null;
-    const prevFiltersVal = { q: "alpha", area: "AI", type: "due" };
+    const prevFiltersVal = { q: "alpha", area: "AI", type: "due", created: "mapCreatedWeek" };
     const fakeView = Object.assign(Object.create(PoolMapView.prototype), {
         seq: 1,
         map: { cards: [{ uid: "u1" }] },
@@ -453,6 +453,7 @@ test("PoolMapView.loadMap keepCamera preserves helpedEntries and filter values a
         search: { value: prevFiltersVal.q },
         area: { value: prevFiltersVal.area },
         type: { value: prevFiltersVal.type },
+        createdFilter: prevFiltersVal.created,
         contentEl: Object.assign(makeFakeEl("div"), { addClass() {}, createDiv: () => makeFakeEl("div") }),
         plugin: {
             settings: { ...DEFAULTS, inboxFolder: "Card Inbox" },

@@ -362,21 +362,22 @@ export class CardView extends ItemView {
         const src = { card: pick(pool.card), cloze: pick(pool.cloze) }, dueN = notes?.due || new Set();
         const rand = rng(today + "#" + this.shift + "#" + mode + "#" + range + "#" + typeFilter), weigh = p.poolService.drawWeigher(notes), shuffle = (arr, r) => weightedShuffle(arr, r, weigh);
         const due = dueN.size ? shuffle([...src.card, ...src.cloze].filter((it) => dueN.has(p.scheduler.noteKey(it))), rand) : [];
-        const rtabs = nav.createSpan({ cls: "cw-tabs cw-range" });
-        for (const [r, key] of WALK_RANGES) rtabs.createEl("button", { text: t(key), cls: r === range ? "is-active" : "" }).onclick = async () => { p.local.walkRange = r; p.saveLocal(); this.render(); };
-        const bar = s.createDiv({ cls: "cw-walk-bar" });
-        bar.createEl("span", { cls: "cw-hint cw-walk-counts", text: t("counts", { c: src.card.length, z: src.cloze.length }) + (due.length ? t("dueN", { n: due.length }) : "") });
-        this.leftEl = bar.createSpan({ cls: "cw-hint cw-left" });
-        this.styleBtn = bar.createEl("button", { text: `${walkStyleLabel(normalizeWalkStyle(p.local.walkStyle))} ▾`, cls: "cw-style-btn", attr: { "aria-label": t("walkStyleTip") } });
-        this.styleBtn.onclick = (evt) => openWalkStyleMenu(this, evt, today);
-        this.wrapBtn = bar.createEl("button", { text: t("wrapUp"), cls: "cw-wrap-btn", attr: { "aria-label": t("wrapUpTip") } });
-        this.wrapBtn.setCssStyles({ display: "none" });
-        this.wrapBtn.onclick = () => { if (this.wrappedUp) { this.wrappedUp = false; this.render(); } else this.doWrapUp(); };
-
+        const bypass = !!this._mapScope?.bypassFilters; this.leftEl = null;
+        if (!bypass) {
+            const rtabs = nav.createSpan({ cls: "cw-tabs cw-range" });
+            for (const [r, key] of WALK_RANGES) rtabs.createEl("button", { text: t(key), cls: r === range ? "is-active" : "" }).onclick = async () => { p.local.walkRange = r; p.saveLocal(); this.render(); };
+            const bar = s.createDiv({ cls: "cw-walk-bar" });
+            bar.createEl("span", { cls: "cw-hint cw-walk-counts", text: t("counts", { c: src.card.length, z: src.cloze.length }) + (due.length ? t("dueN", { n: due.length }) : "") });
+            this.leftEl = bar.createSpan({ cls: "cw-hint cw-left" });
+            this.styleBtn = bar.createEl("button", { text: `${walkStyleLabel(normalizeWalkStyle(p.local.walkStyle))} ▾`, cls: "cw-style-btn", attr: { "aria-label": t("walkStyleTip") } });
+            this.styleBtn.onclick = (evt) => openWalkStyleMenu(this, evt, today);
+            this.wrapBtn = bar.createEl("button", { text: t("wrapUp"), cls: "cw-wrap-btn", attr: { "aria-label": t("wrapUpTip") } });
+            this.wrapBtn.setCssStyles({ display: "none" }); this.wrapBtn.onclick = () => { if (this.wrappedUp) { this.wrappedUp = false; this.render(); } else this.doWrapUp(); };
+        }
         renderQuickReviewBar(this, s, { pool, todayBiz });
-        if (p.scheduler.enabled && !lang && !this._mapScope?.bypassFilters) renderPacingSlot(this, s, pool, stale);
-        if (subs.length && (mode === "main" || subj) && !this._mapScope?.bypassFilters) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
-        if (!lang && !this._mapScope?.bypassFilters) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
+        if (!bypass && p.scheduler.enabled && !lang) renderPacingSlot(this, s, pool, stale);
+        if (!bypass && subs.length && (mode === "main" || subj)) renderSubjectChips(this, s, { subs, mode, paused, pool, since, canDraw });
+        if (!bypass && !lang) renderTypeChips(this, s, { typeRules, typeFilter, pool, since, subj, canDraw });
         const order = [...due], taken = new Set(due);
         const lists = weightedShuffle(Object.keys(src), rand, () => 1).map((k) => shuffle(src[k], rand).filter((x) => !taken.has(x)));
         for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) order.push(l[i]);
@@ -412,6 +413,7 @@ export class CardView extends ItemView {
             renderWalkEmptyState(this, s, { held, lang, typeFilter, subj, days });
             return;
         }
+        if (!this.leftEl) this.leftEl = s.createDiv({ cls: "cw-walk-bar" }).createSpan({ cls: "cw-hint cw-left" });
         this.walkBox = s;
         if (this.targetDay !== today) { this.target = 0; this.wrappedUp = false; this.targetDay = today; }
         let batch = order;
