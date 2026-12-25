@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, VIEW } from "../src/core/constants.js";
 import { DAY_MS } from "../src/core/fsrs.js";
-import { reconcileFirstSeen } from "../src/core/fsrs-state.js";
+import { adoptDiskState, migrateFsrsNoteKey, reconcileFirstSeen } from "../src/core/fsrs-state.js";
 import { itemUid } from "../src/core/item-ref.js";
 import { createCreatedReviewScope, createdWindowRange, matchCreatedWindow } from "../src/core/review-scope.js";
 import { splitLines } from "../src/core/utils.js";
@@ -416,21 +416,79 @@ async function runSeed(seed) {
     return stats;
 }
 
+function parsePositiveIntEnv(name) {
+    const raw = process.env[name];
+    if (raw == null || raw === "") return null;
+    if (!/^[1-9]\d*$/.test(raw)) {
+        throw new Error(`Invalid ${name}=${JSON.stringify(raw)}: expected a positive integer`);
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new Error(`Invalid ${name}=${JSON.stringify(raw)}: expected a positive safe integer`);
+    }
+    return value;
+}
+
 test("walk session UI state machine fuzz preserves FSRS, audit_all, undo, empty-scan, and mergeState invariants", async () => {
-    const envSeed = process.env.FUZZ_SEED ? Number(process.env.FUZZ_SEED) : null;
-    const envSeeds = process.env.FUZZ_SEEDS ? Number(process.env.FUZZ_SEEDS) : null;
-    const hasSeed = Number.isInteger(envSeed) && envSeed > 0;
-    const hasSeeds = Number.isInteger(envSeeds) && envSeeds > 0;
-    const count = hasSeeds ? envSeeds : (hasSeed ? 1 : DEFAULT_SEEDS);
-    const startSeed = hasSeed ? envSeed : 1;
+    const envSeed = parsePositiveIntEnv("FUZZ_SEED");
+    const envSeeds = parsePositiveIntEnv("FUZZ_SEEDS");
+    const count = envSeeds ?? (envSeed !== null ? 1 : DEFAULT_SEEDS);
+    const startSeed = envSeed ?? 1;
     const seeds = Array.from({ length: count }, (_, i) => startSeed + i);
     const total = { answers: 0, auditPasses: 0, edits: 0, undos: 0, scopes: 0, emptyScans: 0, merges: 0 };
     for (const seed of seeds) {
         const s = await runSeed(seed);
         for (const k of Object.keys(total)) total[k] += s[k];
     }
-    assert.ok(seeds.length >= (hasSeed || hasSeeds ? 1 : 40));
+    assert.ok(seeds.length >= (envSeed !== null || envSeeds !== null ? 1 : 40));
     assert.ok(total.answers > 0 && total.auditPasses > 0 && total.edits > 0 && total.undos > 0 && total.scopes > 0 && total.emptyScans > 0 && total.merges > 0);
+});
+
+test("parsePositiveIntEnv rejects invalid FUZZ_SEED and FUZZ_SEEDS values", () => {
+    const prevSeed = process.env.FUZZ_SEED;
+    const prevSeeds = process.env.FUZZ_SEEDS;
+    try {
+        for (const name of ["FUZZ_SEED", "FUZZ_SEEDS"]) {
+            delete process.env[name];
+            assert.equal(parsePositiveIntEnv(name), null);
+            process.env[name] = "";
+            assert.equal(parsePositiveIntEnv(name), null);
+            process.env[name] = "7";
+            assert.equal(parsePositiveIntEnv(name), 7);
+            for (const bad of ["abc", "0", "-1", "1.5", "01"]) {
+                process.env[name] = bad;
+                assert.throws(() => parsePositiveIntEnv(name), /expected a positive/);
+            }
+        }
+    } finally {
+        if (prevSeed === undefined) delete process.env.FUZZ_SEED; else process.env.FUZZ_SEED = prevSeed;
+        if (prevSeeds === undefined) delete process.env.FUZZ_SEEDS; else process.env.FUZZ_SEEDS = prevSeeds;
+    }
+});
+
+test("migrateFsrsNoteKey keeps same-ms revlog entries sorted, deduped, and adoptDiskState-compatible", () => {
+    const t0 = Date.UTC(2026, 11, 14, 12, 0, 0);
+    const state = {
+        v: 1,
+        updatedAt: t0,
+        cards: {},
+        byDay: {},
+        revlog: [
+            [t0, "a:0", 2, 1000, 1, 2],
+            [t0, "m:1", 3, 1200, 2, 2],
+            [t0, "z:0", 4, 1500, 3, 2],
+            [t0, "a:0", 3, 1100, 1, 2],
+        ],
+    };
+    const changed = migrateFsrsNoteKey(state, "z", "a");
+    assert.equal(changed, true);
+    assert.deepEqual(state.revlog, [
+        [t0, "a:0", 4, 1500, 3, 2],
+        [t0, "m:1", 3, 1200, 2, 2],
+    ]);
+    const adopted = adoptDiskState(state, 1000);
+    assert.ok(adopted, "adoptDiskState should accept migrated revlog on fast path");
+    assert.deepEqual(adopted.revlog, state.revlog);
 });
 
 test("mergeState converges identically on same-ms suspend vs nudge and same-ts revlog ties", async () => {

@@ -49,6 +49,19 @@ function isCardRecNewer(candidate, current) {
     return compareLex(canonicalStringify(candidate), canonicalStringify(current)) > 0;
 }
 
+function normalizeRevlog(rows, revlogCap) {
+    const seenRows = new Map();
+    for (const row of rows) {
+        if (!Array.isArray(row) || row.length < 4) continue;
+        const rk = `${row[0]}:${row[1]}`;
+        const prev = seenRows.get(rk);
+        if (!prev || compareLex(canonicalStringify(row), canonicalStringify(prev)) > 0) seenRows.set(rk, row);
+    }
+    const sorted = [...seenRows.values()]
+        .sort((x, y) => (x[0] - y[0]) || compareLex(String(x[1]), String(y[1])));
+    return revlogCap == null ? sorted : sorted.slice(-revlogCap);
+}
+
 export function mergeFsrsState(disk, local, revlogCap) {
     const empty = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
     const a = disk || empty(), b = local || empty();
@@ -58,16 +71,7 @@ export function mergeFsrsState(disk, local, revlogCap) {
     }
     const byDay = { ...a.byDay };
     for (const [d, n] of Object.entries(b.byDay || {})) byDay[d] = Math.max(byDay[d] || 0, Number(n) || 0);
-    const seenRows = new Map();
-    for (const row of [...(a.revlog || []), ...(b.revlog || [])]) {
-        if (!Array.isArray(row) || row.length < 4) continue;
-        const rk = `${row[0]}:${row[1]}`;
-        const prev = seenRows.get(rk);
-        if (!prev || compareLex(canonicalStringify(row), canonicalStringify(prev)) > 0) seenRows.set(rk, row);
-    }
-    const revlog = [...seenRows.values()]
-        .sort((x, y) => (x[0] - y[0]) || compareLex(String(x[1]), String(y[1])))
-        .slice(-revlogCap);
+    const revlog = normalizeRevlog([...(a.revlog || []), ...(b.revlog || [])], revlogCap);
     const tutor = { ...a.tutor };
     for (const [k, n] of Object.entries(b.tutor || {})) tutor[k] = Math.max(tutor[k] || 0, Number(n) || 0);
     const bridgeSet = new Set([...(a.bridges || []), ...(b.bridges || [])].filter((s) => typeof s === "string" && s.includes("|")));
@@ -111,11 +115,16 @@ export function migrateFsrsNoteKey(state, oldNoteKey, newNoteKey) {
         changed = true;
     }
     if (Array.isArray(state.revlog)) {
+        let revlogChanged = false;
         for (const r of state.revlog) {
             if (Array.isArray(r) && typeof r[1] === "string" && r[1].startsWith(prefix)) {
                 r[1] = `${newNoteKey}:${r[1].slice(prefix.length)}`;
-                changed = true;
+                revlogChanged = true;
             }
+        }
+        if (revlogChanged) {
+            state.revlog = normalizeRevlog(state.revlog);
+            changed = true;
         }
     }
     return changed;
