@@ -370,6 +370,7 @@ export const ZH = {
     auditEmptyToday: "今天还没有新制作的卡片",
     auditEmptyWeek: "本周（周一至今）还没有新制作的卡片",
     auditEmpty7d: "近 7 天还没有新制作的卡片",
+    auditEmptyFiltered: "当前筛选下没有匹配的卡片，换个筛选条件试试",
     auditTryWeek: "改看本周新卡",
     auditTry7d: "改看近 7 天",
     auditPassBtn: "✓ 过了",

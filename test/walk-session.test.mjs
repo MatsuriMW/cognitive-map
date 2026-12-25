@@ -303,7 +303,7 @@ test("renderAuditEmptyState avoids duplicate exit button when empty and keeps re
     assert.equal(empty7d.querySelectorAll("button").length, 0);
 
     const narrowedBox = renderAuditEmptyState(view, makeFakeEl("div"), { label: "本周新造 · 某学科", mode: "audit_all" });
-    assert.equal(narrowedBox.children[0].textContent, t("finishHint"));
+    assert.equal(narrowedBox.children[0].textContent, t("auditEmptyFiltered"));
     assert.equal(narrowedBox.querySelectorAll("button").length, 0);
 
     const doneHost = makeFakeEl("div");
@@ -333,6 +333,6 @@ test("applyWalkSessionScope renders audit empty state for narrowed audit_all sco
     assert.equal(res.handledEmpty, true);
     const emptyBox = host.querySelector(".cw-audit-empty");
     assert.ok(emptyBox, "narrowed audit_all empty scope should render cw-audit-empty");
-    assert.equal(emptyBox.children[0].textContent, t("finishHint"));
+    assert.equal(emptyBox.children[0].textContent, t("auditEmptyFiltered"));
     assert.equal(emptyBox.querySelectorAll("button").length, 0);
 });

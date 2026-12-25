@@ -4,42 +4,46 @@ Thanks for contributing! This guide documents the repository's public architectu
 
 ## Source & Build
 
-- `src/*.js` is the single source of truth, bundled to `main.js` via `npm run build` (`esbuild.config.mjs`).
+- `src/` (`src/core/`, `src/i18n/`, `src/host/`, `src/ui/`, `src/main.js`) is the single source of truth, bundled to `main.js` via `npm run build` (`esbuild.config.mjs`).
 - Do not hand-edit generated `main.js`.
 
 ## Architecture & Hard Invariants
 
-1. **Strict 4-layer hierarchy (`test/arch.test.mjs`)**:
-   - **L0** (pure utilities & models, 12 files): `constants.js`, `utils.js`, `card-meta.js`, `card-text.js`, `delta.js`, `delta-draft.js`, `delta-rules.js`, `fsrs.js`, `gamify.js`, `i18n.js`, `subjects.js`, `pool-audit.js`.
-   - **L1** (services, schedulers, storage): `alpha-log.js`, `anki.js`, `harvest.js`, `inbox.js`, `local-scheduler.js`, `pool.js`, `relay.js`, `scheduler.js`, `tracker.js`, `tutor-llm.js`, `vault-edit.js`.
-   - **L2** (UI, views, canvas): all view/component/map modules listed in `LAYERS`.
-   - **L3** (entry): `main.js`.
-   - Imports must be strictly acyclic, never upward across layers, and never import `main.js`.
-   - Every `src/*.js` file must be declared in `LAYERS` and stay `<= 450` lines.
-2. **Runtime & global isolation (`test/arch.test.mjs`, `eslint.config.mjs`)**:
-   - Zero Node.js built-in or `electron` imports anywhere in `src/*.js`.
-   - L0 forbids `obsidian`, `@codemirror/*`, and browser DOM globals (`window`, `document`, `HTMLElement`, `NodeFilter`, `ResizeObserver`, `Worker`, `requestAnimationFrame`, `getComputedStyle`, `createFragment`).
-   - L1 forbids `@codemirror/*`.
+1. **Path-derived 4-layer hierarchy (`scripts/lint-arch.mjs`)**:
+   - **L0** (pure utilities, models & i18n, 21 files): `src/core/` (18) and `src/i18n/` (3).
+   - **L1** (services, schedulers, storage, 16 files): `src/host/`.
+   - **L2** (UI, views, canvas, 32 files): `src/ui/`.
+   - **L3** (entry, 1 file): `src/main.js`.
+   - Imports must be strictly acyclic, never upward across layers, and never import `src/main.js`.
+   - Layers are derived directly from directory paths (no manual `LAYERS` map); every `src/**/*.js` file must live in one of the four layers and stay `<= 520` lines.
+2. **Runtime & global isolation (`scripts/lint-arch.mjs`, `eslint.config.mjs`)**:
+   - Zero Node.js built-in or `electron` imports anywhere in `src/**/*.js`.
+   - L0 (`src/core/**/*.js`, `src/i18n/**/*.js`) forbids `obsidian`, `@codemirror/*`, and browser DOM globals (`window`, `document`, `HTMLElement`, `NodeFilter`, `ResizeObserver`, `Worker`, `requestAnimationFrame`, `getComputedStyle`, `createFragment`).
+   - L1 (`src/host/**/*.js`) forbids `@codemirror/*`.
 3. **Obsidian DOM & path hygiene (`eslint.config.mjs`)**:
    - Avoid raw `innerHTML` / `outerHTML` assignment and `insertAdjacentHTML()`; use Obsidian DOM helpers.
    - Never hardcode `.obsidian` paths; use `vault.configDir` or `manifest.dir`.
 4. **Cross-file parity (`test/arch.test.mjs`)**:
-   - `STR.zh` and `STR.en` in `src/i18n.js` must have identical keys with zero unused keys.
+   - `STR.zh` (`src/i18n/i18n-zh.js`) and `STR.en` (`src/i18n/i18n-en.js`) must have identical keys with zero unused keys (dynamic key whitelist in `test/arch.test.mjs`: `ease1`–`ease4`, `r7`, `r30`, `rAll`).
    - Keep all referenced `--cw-*` CSS custom properties and explicit button overrides declared in `styles.css`.
-   - Keep `manifest.json`, `package.json`, and `versions.json` version-synced.
+   - Keep `manifest.json`, `package.json`, `versions.json`, and `package-lock.json` version-synced.
 5. **Privacy & credentials**:
    - Do not commit personal paths, private vault names, or hardcoded tokens.
    - Sync/Upstash tokens belong only in runtime plugin `data.json`.
 
 ## Local Verification
 
-Run the full check before marking a PR ready:
+Run the full check before marking a PR ready (CI in `.github/workflows/ci.yml` runs on Node 22 across `ubuntu-latest` and `windows-latest`):
 
 ```sh
 npm run check
 ```
 
-(`npm run lint && npm test && npm run build && node --check main.js`)
+(`npm run lint && npm test && npm run build && node --check main.js`; or use diff-routed `npm run verify:fast` / `npm run verify:full` via `scripts/verify-loop.mjs`.)
+
+If you enable `lefthook.yml`, local hooks run automatically:
+- `pre-commit`: `eslint` on staged files, `git diff --cached --check`, and `gitleaks protect --staged --no-banner`.
+- `pre-push`: `npm run lint && npm test`.
 
 ## Pull Request Workflow
 
