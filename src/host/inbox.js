@@ -338,7 +338,7 @@ export async function replaceCardBlock(plugin, item, nextRaw) {
         if (mLast && !nextLines.some((l) => idRe.test(l))) nextLines[nextLines.length - 1] += mLast[1];
     }
     cleaned = nextLines.join("\n");
-    if (cleaned === item.text) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
+    if (cleaned === splitLines(item.text || "").join("\n")) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
     const local = plugin?.scheduler?.local;
     const oldKey = local?.noteKey ? local.noteKey(item) : "";
     markInternalWrite(plugin);

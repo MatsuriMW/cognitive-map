@@ -1,20 +1,20 @@
 # Cognitive Map × Cognitive Delta：双向飞轮、四维力学沙盘与哨塔架构落地 Spec
 
-- **版本状态**：**Stage 1–3 已全量落地并通过全量门禁**（基于 `Cognitive Map v1.7.0+`，全库共 **56 个 `src/*.js` 模块**、合计 **15,084 行**、单文件上限 `<= 520` 行、**198 项自动化单测**全通过）。
+- **版本状态**：**Stage 1–3 已全量落地并通过全量门禁**（基于 `Cognitive Map v1.8.3+`，全库共 **70 个 `src/**/*.js` 模块**、合计 **20,226 行**、单文件上限 `<= 520` 行、**280+ 项自动化单测**全通过）。
 - **与既有文档的分工**：
   - [DESIGN.md](../DESIGN.md)：产品总览、双排程后端与 Upstash 实时同步；
   - [cognitive-delta-spec.md](./cognitive-delta-spec.md)：`Cognitive Delta Loop` 上游四源捕捉、分类契约、Alpha 反哺与分诊工作流；
   - [card-architecture-visualization-spec.md](./card-architecture-visualization-spec.md)：2.5D 认知地图建筑映射、FSRS-6 DSR 几何关系与九类结构体检；
   - [gamification-spec.md](./gamification-spec.md)：Play / Classic 双模式、单手交互与 Socratic Tutor 双引擎；
-  - **本文档**：打通 `Map → Delta` 反向控制论飞轮，给出基于 56 模块四层 DAG 架构的双向飞轮完整落地规格（模块预算、数据结构契约、算法阈值、降级策略、机审护栏与全阶段验收结果）。
+  - **本文档**：打通 `Map → Delta` 反向控制论飞轮，给出基于路径推导四层 DAG 架构的双向飞轮完整落地规格（模块预算、数据结构契约、算法阈值、降级策略、机审护栏与全阶段验收结果）。
 
 ---
 
 ## 一、文档定位、基线现状与核心跃迁
 
 ### 1.1 架构基线演进（`v1.7.0` → 双向飞轮完成态）
-- **起点基线（`v1.7.0`）**：四层 DAG 共 **51 个 `src/*.js` 模块**（`L0 14` / `L1 14` / `L2 22` / `L3 1`），系统主要运行 **`Delta → Map` 单向流水线**——`harvest.js` / `inbox.js` / `local-scheduler.js` / `alpha-log.js` 产生状态与日志，`PoolMapView` 忠实绘制脚手架、柱高、`★` 亮院落与 `-Z` 桩基；但地图拓扑态势尚未反向驱动 `delta.js` 的收集排序、预算分配、合并压缩与迁移考校。
-- **落地完成态（当前代码库）**：在不打破四层单向无环约束的前提下，通过将单文件硬上限稳步调整为 `<= 520` 行并引入 5 个高内聚专用模块，全库收敛为 **`L0 16` / `L1 15` / `L2 24` / `L3 1` = 56 个 `src/*.js` 模块（合计 15,084 行）**，全面打通 `Map ↔ Delta` 双向飞轮并完成 198 项自动化单测与实库热重载验证。
+- **起点基线（`v1.7.0`）**：四层 DAG 共 **51 个模块**（`L0 14` / `L1 14` / `L2 22` / `L3 1`），系统主要运行 **`Delta → Map` 单向流水线**——`harvest.js` / `inbox.js` / `local-scheduler.js` / `alpha-log.js` 产生状态与日志，`PoolMapView` 忠实绘制脚手架、柱高、`★` 亮院落与 `-Z` 桩基；但地图拓扑态势尚未反向驱动 `delta.js` 的收集排序、预算分配、合并压缩与迁移考校。
+- **落地完成态（当前代码库）**：在不打破四层单向无环约束的前提下，通过将单文件硬上限稳步调整为 `<= 520` 行并引入路径推导分层与高内聚专用模块，全库收敛为 **`L0 21`（`core` 18 + `i18n` 3）/ `L1 16`（`host`）/ `L2 32`（`ui`）/ `L3 1`（`main.js`）= 70 个 `src/**/*.js` 模块（合计 20,226 行）**，全面打通 `Map ↔ Delta` 双向飞轮并完成 280+ 项自动化单测与实库热重载验证。
 
 ### 1.2 核心跃迁：从「单向渲染」到「双向控制论飞轮」
 本规范沿三条主轴把「认知地图」与「认知增量循环」焊成实时闭环：
@@ -57,32 +57,32 @@ flowchart LR
 ## 二、代码基线约束与模块预算策略
 
 ### 2.1 高密度编排与核心模块实测行数（`520` 行上限）
-`test/arch.test.mjs` 当前执行单文件 `<= 520` 行硬限制。以下核心编排与状态模块在收口阶段严格控制在 `<= 520` 行内，**仅保留顶层状态转发、路由挂载或参数透传，不直接堆叠底层算法与子抽屉逻辑**：
+`scripts/lint-arch.mjs` 当前执行单文件 `<= 520` 行硬限制。以下核心编排与状态模块在收口阶段严格控制在 `<= 520` 行内，**仅保留顶层状态转发、路由挂载或参数透传，不直接堆叠底层算法与子抽屉逻辑**：
 
 | 模块文件 | 层级 | 实测行数 | 剩余余量（`520` 上限） | 职责边界 |
 |---|---:|---:|---:|---|
-| `src/pool-map-view.js` | L2 | `510` | `10` | 顶层地图控制器、HUD 栈编排与事件转发（时间/边界/探照灯浮层已外拆） |
-| `src/local-scheduler.js` | L1 | `475` | `45` | 本地 FSRS-6 排程、`bridges` 验证飞桥并集持久化与只读状态暴露 |
-| `src/walk-card.js` | L2 | `461` | `59` | 刷卡卡片交互、`deferredDone` 保护与 `runPendingMapAction()` 入口透传 |
-| `src/view.js` | L2 | `461` | `59` | 页签总控、待审/收割落位预演事件钩子与键盘路由 |
-| `src/harvest-view.js` | L2 | `460` | `60` | 收割候选预览挂载、Wild Hit 金色轻确认条渲染与动作触发 |
-| `src/pool-map-canvas.js` | L2 | `445` | `75` | 2.5D 透视相机、边界模式渲染及 `metricOf(c)` / `ghostPreview` 委托 |
-| `src/delta.js` | L0 | `443` | `77` | 四源规则汇总与 `rankAndDedupeCandidates` 可选 `topologyProfile` 加权透传 |
-| `src/inbox-tools.js` | L2 | `419` | `101` | 周预算流向提示、多卡合并篮接收预装与 `[crystallized]` 退卡调用 |
-| `src/main.js` | L3 | `411` | `109` | 命令注册、多视图事件广播与状态同步 |
+| `src/ui/pool-map-view.js` | L2 | `511` | `9` | 顶层地图控制器、HUD 栈编排与事件转发（时间/边界/探照灯浮层已外拆） |
+| `src/host/local-scheduler.js` | L1 | `515` | `5` | 本地 FSRS-6 排程、`bridges` 验证飞桥并集持久化与只读状态暴露 |
+| `src/ui/walk-card.js` | L2 | `488` | `32` | 刷卡卡片交互、`deferredDone` 保护与 `runPendingMapAction()` 入口透传 |
+| `src/ui/view.js` | L2 | `518` | `2` | 页签总控、待审/收割落位预演事件钩子与键盘路由 |
+| `src/ui/harvest-view.js` | L2 | `517` | `3` | 收割候选预览挂载、Wild Hit 金色轻确认条渲染与动作触发 |
+| `src/ui/pool-map-canvas.js` | L2 | `515` | `5` | 2.5D 透视相机、边界模式渲染及 `metricOf(c)` / `ghostPreview` 委托 |
+| `src/core/delta.js` | L0 | `513` | `7` | 四源规则汇总与 `rankAndDedupeCandidates` 可选 `topologyProfile` 加权透传 |
+| `src/ui/inbox-tools.js` | L2 | `472` | `48` | 周预算流向提示、多卡合并篮接收预装与 `[crystallized]` 退卡调用 |
+| `src/main.js` | L3 | `460` | `60` | 命令注册、多视图事件广播与状态同步 |
 
 ### 2.2 红线策略与已落地的 5 个高内聚模块
 为避免顶层编排器为了几十行胶水代码做过度碎化拆分，同时确保新引入的四维推演、拓扑诊断、跨卡盲审与 AI 边界能力保持高内聚与可单测：
-- **单文件上限收口至 `<= 520` 行**：[scripts/lint-arch.mjs](../scripts/lint-arch.mjs) 执行 `<= 520` 行单文件红线，按路径目录自动推导四层依赖边界（`src/core/` 16 + `src/i18n/` 3 + `src/host/` 15 + `src/ui/` 31 + `src/main.js` 1，共 66 模块）；
-- **实际落地的 5 个高内聚模块**（实测行数、导入与导出均已通过 `arch.test.mjs` 与 ESLint 校验）：
+- **单文件上限收口至 `<= 520` 行**：[scripts/lint-arch.mjs](../scripts/lint-arch.mjs) 执行 `<= 520` 行单文件红线，按路径目录自动推导四层依赖边界（`src/core/` 18 + `src/i18n/` 3 + `src/host/` 16 + `src/ui/` 32 + `src/main.js` 1，共 70 模块）；
+- **实际落地的 5 个高内聚模块**（实测行数、导入与导出均已通过 `lint-arch` 与 ESLint 校验）：
 
 | 阶段 | 已落地模块 | 层级 | 实测行数 | 核心导出与职责边界 | 实际依赖 |
 |---|---|---:|---:|---|---|
-| Stage 1 | `src/core/pool-topology.js` | **L0** | `449` | `CT_LADDER_RANK`、`annotateMapTopology`、`buildSpatialWalkOrder`、`matchSubjectRuleText`、`resolveDraftPlacement`、`canonicalBridgeId`、`detectCrystallizeCourts`、`pickRedTeamBundle`、`activeSpotlights`、`buildMapTopologyProfile`、`scoreTopologySignal`、`classifyBoundaryZones`、`detectSilentMastery` | `card-meta`、`i18n`、`item-ref`、`pool-audit`、`utils` |
-| Stage 1 | `src/core/pool-map-time.js` | **L0** | `200` | `TIME_ANCHORS`、`buildRevlogIndex`、`replayCardAt`、`projectMapAtOffset` | `card-meta`、`constants`、`fsrs`、`gamify`、`item-ref`、`pool-audit` |
-| Stage 1 | `src/ui/pool-map-time-ui.js` | **L2** | `360` | `closeMapPopovers`、`attachMapTimeControls`、`renderDraftPreviewBanner`、`openEmptySlotPopover`、`openCliffWatchtowerPopover`、`attachMapBoundaryControls`、`renderEmptySlotBar` | `delta`、`harvest`、`i18n`、`inbox`、`item-ref`、`pool-map-time`、`pool-topology`、`ui-shared` |
-| Stage 2 | `src/ui/redteam-tutor.js` | **L2** | `238` | `pickWalkRedTeamCards`、`openRedTeamAudit` | `alpha-log`、`card-meta`、`dom`、`gamify-ui`、`inbox-tools`、`i18n`、`item-ref`、`pool`、`pool-topology`、`tutor-llm`、`ui-shared` |
-| Stage 3 | `src/host/ai-boundary.js` | **L1** | `349` | `invalidateAiBoundaryCache`、`scanAiBoundary`、`extractWildHitStatements`、`matchWildHits`、`detectWildHits` | `alpha-log`、`bridges`、`card-meta`、`delta-rules`、`delta`、`item-ref`、`utils` |
+| Stage 1 | `src/core/pool-topology.js` | **L0** | `514` | `CT_LADDER_RANK`、`annotateMapTopology`、`buildSpatialWalkOrder`、`matchSubjectRuleText`、`resolveDraftPlacement`、`canonicalBridgeId`、`detectCrystallizeCourts`、`pickRedTeamBundle`、`activeSpotlights`、`buildMapTopologyProfile`、`scoreTopologySignal`、`classifyBoundaryZones`、`detectSilentMastery` | `card-meta`、`i18n`、`item-ref`、`pool-audit`、`utils` |
+| Stage 1 | `src/core/pool-map-time.js` | **L0** | `236` | `TIME_ANCHORS`、`buildRevlogIndex`、`replayCardAt`、`projectMapAtOffset` | `card-meta`、`constants`、`fsrs`、`gamify`、`item-ref`、`pool-audit` |
+| Stage 1 | `src/ui/pool-map-time-ui.js` | **L2** | `477` | `closeMapPopovers`、`attachMapTimeControls`、`renderDraftPreviewBanner`、`openEmptySlotPopover`、`openCliffWatchtowerPopover`、`attachMapBoundaryControls`、`renderEmptySlotBar` | `delta`、`harvest`、`i18n`、`inbox`、`item-ref`、`pool-map-time`、`pool-topology`、`ui-shared` |
+| Stage 2 | `src/ui/redteam-tutor.js` | **L2** | `339` | `pickWalkRedTeamCards`、`openRedTeamAudit` | `alpha-log`、`card-meta`、`dom`、`gamify-ui`、`inbox-tools`、`i18n`、`item-ref`、`pool`、`pool-topology`、`tutor-llm`、`ui-shared` |
+| Stage 3 | `src/host/ai-boundary.js` | **L1** | `464` | `invalidateAiBoundaryCache`、`scanAiBoundary`、`extractWildHitStatements`、`matchWildHits`、`detectWildHits` | `alpha-log`、`bridges`、`card-meta`、`delta-rules`、`delta`、`item-ref`、`utils` |
 
 > 注：`src/core/pool-map-time.js` 与 `src/core/pool-topology.js` 均为 **L0** 模块，**严禁导入 L1 模块**（如 `src/host/alpha-log.js`、`src/host/pool.js`）；历史 `_helped.md` 过滤通过 `helpedEntries` 参数由 L2/L1 注入，保证四层 DAG 严格单向无环。
 
@@ -107,7 +107,7 @@ flowchart LR
 
 ### 3.1 高塔浅基力学透视 & 跨区枢纽广场（Lynch Node）
 
-#### 数据契约与纯 L0 判定（`src/pool-topology.js`）
+#### 数据契约与纯 L0 判定（`src/core/pool-topology.js`）
 在 `annotateMapTopology(map)` 中为每张 `c` 计算纯派生字段 `c.topology`（不落盘）：
 - **高塔浅基（`shallowTower`）**：
   - 判定条件：`!c.draft && !c.burned && (c.record?.s || 0) >= 30 && (c.tutorCount || 0) === 0 && (c.helped || 0) === 0`；
@@ -136,11 +136,11 @@ flowchart LR
 ### 3.2 第四维时间推杆（Time Scrubber：未来风化 × 历史编年史）
 
 #### 真实数据约束核对
-在 `src/local-scheduler.js` 第 239 行中，`state.revlog` 每条记录的真实结构为：
+在 `src/host/local-scheduler.js` 第 263 行中，`state.revlog` 每条记录的真实结构为：
 `[nowMs, cardId, ease, durMs, ivlDays, prevQueue]`（6 元组，**不含历史 `s` 与 `d` 快照**）。
 同时 `state.cards[cardId]` 包含 `added`（首创业务日）、`s`、`d`、`q`、`reps`、`lapses`、`last`、`due`、`ivl`。
 
-#### 纯 L0 双轨推演引擎（`src/pool-map-time.js`）
+#### 纯 L0 双轨推演引擎（`src/core/pool-map-time.js`）
 所有模拟均在纯内存快照上计算，**绝对不写 `state.cards` 或触发 `markDirty()`**：
 1. **未来风化（`offsetDays > 0`，范围 `+1 .. +30`）**：
    - 令 `simNow = baseNow + offsetDays * DAY_MS`；
@@ -149,7 +149,7 @@ flowchart LR
    - 同步输出各 `district` 与全城的 `weatheringCount`（`recall < 0.85` 的活跃卡数），供工具栏一键「加固将风化卡片」。
 2. **历史编年史（`offsetDays < 0`，范围 `-90 .. -1`）**：
    - **索引建表**：打开时间推杆时，一次性调用 `buildRevlogIndex(revlog)` 按 `cardId` 归集 `revlog` 切片（只保留 `row[0] <= baseNow`），并记录每张卡最早日志时间戳 `firstLogAt`；
-   - **单卡状态重放（`replayCardAt`）**：在 `targetMs = baseNow + offsetDays * DAY_MS` 截断点上，按时间升序调用 `src/fsrs.js` 的 `reviewCard(simCard, ease, rowTs, replayOpts)` 重放该卡的所有历史记录（`replayOpts` 关闭 `withFuzz`、复用该卡所属学科 `resolveWeights(subject)`、传入简化无状态 `dayDiff`），得出该时刻的 `(s, d, q, reps, lapses, last, due, ivl)`；
+   - **单卡状态重放（`replayCardAt`）**：在 `targetMs = baseNow + offsetDays * DAY_MS` 截断点上，按时间升序调用 `src/core/fsrs.js` 的 `reviewCard(simCard, ease, rowTs, replayOpts)` 重放该卡的所有历史记录（`replayOpts` 关闭 `withFuzz`、复用该卡所属学科 `resolveWeights(subject)`、传入简化无状态 `dayDiff`），得出该时刻的 `(s, d, q, reps, lapses, last, due, ivl)`；
    - **诚实边界（Anki 导入无全量日志 vs. 首次复习前留白）**：当 `replayCardAt` 在 `targetMs` 尚未命中任何日志时：
      - 若 `!existed`（依赖 `rec.added` 或 `c.it.at` 判断卡片在 `targetMs` 尚未创建），则标记为 `hidden: true`（在编年史与 `drawOverlays` / `drawRuler` 中暂不渲染）；
      - 否则比对当前已归集日志总数 `totalLogs`（`row[0] <= nowMs`）与卡片总复习次数 `totalReps`（`missingHistory = totalReps > 0 && totalLogs < totalReps`）：
@@ -181,15 +181,15 @@ flowchart LR
 
 ### 3.4 「街坊空间巡游（Spatial Walk）」起手模式
 
-#### 规则与排序算法（`src/pool-topology.js` & `src/gamify.js`）
-- 在 `src/gamify.js` 的 `WALK_STYLES` 枚举新增 `"spatial"`（与 `"standard"` / `"warmup"` / `"archaeology"` / `"minefield"` 并列），`gamify-ui.js` 的 `openWalkStyleMenu` 与 `i18n` 同步补齐双语标签「`街坊巡游 / Spatial Tour`」。
+#### 规则与排序算法（`src/core/pool-topology.js` & `src/core/gamify.js`）
+- 在 `src/core/gamify.js` 的 `WALK_STYLES` 枚举新增 `"spatial"`（与 `"standard"` / `"warmup"` / `"archaeology"` / `"minefield"` 并列），`gamify-ui.js` 的 `openWalkStyleMenu` 与 `i18n` 同步补齐双语标签「`街坊巡游 / Spatial Tour`」。
 - **核心排序函数 `buildSpatialWalkOrder(items, metaMap, subjectOrder)`**（L0 纯函数）：
   1. **优先级保底**：到期卡（`isDue`）整体仍排在新卡之前，不破坏 FSRS/Anki 到期公平性；
   2. **大区恒常序**：按配置 `subjectOrder`（大区固定象限顺序）分组；
   3. **街坊聚合**：同一大区内按主 `court`（最高频 `[[双链]]` 或专题文件名）聚簇，若卡片间存在共享双链邻接关系则优先连续排布；
   4. **认知阶梯微序**：同一 `court` 内部按认知深度阶梯排列：
      `#ct/term`（rank `0`）→ 无标签（`1`）→ `#ct/contrast`（`2`）→ `#ct/correction`（`3`）→ `#ct/check`（`4`）。
-- **扩展 `applyMapWalkPlan`（`src/ui-shared.js`）**：
+- **扩展 `applyMapWalkPlan`（`src/ui/ui-shared.js`）**：
   - 保留原有 `scope.keys`（`Set`）兼容筛选；新增可选 `scope.orderedKeys`（`string[]`）。当传入 `orderedKeys` 时，按地图指定的空间/飞桥顺序重排匹配出的卡片，支撑「沿飞桥漫步」与「防风化加固巡游」。
 
 ---
@@ -198,15 +198,15 @@ flowchart LR
 
 ### 4.1 街坊结晶（Crystallization）工作流
 
-#### 触发判定（`detectCrystallizeCourts(map)` in `src/pool-topology.js`）
+#### 触发判定（`detectCrystallizeCourts(map)` in `src/core/pool-topology.js`）
 对每个非 `mapLoose` 的 `court` 过滤 `!c.draft && !c.burned && !c.it?.lang`（排除语言卡，且活跃候选 `>= 3` 张），满足以下任一条件即纳入候选：
 - **条件 A（低阶碎片堆叠）**：`lowTier`（无 `#ct/*` 或 `#ct/term`）中 `lowActive`（本地 `reps >= 1` 或 `c.legacy`）满足 `((lowTier.length >= 4 && lowActive.length >= 2) || lowTier.length >= 8)`，且该 `court` 内 `#ct/check` 数量 `=== 0`；
 - **条件 B（反复踩坑纠偏）**：同一 `court` 内 `#ct/correction` 或带斜撑（`c.braced`）卡片 `>= 3` 张；
 - **源卡筛选与排名**：每街坊按 `lapses` 降序 → `reps` 降序 → `at` 降序选出 Top 5 源卡，全图按 `otherBonus`（已配置学科 `+50`，`mapOther` 为 `0`）+ 规模与 `lapses` 降序只返回 **Top 3** 个建议街坊，并同步接入工具栏 `mapCrystallize` 筛选与体检抽屉正文下方的独立 `.cw-map-callout` 提示条，保持克制不喧宾夺主。
 
-#### `_retired.md` 日志标签扩展契约（`src/delta-rules.js`）
+#### `_retired.md` 日志标签扩展契约（`src/core/delta-rules.js`）
 > [!IMPORTANT]
-> **`src/delta-rules.js` `buildAlphaProfile()` 已锁定豁免规则**：
+> **`src/core/delta-rules.js` `buildAlphaProfile()` 已锁定豁免规则**：
 > 已使用 `EXEMPT_RETIRE_TAGS = new Set(["merged", "crystallized"])`（`test/delta-rules.test.mjs` 回归锁定），确保 `[crystallized]` 与 `[merged]` 一样**豁免进入 `obsoleteKeys` 与 `obsoleteTopics` 降权**，「旧砖石压缩成高楼」不会反过来惩罚该主题未来的收割得分。
 
 #### 交互闭环（复用多卡合并篮）
@@ -220,16 +220,16 @@ flowchart LR
 
 ### 4.2 跨卡「盲审演练（Red-Team Audit）」
 
-#### 1. 双入口与选包算法（`pickRedTeamBundle` in `src/pool-topology.js` & `pickWalkRedTeamCards` in `src/redteam-tutor.js`）
+#### 1. 双入口与选包算法（`pickRedTeamBundle` in `src/core/pool-topology.js` & `pickWalkRedTeamCards` in `src/ui/redteam-tutor.js`）
 - **双入口直达**：既可从地图体检面板 `PoolMapInspector` 点击 `红队盲审 (N)` 推回侧栏执行（`walk-card.js` 通过 `runPendingMapAction()` 保障即使当前卡片不可排程或已作答也能可靠拉起），也可直接在侧栏刷卡菜单（`showWalkCardMenu`）就地发起（地图未打开时自动回落读取 `poolService.cache` 全库共享 `[[双链]]` 组包，并自动跳过超大容器型双链与语言卡）。
 - **选包策略**：第 1 席位为目标卡自身；第 2–3 席位通过 `linkIndex` 找共享双链邻卡 + 同 `court` 邻卡（过滤草稿与空壳卡），按跨区（`+30`）、成熟阶位（`stage >= 2` `+25`）、高杠杆卡型（`#ct/check` `+40` / `#ct/correction` `+34` / `#ct/contrast` `+22`）及 `shallowTower` 系数打分选出 1–2 张；找不到邻卡（`< 2` 张）时自动隐藏入口或回退单卡「场景考我」。
 
-#### 2. 全三引擎统一结算抽屉（`src/tutor-llm.js` + `src/redteam-tutor.js`）
+#### 2. 全三引擎统一结算抽屉（`src/host/tutor-llm.js` + `src/ui/redteam-tutor.js`）
 - **提示词与引擎路由**：`buildRedTeamSystemPrompt` 构造 `120–220` 字看似合理却潜藏 1–2 处违背核心原则缺陷的实战片段（严禁剧透卡名），先请用户扮演审稿人挑刺再逐条核对；路由时若显式配置 `tutorEngine === "agent-deck"` 且已装 `agent-deck` 则派发后台并加深参与卡 `-Z` 桩基，配置了 BYOK Key / 本机 Ollama 时直连内联 `.cw-redteam-drawer`（`openRedTeamAudit` 打开期间触发 `st.deferredDone = true` 保护抽屉不被作答收尾拆毁），无配置则自动复制结构化 Prompt 至剪贴板。
 - **统一逐卡结算面板（`renderRedTeamSettlement`）**：**内置 BYOK、`agent-deck` 与离线剪贴板三种引擎均打开同一套 `.cw-redteam-drawer` 结算界面**，逐张列出参与盲审的卡片并提供 4 项联动动作：点击卡名跳回原文改卡（`openAt`）、记录现实命中 `★`（写入 `_helped.md`）、加深 `↓ +1`（`bumpTutorDepth`）、拉回今日提前复习（`nudgeNoteDue`，仅 Local 模式），以及底部的 **「固化验证飞桥」**。
 
 #### 3. 跨区验证飞桥固化（`fsrs-state.json.bridges`）
-- 在 `fsrs-state.json`（及 `mergeState()` in `src/local-scheduler.js`）新增可选数组字段 `bridges?: string[]`（默认省略，零膨胀）；
+- 在 `fsrs-state.json`（及 `mergeState()` in `src/host/local-scheduler.js`）新增可选数组字段 `bridges?: string[]`（默认省略，零膨胀）；
 - 每次盲审成功验出缺陷后，将成对卡片规范化键名写入：
   `bridgeId = [k1, k2].sort().join("|")`（去重上限建议 `500` 条，LRU 截断或全保留，`mergeState` 时取并集）；
 - `PoolMapOverlays` 绘飞桥时若该对卡片命中 `state.bridges`（在 `PoolMapView` 构建为 `Set` 挂于 `cv.verifiedBridges`），将原本的半透明虚线抛物线升级为 **微亮实线张力桥 + 中点小菱形锚点**。
@@ -238,20 +238,20 @@ flowchart LR
 
 ### 4.3 地形拓扑反哺 `delta` 排序、周预算流向与规划空地探照灯（`Map → Delta`）
 
-#### 1. 拓扑画像与排序加权（`src/pool-topology.js`、`src/delta.js` & `src/harvest.js`）
-在 `src/pool-topology.js` 导出纯函数 `buildMapTopologyProfile(map, { boostLinks = [], tutorTopics = [], spotlights = {}, aiDebtTopics = [], todayIso = "" })`：
+#### 1. 拓扑画像与排序加权（`src/core/pool-topology.js`、`src/core/delta.js` & `src/host/harvest.js`）
+在 `src/core/pool-topology.js` 导出纯函数 `buildMapTopologyProfile(map, { boostLinks = [], tutorTopics = [], spotlights = {}, aiDebtTopics = [], todayIso = "" })`：
 - 输出 **5 项**轻量集合：
   - `spotlightTopics`：7 天未过期的手动探照灯主题集合（`+16`，`"spotlight"`）；
   - `debtTopics`：地图识别的认知悬空区（`aiDebtTopics`），或地图未打开时 `harvest.js` 按 `ai >= 5` 且库内暂无对应 `#ct/check` 卡的主题回落归集（`+10`，`"debt"`）；
   - `frontierTopics`：北侧 `map.empty`（有 `boostLinks` 但缺卡）与 `Tutor Queue` 长期未落卡主题（`+10`，`"frontier"`）；
   - `saturatedTopics`：已有 `>= 6` 张成熟卡、近 30 天零 `★` 命中、且尚无结晶的碎片饱和街坊（非 `P0`/非 `/btw`/非 `alphaHits > 0` 时 `-6`，`"saturated"`）；
   - `shallowTopics`：含 `shallowTower` 的主题集合（提示收割阶段应优先推 Tutor 而非继续叠卡）。
-- 在 `src/delta.js` 的 `rankAndDedupeCandidates(rawItems, opts)` 增加可选参数 `topologyProfile = null`（默认 `null`，确保 `scripts/replay-delta.mjs` 与既有单测 100% 向后兼容），在 `alphaProfile` 打分后叠加 `scoreTopologySignal(cand, topologyProfile)`。
+- 在 `src/core/delta.js` 的 `rankAndDedupeCandidates(rawItems, opts)` 增加可选参数 `topologyProfile = null`（默认 `null`，确保 `scripts/replay-delta.mjs` 与既有单测 100% 向后兼容），在 `alphaProfile` 打分后叠加 `scoreTopologySignal(cand, topologyProfile)`。
 
-#### 2. 周预算流向拆解（`src/inbox-tools.js`）
+#### 2. 周预算流向拆解（`src/ui/inbox-tools.js`）
 在 `renderInboxBudgetBar` 读取 `readDeltaLogRaw(plugin, "promoted")` 中近 7 天的日志条目（`parseDeltaLogEntries` 已经包含 `topic` 与 `tag`），结合当前 `map`（若已缓存）或卡池双链分布统计本周新晋卡片流向，在预算条右侧温和展示一句轻量分布提示（例：`本周 4/7：新开拓 2 · 巩固 1 · 结晶 1`），不加红点或打断审批流。
 
-#### 3. 北侧规划空地升级为「7 天探照灯」（`src/pool-map-time-ui.js` & `src/pool-map-overlays.js`）
+#### 3. 北侧规划空地升级为「7 天探照灯」（`src/ui/pool-map-time-ui.js` & `src/ui/pool-map-overlays.js`）
 1. **双入口联动**：既可在画布直接点击北侧虚线规划空地打开 `openEmptySlotPopover`，也可点击顶部统计指标「缺卡的重点主题」在 `.cw-map-hud-stack` 展开可点击的 `renderEmptySlotBar`（含 `□` / `🔦` 状态同步）；
 2. **开启 / 关闭 7 天探照灯**：写入 `plugin.local.spotlights[topicLower] = todayIso`（有效期 7 天，到期自动失效，零磁盘文件）；开启后 `PoolMapCanvas` 将北侧边框点亮为持续青光，且 `PoolMapOverlays` **常驻绘制** `🔦 <topic>` 信标标签（不仅在悬停时显示）；
 3. **勘探入队 & 复制提纲**：支持一键调用 `queueTutorItem()` 写入 `Card Inbox/Tutor Queue.md`，或生成主动勘探提问提纲复制到剪贴板。
@@ -262,8 +262,8 @@ flowchart LR
 
 ### 5.1 野生命中（Wild Hit）正信号探测 & 静默内化（Silent Mastery）
 
-#### 1. 野生命中（Wild Hit）三道高精度防误报门槛（`src/ai-boundary.js`）
-与现有 `Wild Lapse` 共享 `indexExistingCards()` 索引（`src/delta-rules.js`），但两者**严格互斥**（绝不同时把一句话既当复发又当命中）：
+#### 1. 野生命中（Wild Hit）三道高精度防误报门槛（`src/host/ai-boundary.js`）
+与现有 `Wild Lapse` 共享 `indexExistingCards()` 索引（`src/core/delta-rules.js`），但两者**严格互斥**（绝不同时把一句话既当复发又当命中）：
 1. **门槛一（陈述与验收语境过滤）**：
    - 仅扫描 `Agent Deck/done/*.md` 中命中 `VERIFY_OK_RE` / `PIN_MARK_RE` / `✍️ 答：` 的条目，以及日记中**不含问号 `?？`、不含困惑词（`QUESTION_OR_CONFUSE_RE`）、且不命中 `BELIEF_UPDATE_RE`（`原以为/搞反了`）**的陈述性结论/总结行；
 2. **门槛二（高杠杆卡 & 实质无标签知识卡对齐）**：
@@ -283,8 +283,8 @@ flowchart LR
 
 ### 5.2 AI 委托活跃度叠加层 × 哨塔架构（Watchtower）与认知悬空区
 
-#### 1. 数据扫描、顶层计数与纯文本归属（`src/ai-boundary.js`）
-- 复用 `src/bridges.js` 的 `getAgentDeckFolders(plugin)` 与 `plugin.poolService.journalDate()`：
+#### 1. 数据扫描、顶层计数与纯文本归属（`src/host/ai-boundary.js`）
+- 复用 `src/host/bridges.js` 的 `getAgentDeckFolders(plugin)` 与 `plugin.poolService.journalDate()`：
   - 只读扫描近 `30` 天内的 `done/*.md` 条目、日记中的 `🤖` 块（复用 `AI_HEAD_RE` 口径）以及 `Agent Deck/记忆/*.md` 活跃 Dream 记录（过滤 `private: true` 与 `status: rejected|superseded`）；
   - `done/*.md` **按顶格任务项（`/^(?:[-*+]|\d+[.)])\s+/`）精确计数 `1` 条任务**，合并其缩进子行（排除 `⏱` 元数据脚标避免被客户端名误匹配）的 `[[双链]]`；
   - 若任务/日记 `🤖` 行无显式 `[[双链]]` 归入已知学科，使用预编译 `subjectRules` 词典（ASCII 词边界、CJK 子串）按正文归类到对应 `byDistrict` 与 `byTopic`，同时保持 `activeTopicHits` 仅计显式 `[[双链]]`；
@@ -297,7 +297,7 @@ flowchart LR
   - 主柱顶 `z = h` 之上绘出一圈略宽的 **瞭望灯台檐口** + 中心微亮顶冠信标（`2.5px` 高）；
   - 严格复用原卡片占地 `size` 与纯 `S` 标高，与 `burned` 常青冠可和谐叠加。
 
-#### 3. 边界叠加层、三分区判定与双向引导（`src/pool-topology.js` + `pool-map-canvas.js` + `pool-map-time-ui.js`）
+#### 3. 边界叠加层、三分区判定与双向引导（`src/core/pool-topology.js` + `src/ui/pool-map-canvas.js` + `src/ui/pool-map-time-ui.js`）
 当用户开启工具栏 **「边界（Boundary）」** 模式时，对每个街区计算战略分区（按判定优先级 `cliff` > `watchtower` > `sovereign` > `neutral`，并在地图名牌追加 `⚠` / `🗼×N` / `🛡` 轻标识）：
 
 | 战略分区 | 判定阈值（默认） | 地形视觉语法 | 交互与可执行动作 |
@@ -338,7 +338,7 @@ flowchart LR
 
 ### 7.2 每次合入必跑门禁
 ```bash
-npm run check                                                   # ESLint + lint-arch + 250+ 项 node:test + esbuild + node --check main.js
+npm run check                                                   # ESLint + lint-arch + 280+ 项 node:test + esbuild + node --check main.js
 oxlint src test scripts esbuild.config.mjs eslint.config.mjs    # 零警告、零报错
 python3 ~/claude/obsidian-plugins/redact.py . --check           # 零个人路径 / 隐私词泄露
 node scripts/replay-delta.mjs --vault <vault-dir> --days 7 --json      # 离线回放验证规则改动无回归

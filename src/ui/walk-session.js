@@ -190,7 +190,7 @@ export function renderAuditEmptyState(view, container, scope, { completed = fals
     const msgKey = scope?.preset === "today" ? "auditEmptyToday"
         : scope?.preset === "week" ? "auditEmptyWeek"
         : scope?.preset === "7d" ? "auditEmpty7d"
-        : "finishHint";
+        : "auditEmptyFiltered";
     box.createDiv({ cls: "cw-text", text: t(msgKey) });
     if (scope?.preset === "today" || scope?.preset === "week") {
         const acts = box.createDiv({ cls: "cw-actions" });

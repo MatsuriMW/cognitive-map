@@ -329,6 +329,11 @@ test("CRLF notes preserve \\r\\n across promoteDraft, undo, swapExactBlock, remo
     assert.equal(rep.ok, true);
     assert.equal(p._files.get("日记/2026_12_08.md").content, "# 今日\r\n\r\n## DONE\r\n- updated1\r\n- updated2\r\n- tail\r\n");
 
+    const repSame = await replaceCardBlock(p, { file: noteFile, line: 3, text: "- updated1\r\n- updated2" }, "- updated1\r\n- updated2");
+    assert.equal(repSame.ok, true);
+    assert.equal(repSame.unchanged, true);
+    assert.equal(repSame.text, "- updated1\n- updated2");
+
     // editDraft normalizes CRLF input to LF in return value while preserving CRLF on disk
     const draftEditP = makePlugin({ "Card Inbox/edit.md": "- q1\r\n  - a1\r\n" });
     const draftEditFile = draftEditP._files.get("Card Inbox/edit.md").file;

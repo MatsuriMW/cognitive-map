@@ -370,6 +370,7 @@ export const EN = {
     auditEmptyToday: "No cards created today yet",
     auditEmptyWeek: "No cards created this week (Mon–today) yet",
     auditEmpty7d: "No cards created in the last 7 days",
+    auditEmptyFiltered: "No cards match the current filter. Try adjusting your filters.",
     auditTryWeek: "Review this week instead",
     auditTry7d: "Review last 7 days instead",
     auditPassBtn: "✓ Pass",

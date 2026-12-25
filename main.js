@@ -1320,6 +1320,7 @@ var EN = {
   auditEmptyToday: "No cards created today yet",
   auditEmptyWeek: "No cards created this week (Mon–today) yet",
   auditEmpty7d: "No cards created in the last 7 days",
+  auditEmptyFiltered: "No cards match the current filter. Try adjusting your filters.",
   auditTryWeek: "Review this week instead",
   auditTry7d: "Review last 7 days instead",
   auditPassBtn: "✓ Pass",
@@ -2208,6 +2209,7 @@ var ZH = {
   auditEmptyToday: "今天还没有新制作的卡片",
   auditEmptyWeek: "本周（周一至今）还没有新制作的卡片",
   auditEmpty7d: "近 7 天还没有新制作的卡片",
+  auditEmptyFiltered: "当前筛选下没有匹配的卡片，换个筛选条件试试",
   auditTryWeek: "改看本周新卡",
   auditTry7d: "改看近 7 天",
   auditPassBtn: "✓ 过了",
@@ -10629,7 +10631,7 @@ async function replaceCardBlock(plugin, item, nextRaw) {
     if (mLast && !nextLines.some((l) => idRe.test(l))) nextLines[nextLines.length - 1] += mLast[1];
   }
   cleaned = nextLines.join("\n");
-  if (cleaned === item.text) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
+  if (cleaned === splitLines(item.text || "").join("\n")) return { ok: true, text: cleaned, unchanged: true, undo: async () => true };
   const local = plugin?.scheduler?.local;
   const oldKey = local?.noteKey ? local.noteKey(item) : "";
   markInternalWrite(plugin);
@@ -19545,7 +19547,7 @@ function renderAuditEmptyState(view, container, scope, { completed = false, pass
     acts.createEl("button", { text: t("auditExit") }).onclick = () => view.clearScope?.();
     return box;
   }
-  const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : scope?.preset === "7d" ? "auditEmpty7d" : "finishHint";
+  const msgKey = scope?.preset === "today" ? "auditEmptyToday" : scope?.preset === "week" ? "auditEmptyWeek" : scope?.preset === "7d" ? "auditEmpty7d" : "auditEmptyFiltered";
   box.createDiv({ cls: "cw-text", text: t(msgKey) });
   if (scope?.preset === "today" || scope?.preset === "week") {
     const acts = box.createDiv({ cls: "cw-actions" });

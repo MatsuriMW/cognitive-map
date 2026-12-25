@@ -52,6 +52,12 @@ function makePlugin(overrides = {}) {
     return plugin;
 }
 
+async function withNow(ms, fn) {
+    const realNow = Date.now;
+    Date.now = () => ms;
+    try { return await fn(); } finally { Date.now = realNow; }
+}
+
 test.beforeEach(() => initI18n(() => "en"));
 test.afterEach(() => setRequestUrl(null));
 
@@ -126,14 +132,10 @@ test("LocalScheduler selective suspendNote, suspendCard, buryCard, overdue tiers
     assert.equal(sched.state.cards[`${nk}:0`].q, 2);
     assert.equal(sched.state.cards[`${nk}:1`].q, -1);
 
-    const realNow = Date.now;
-    Date.now = () => day0 + 12 * 3600000;
-    try {
+    await withNow(day0 + 12 * 3600000, async () => {
         const recent = await sched.recentAddedCount({ card: [], cloze: [it] });
         assert.equal(recent, 1);
-    } finally {
-        Date.now = realNow;
-    }
+    });
 });
 
 test("LocalScheduler.mergeState reconciles cards by latest timestamp, max byDay, and revlog union", () => {
@@ -259,12 +261,10 @@ test("LocalScheduler load-balanced fuzz avoids crowded days and Easy Days", asyn
         if (off === target || off === easyOff) continue;
         sched.state.cards[`other:${off}`] = { s: 10, d: 5, q: 2, due: day0 + off * DAY_MS, ivl: off, step: 0, reps: 2, lapses: 0, last: day0, added: "2026-11-01" };
     }
-    const realNow = Date.now;
-    Date.now = () => day0 + 10 * 3600000;
-    try {
+    await withNow(day0 + 10 * 3600000, async () => {
         const res = await sched.answer(ins.card, 3, 4);
         assert.match(res.label, new RegExp(String(target)));
-    } finally { Date.now = realNow; }
+    });
 });
 
 test("LocalScheduler uses rollover dayDiff across midnight cutoff for short-term vs long-term updates", async () => {
