@@ -55,6 +55,7 @@ const ROUTE_RULES = [
       "test/pool.test.mjs",
       "test/pool-audit.test.mjs",
       "test/pool-map.test.mjs",
+      "test/pool-map-select.test.mjs",
       "test/pool-map-time.test.mjs",
       "test/pool-topology.test.mjs",
     ],

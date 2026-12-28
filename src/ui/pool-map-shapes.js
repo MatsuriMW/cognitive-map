@@ -243,7 +243,8 @@ export function drawPillar(cv, c, time) {
     const { x, y, size } = c, height = m.height, ctx = cv.ctx;
     const inFilter = !cv.filter || cv.filter.has(c), inLegend = !cv.legendHighlight || cv.legendHighlight.has(c);
     const bridgeHot = c === cv.bridgeFocus;
-    const selected = (c === cv.selected && (inFilter || c !== cv.activeWalk)) || (c === cv.activeWalk && inFilter);
+    const multiSel = Boolean(cv.multiSelectedSet?.has(c));
+    const selected = multiSel || (c === cv.selected && (inFilter || c !== cv.activeWalk)) || (c === cv.activeWalk && inFilter);
     const hovered = c === cv.hovered;
     const muted = !selected && !hovered && !bridgeHot && (!inFilter || !inLegend);
     const h = c.draft ? height : cv.pillarHeightAt(c, time);
@@ -300,6 +301,14 @@ export function drawPillar(cv, c, time) {
         ctx.strokeStyle = cv.hot[0];
         ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.52), Math.max(4, r * 0.82), 0, 0, 7); ctx.stroke();
+    }
+    if (multiSel) {
+        ctx.strokeStyle = cv.hot[0];
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.ellipse(bottom.x, bottom.y, Math.max(9, r * 1.62), Math.max(4.8, r * 0.88), 0, 0, 7); ctx.stroke();
+        ctx.strokeStyle = cv.accent;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.ellipse(bottom.x, bottom.y, Math.max(6.5, r * 1.28), Math.max(3.5, r * 0.68), 0, 0, 7); ctx.stroke();
     }
     if (m.helped > 0) {
         ctx.strokeStyle = cv.hot[0] + "99";

@@ -260,6 +260,12 @@ export function openMapContextMenu(view, evt, hit = {}) {
         if (!c.draft) {
             menu.addItem(i => i.setTitle(t("mapWalkHere")).setIcon("play").onClick(() => p.walkFromMap?.({ item: c.it })));
             menu.addItem(i => i.setTitle(t("tutorProbeMenu")).setIcon("crosshair").onClick(() => p.walkFromMap?.({ item: c.it, openProbe: true })));
+            if (view.selectCtrl) {
+                const inSel = view.selectCtrl.has(c);
+                menu.addItem(i => i.setTitle(t(inSel ? "mapSelectCtxRemove" : "mapSelectCtxAdd"))
+                    .setIcon(inSel ? "minus-circle" : "plus-circle")
+                    .onClick(() => view.selectCtrl.toggle(c)));
+            }
         }
         menu.addItem(i => i.setTitle(t("mapCtxFocus")).setIcon("zoom-in").onClick(() => { cv.focusCardClose?.(c); view.inspect?.(c); }));
         menu.addItem(i => i.setTitle(t("mapCtxPivot")).setIcon("crosshair").onClick(() => { cv.pivot = { x: c.x, y: c.y }; cv.invalidate?.(); }));

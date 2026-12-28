@@ -127,6 +127,38 @@ export function migrateFsrsNoteKey(state, oldNoteKey, newNoteKey) {
             changed = true;
         }
     }
+    if (state.tutor && typeof state.tutor === "object" && Object.prototype.hasOwnProperty.call(state.tutor, oldNoteKey)) {
+        const merged = Math.max(Number(state.tutor[oldNoteKey]) || 0, Number(state.tutor[newNoteKey]) || 0);
+        if (merged > 0) state.tutor[newNoteKey] = merged;
+        delete state.tutor[oldNoteKey];
+        if (!Object.keys(state.tutor).length) delete state.tutor;
+        changed = true;
+    }
+    if (Array.isArray(state.bridges) && state.bridges.length) {
+        let bridgeChanged = false;
+        const seen = new Set();
+        const next = [];
+        for (const entry of state.bridges) {
+            if (typeof entry !== "string") continue;
+            const sep = entry.indexOf("|");
+            if (sep <= 0 || sep >= entry.length - 1 || entry.indexOf("|", sep + 1) !== -1) {
+                if (!seen.has(entry)) { seen.add(entry); next.push(entry); }
+                continue;
+            }
+            let a = entry.slice(0, sep), b = entry.slice(sep + 1);
+            if (a === oldNoteKey) { a = newNoteKey; bridgeChanged = true; }
+            if (b === oldNoteKey) { b = newNoteKey; bridgeChanged = true; }
+            if (a === b) { bridgeChanged = true; continue; }
+            const canon = a < b ? `${a}|${b}` : `${b}|${a}`;
+            if (!seen.has(canon)) { seen.add(canon); next.push(canon); }
+        }
+        if (bridgeChanged) {
+            const sorted = next.sort().slice(-500);
+            if (sorted.length) state.bridges = sorted;
+            else delete state.bridges;
+            changed = true;
+        }
+    }
     return changed;
 }
 

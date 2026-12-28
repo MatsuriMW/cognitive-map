@@ -350,3 +350,16 @@ export function bumpTutorDepth(plugin, item, delta = 1) {
     plugin?.emitMap?.({ type: "tutor", it: item, count: next, delta });
     return next;
 }
+
+export function migrateTutorDepthStorage(plugin, oldKey, newKey) {
+    if (!plugin?.lsGet || !plugin?.lsSet || !oldKey || !newKey || oldKey === newKey) return false;
+    const saved = plugin.lsGet("tutor-depth");
+    if (!saved || typeof saved !== "object" || !Object.prototype.hasOwnProperty.call(saved, oldKey)) return false;
+    const next = { ...saved };
+    const merged = Math.max(Number(next[oldKey]) || 0, Number(next[newKey]) || 0);
+    if (merged > 0) next[newKey] = merged;
+    else delete next[newKey];
+    delete next[oldKey];
+    plugin.lsSet("tutor-depth", next);
+    return true;
+}

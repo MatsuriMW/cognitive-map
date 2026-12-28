@@ -7,7 +7,7 @@ import { categories } from "../core/pool-audit.js";
 import { TIME_ANCHORS, buildRevlogIndex, projectMapAtOffset } from "../core/pool-map-time.js";
 import { activeSpotlights } from "../core/pool-topology.js";
 import { createdWindowRange, matchCreatedWindow } from "../core/review-scope.js";
-import { commitWithUndo, copyTutorPrompt } from "./ui-shared.js";
+import { commitWithUndo, copyTutorPrompt, getUndoCount, triggerLastUndo } from "./ui-shared.js";
 
 const COMPACT_ANCHORS = new Set([-90, -30, -7, 0, 7, 30]);
 const CREATED_FILTER_IDS = ["mapCreatedToday", "mapCreatedWeek"];
@@ -95,6 +95,7 @@ export function attachMapCreatedFilters(view, bar) {
 export function closeMapPopovers(scene) {
     const pop = scene?.querySelector?.(".cw-map-slot-pop");
     if (!pop) return false;
+    pop._cwOnClose?.();
     pop.remove();
     return true;
 }
@@ -214,6 +215,7 @@ export function attachMapTimeControls(view, scene, tools) {
             if (cv.metricOf?.(view.inspected)?.hidden) view.inspect(null);
             else view.refreshInspector?.();
         }
+        view.selectCtrl?.reconcile?.();
         view.mapHud?.syncLegend?.();
         view.mapHud?.syncHover?.();
         cv.invalidate();
@@ -436,9 +438,15 @@ export function bindMapKeys(view) {
             }
             return;
         }
+        if (!e.shiftKey && !e.altKey && (e.key === "z" || e.key === "Z") && getUndoCount()) {
+            e.preventDefault();
+            triggerLastUndo();
+            return;
+        }
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.key === "Escape") {
             if (closeMapPopovers(view.sceneEl)) e.preventDefault();
+            else if (view.selectCtrl?.hasSelection?.()) { e.preventDefault(); view.selectCtrl.clear(); }
             else if (view.mapHud?.isLegendOpen?.()) { e.preventDefault(); view.mapHud.closeLegend(); }
             else if (view.guideEl && !view.guideEl.hidden) { e.preventDefault(); view.toggleGuide(false); }
             else if (view.inspected) { e.preventDefault(); view.inspect(null); }
@@ -467,6 +475,8 @@ export function bindMapKeys(view) {
             e.preventDefault(); view.timeCtrl?.toggle?.();
         } else if (e.key === " " && view.timeCtrl?.isOpen?.()) {
             e.preventDefault(); view.timeCtrl.togglePlay?.();
+        } else if (e.key === "Enter" && view.multiSelected?.length >= 2) {
+            e.preventDefault(); view.selectCtrl?.walkSelected?.();
         } else if (e.key === "Enter" && view.inspected && !view.inspected.draft) {
             e.preventDefault(); view.plugin?.walkFromMap?.({ item: view.inspected.it });
         } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
