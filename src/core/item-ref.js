@@ -1,11 +1,26 @@
 import { INBOX_STALE_DAYS } from "./constants.js";
-import { diffIsoDays, stripCognitiveMarks } from "./card-meta.js";
+import { diffIsoDays, splitFenceSegments, stripCognitiveMarks } from "./card-meta.js";
 import { trimSlashes } from "./utils.js";
 
 export const WIKILINK_RE = /\[\[([^\]|#\r\n]+)(?:[|#][^\]]*)?\]\]/g;
+const INLINE_CODE_RE = /(`+)[\s\S]*?\1/g;
+const OBSIDIAN_COMMENT_RE = /%%[\s\S]*?%%/g;
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 
-export function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false } = {}) {
-    const src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+function stripCodeAndComments(text) {
+    const raw = String(text || "");
+    const nonFenced = (raw.includes("```") || raw.includes("~~~"))
+        ? splitFenceSegments(raw).filter((seg) => !seg.fenced).map((seg) => seg.lines.join("\n")).join("\n")
+        : raw;
+    return nonFenced
+        .replace(INLINE_CODE_RE, " ")
+        .replace(OBSIDIAN_COMMENT_RE, " ")
+        .replace(HTML_COMMENT_RE, " ");
+}
+
+export function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false, excludeCode = false } = {}) {
+    let src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+    if (excludeCode) src = stripCodeAndComments(src);
     const out = [];
     const seen = new Set();
     for (const m of src.matchAll(WIKILINK_RE)) {

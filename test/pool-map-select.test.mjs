@@ -467,3 +467,21 @@ test("migrateFsrsNoteKey preserves normalizeRevlog dedupe/order while migrating 
     // self-bridge dropped, remaining bridge canonicalized
     assert.deepEqual(state.bridges, ["h:a#2|h:b#2"]);
 });
+
+test("CardPool.walk excludes pseudo wikilinks in fenced code, inline code, and comments from links and lang detection", async () => {
+    const md = [
+        "- Real note [[BridgeTerm]] #card",
+        "  - inline `[[EnglishLang]]` and ``[[InlineFake]]``",
+        "  - %% [[ObsidianFake]] %% and <!-- [[HtmlFake]] -->",
+        "  - ```md",
+        "    [[FencedFake]]",
+        "    ```",
+    ].join("\n");
+    const plugin = makeVaultPlugin({ "Notes/CodeCard.md": md });
+    plugin.settings = { ...plugin.settings, langPattern: "EnglishLang", langGuess: false };
+    const pool = await plugin.poolService.walk();
+    const walked = pool.card.find((x) => x.file.path === "Notes/CodeCard.md" && x.line === 0);
+    assert.ok(walked);
+    assert.deepEqual(walked.links, ["bridgeterm"]);
+    assert.equal(walked.lang, false);
+});

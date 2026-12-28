@@ -408,8 +408,17 @@ function formatTutorPrompt(template, { typeOrTutor, contextOrSrc, text, reason }
 
 // src/core/item-ref.js
 var WIKILINK_RE = /\[\[([^\]|#\r\n]+)(?:[|#][^\]]*)?\]\]/g;
-function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false } = {}) {
-  const src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+var INLINE_CODE_RE = /(`+)[\s\S]*?\1/g;
+var OBSIDIAN_COMMENT_RE = /%%[\s\S]*?%%/g;
+var HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+function stripCodeAndComments(text) {
+  const raw = String(text || "");
+  const nonFenced = raw.includes("```") || raw.includes("~~~") ? splitFenceSegments(raw).filter((seg) => !seg.fenced).map((seg) => seg.lines.join("\n")).join("\n") : raw;
+  return nonFenced.replace(INLINE_CODE_RE, " ").replace(OBSIDIAN_COMMENT_RE, " ").replace(HTML_COMMENT_RE, " ");
+}
+function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false, excludeCode = false } = {}) {
+  let src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+  if (excludeCode) src = stripCodeAndComments(src);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const m of src.matchAll(WIKILINK_RE)) {
@@ -5955,7 +5964,7 @@ var CardPool = class {
         if (plain(text).length < 6 || priv && priv.test(text)) return;
         const ch = chain(b.s);
         const fcLinks = collectBlockLinks(b.s, b.e, ch);
-        const textLinks = extractWikiLinks(text, { basename: true, stripMarks: true });
+        const textLinks = extractWikiLinks(text, { basename: true, stripMarks: true, excludeCode: true });
         const rawLinks = [...fcLinks, ...textLinks];
         const links = [...new Set(rawLinks.map((x) => x.split("/").pop().toLowerCase()))];
         const ct = detectCardType(L, ch, typeRules);
@@ -6006,7 +6015,7 @@ var CardPool = class {
           const rootEnd = Math.max(baseEnd, ...cards.map((g) => g.end));
           const rootText = L.slice(rootLine, rootEnd + 1).join("\n");
           const blankCount = cards.reduce((sum, g) => sum + (g.kind === "cloze" ? extractClozeBlanks(g.text).length : 0), 0);
-          const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || /\[\[[^\]]+\]\]/.test(stripCognitiveMarks(rootText));
+          const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || extractWikiLinks(rootText, { stripMarks: true, excludeCode: true }).length > 0;
           const type = cards.find((g) => g.type)?.type || detectCardType(L, [rootLine], typeRules)?.name || null;
           out.inbox.push({
             file: f,
@@ -11763,7 +11772,7 @@ function insertWikiLinkInCardBlock(rawText, linkName) {
   if (!clean.ok) return { text: String(rawText ?? ""), changed: false, alreadyHas: false, error: clean.reason };
   const src = String(rawText ?? "");
   const targetKey = linkKeyOf(clean.name);
-  const existing = extractWikiLinks(src, { basename: true, lower: true, stripMarks: true });
+  const existing = extractWikiLinks(src, { basename: true, lower: true, stripMarks: true, excludeCode: true });
   if (existing.includes(targetKey)) {
     return { text: src, changed: false, alreadyHas: true, error: "" };
   }
@@ -11791,7 +11800,7 @@ function insertWikiLinkInCardBlock(rawText, linkName) {
 function cardHasLinkKey(card, key) {
   if (!card || !key) return false;
   if ((card.links || []).some((k) => linkKeyOf(k) === key)) return true;
-  return extractWikiLinks(card.it?.text || "", { basename: true, lower: true, stripMarks: true }).includes(key);
+  return extractWikiLinks(card.it?.text || "", { basename: true, lower: true, stripMarks: true, excludeCode: true }).includes(key);
 }
 function collectBridgeCandidates(cardA, cardB, map) {
   const linkIndex = map?.linkIndex instanceof Map ? map.linkIndex : null;

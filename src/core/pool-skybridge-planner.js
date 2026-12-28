@@ -57,7 +57,7 @@ export function insertWikiLinkInCardBlock(rawText, linkName) {
     if (!clean.ok) return { text: String(rawText ?? ""), changed: false, alreadyHas: false, error: clean.reason };
     const src = String(rawText ?? "");
     const targetKey = linkKeyOf(clean.name);
-    const existing = extractWikiLinks(src, { basename: true, lower: true, stripMarks: true });
+    const existing = extractWikiLinks(src, { basename: true, lower: true, stripMarks: true, excludeCode: true });
     if (existing.includes(targetKey)) {
         return { text: src, changed: false, alreadyHas: true, error: "" };
     }
@@ -88,7 +88,7 @@ export function insertWikiLinkInCardBlock(rawText, linkName) {
 function cardHasLinkKey(card, key) {
     if (!card || !key) return false;
     if ((card.links || []).some((k) => linkKeyOf(k) === key)) return true;
-    return extractWikiLinks(card.it?.text || "", { basename: true, lower: true, stripMarks: true }).includes(key);
+    return extractWikiLinks(card.it?.text || "", { basename: true, lower: true, stripMarks: true, excludeCode: true }).includes(key);
 }
 
 function collectBridgeCandidates(cardA, cardB, map) {

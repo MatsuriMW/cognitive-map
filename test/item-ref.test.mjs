@@ -18,6 +18,23 @@ test("extractWikiLinks and firstWikiLink handle aliases, headings, basenames, an
     assert.equal(firstWikiLink("no links <!-- cw:src=[[Hidden]] -->", { stripMarks: true }), "");
 });
 
+test("extractWikiLinks with excludeCode ignores fenced code, inline code, and comments", () => {
+    const md = [
+        "Real [[Dir/RealLink|Alias]] and [[KeepMe]].",
+        "```md",
+        "[[FencedBacktick]]",
+        "```",
+        "~~~md",
+        "[[FencedTilde]]",
+        "~~~",
+        "Inline `[[InlineOne]]` and ``[[InlineTwo]]`` plus %% [[ObsComment]] %% and <!-- [[HtmlComment]] -->.",
+    ].join("\n");
+    assert.deepEqual(
+        extractWikiLinks(md, { basename: true, stripMarks: true, excludeCode: true }),
+        ["RealLink", "KeepMe"],
+    );
+});
+
 test("getInboxDir normalizes slashes and partitionInboxDrafts separates ready, cooling, and stale drafts", () => {
     assert.equal(getInboxDir({ settings: { inboxFolder: "/Card Inbox/" } }), "Card Inbox");
     assert.equal(getInboxDir({ settings: {} }), "");
