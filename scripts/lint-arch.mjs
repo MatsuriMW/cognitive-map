@@ -6,6 +6,24 @@ import * as espree from "espree";
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_FILE_LINES = 520;
 
+export const LAYER_PLACEMENT_HINTS = Object.freeze({
+    "src/core/": "pure domain logic (L0, no Obsidian/DOM)",
+    "src/i18n/": "bilingual UI strings (L0)",
+    "src/host/": "Obsidian, Vault, and sync adapters (L1)",
+    "src/ui/": "views, modals, and components (L2)",
+});
+
+export const LEGACY_GENERIC_FILES = new Set(["core/utils.js"]);
+
+const GENERIC_BUCKET_BASENAME_RE = /^(?:utils?|helpers?|common|shared|misc|temp|tmp|tools?|lib|base)\.[cm]?js$/i;
+const TOP_LAYER_ROLE_BASENAME_RE = /^(?:service|manager|controller|handler)\.[cm]?js$/i;
+
+function formatLayerPlacementHint() {
+    return Object.entries(LAYER_PLACEMENT_HINTS)
+        .map(([dir, role]) => `${dir} (${role})`)
+        .join(", ");
+}
+
 const NODE_BUILTINS = new Set([
     "assert", "buffer", "child_process", "crypto", "events", "fs", "http", "https",
     "net", "os", "path", "process", "stream", "timers", "url", "util", "vm", "zlib",
@@ -119,7 +137,7 @@ export function checkLayersAndCycles(filesByRel, parsedMap = null) {
     for (const rel of sorted) {
         const layer = layerOfRel(rel);
         if (layer === null) {
-            errors.push(`Unlayered path: src/${rel} must live in src/core/, src/i18n/, src/host/, src/ui/, or src/main.js`);
+            errors.push(`Unlayered path: src/${rel} must live in ${formatLayerPlacementHint()}, or src/main.js`);
             continue;
         }
         const code = String(filesByRel[rel] || "");
@@ -180,6 +198,39 @@ export function checkLayersAndCycles(filesByRel, parsedMap = null) {
     return errors;
 }
 
+export function checkGenericFilenameRatchet(filesByRel, legacySet = LEGACY_GENERIC_FILES) {
+    const errors = [];
+    const normalized = new Set(Object.keys(filesByRel).map((rel) => rel.replace(/\\/g, "/")));
+    const hint = formatLayerPlacementHint();
+
+    for (const rel of [...normalized].sort()) {
+        if (legacySet.has(rel)) continue;
+        const base = path.posix.basename(rel);
+        const depth = (rel.match(/\//g) || []).length;
+        if (GENERIC_BUCKET_BASENAME_RE.test(base)) {
+            errors.push(
+                `Generic filename forbidden: src/${rel} uses catch-all name "${base}". Split by domain responsibility and place in ${hint}`
+            );
+            continue;
+        }
+        if (TOP_LAYER_ROLE_BASENAME_RE.test(base) && depth <= 1) {
+            errors.push(
+                `Generic role filename forbidden at depth ${depth}: src/${rel}. Add a domain prefix (e.g., <domain>-${base}) or move under a domain subdirectory (depth >= 2) in ${hint}`
+            );
+        }
+    }
+
+    for (const legacy of [...legacySet].sort()) {
+        if (!normalized.has(legacy)) {
+            errors.push(
+                `Generic filename ratchet: stale entry "src/${legacy}" in LEGACY_GENERIC_FILES no longer exists; remove it to tighten the ratchet`
+            );
+        }
+    }
+
+    return errors;
+}
+
 export function runArchLint(root = DEFAULT_ROOT) {
     const srcDir = path.join(root, "src");
     const filesByRel = walkJsFiles(srcDir);
@@ -188,6 +239,7 @@ export function runArchLint(root = DEFAULT_ROOT) {
     const errors = [
         ...checkLayersAndCycles(filesByRel, parsedMap),
         ...checkDirectiveComments(filesByRel, parsedMap),
+        ...checkGenericFilenameRatchet(filesByRel),
     ];
     return { ok: errors.length === 0, fileCount: Object.keys(filesByRel).length, errors };
 }

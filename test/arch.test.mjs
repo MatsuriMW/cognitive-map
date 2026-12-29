@@ -4,7 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import eslintConfig from "../eslint.config.mjs";
 import { STR } from "../src/i18n/i18n.js";
-import { checkDirectiveComments, checkLayersAndCycles, runArchLint } from "../scripts/lint-arch.mjs";
+import {
+    LAYER_PLACEMENT_HINTS,
+    LEGACY_GENERIC_FILES,
+    checkDirectiveComments,
+    checkGenericFilenameRatchet,
+    checkLayersAndCycles,
+    runArchLint,
+} from "../scripts/lint-arch.mjs";
 
 const SRC_DIR = path.resolve("src");
 
@@ -48,6 +55,41 @@ test("lint-arch blocks stray root files, layer leaks, cycles, and unreasoned sup
     });
     assert.ok(!astOnlyErrs.some((e) => e.includes("core/safe.js")), astOnlyErrs.join("; "));
     assert.ok(astOnlyErrs.some((e) => e.includes("Syntax parse error in src/core/broken.js")), astOnlyErrs.join("; "));
+});
+
+test("lint-arch generic filename ratchet enforces hints, allows domain subdirs, and flags stale entries", () => {
+    for (const hintDir of Object.keys(LAYER_PLACEMENT_HINTS)) {
+        assert.ok(fs.existsSync(path.resolve(hintDir)), `LAYER_PLACEMENT_HINTS dir must exist: ${hintDir}`);
+    }
+
+    const hintDirs = Object.keys(LAYER_PLACEMENT_HINTS);
+    const blockedErrs = checkGenericFilenameRatchet({
+        "core/utils.js": "",
+        "core/helpers.js": "",
+        "ui/common.js": "",
+        "core/service.js": "",
+        "host/anki/service.js": "",
+        "core/date-helpers.js": "",
+    });
+    assert.equal(blockedErrs.length, 3, blockedErrs.join("\n"));
+    for (const bad of ["src/core/helpers.js", "src/ui/common.js", "src/core/service.js"]) {
+        const hit = blockedErrs.find((e) => e.includes(bad));
+        assert.ok(hit, `Expected error for ${bad}, got:\n${blockedErrs.join("\n")}`);
+        for (const dir of hintDirs) {
+            assert.ok(hit.includes(dir), `Error for ${bad} must include hint dir ${dir}: ${hit}`);
+        }
+    }
+    assert.ok(!blockedErrs.some((e) => e.includes("core/utils.js")));
+    assert.ok(!blockedErrs.some((e) => e.includes("host/anki/service.js")));
+    assert.ok(!blockedErrs.some((e) => e.includes("core/date-helpers.js")));
+
+    const staleErrs = checkGenericFilenameRatchet({ "core/date-helpers.js": "" }, LEGACY_GENERIC_FILES);
+    assert.ok(staleErrs.some((e) => e.includes("stale entry") && e.includes("src/core/utils.js")), staleErrs.join("\n"));
+
+    const unlayeredErrs = checkLayersAndCycles({ "stray.js": "export const x = 1;\n" });
+    for (const dir of hintDirs) {
+        assert.ok(unlayeredErrs[0].includes(dir), `Unlayered error must include hint dir ${dir}: ${unlayeredErrs[0]}`);
+    }
 });
 
 test("STR.zh and STR.en have identical keys and zero unused i18n keys", () => {
