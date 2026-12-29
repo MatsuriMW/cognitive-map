@@ -58,7 +58,7 @@ export function validateStagedFiles({
   if (rawRes.status !== 0) {
     return {
       ok: false,
-      errors: [`git diff --cached failed: ${(rawRes.stderr || rawRes.stdout || "").trim()}`],
+      errors: [`git diff --cached failed: ${(rawRes.stderr || rawRes.stdout || rawRes.error?.message || "").trim()}`],
       warnings: [],
       checked: 0,
     };
@@ -71,7 +71,7 @@ export function validateStagedFiles({
   if (catRes.status !== 0) {
     return {
       ok: false,
-      errors: [`git cat-file failed: ${(catRes.stderr || catRes.stdout || "").trim()}`],
+      errors: [`git cat-file failed: ${(catRes.stderr || catRes.stdout || catRes.error?.message || "").trim()}`],
       warnings: [],
       checked: entries.length,
     };

@@ -13,7 +13,7 @@ import {
 const SCRIPT_PATH = path.resolve(import.meta.dirname, "..", "scripts", "check-staged-files.mjs");
 
 function makeTempRepo(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "card-walk-staged-guard-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cognitive-map-staged-guard-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const baseEnv = {
     ...process.env,
