@@ -86,6 +86,14 @@ test("lint-arch generic filename ratchet enforces hints, allows domain subdirs, 
     const staleErrs = checkGenericFilenameRatchet({ "core/date-helpers.js": "" }, LEGACY_GENERIC_FILES);
     assert.ok(staleErrs.some((e) => e.includes("stale entry") && e.includes("src/core/utils.js")), staleErrs.join("\n"));
 
+    const bypassErrs = checkGenericFilenameRatchet({
+        "./core/utils.js": "",
+        "./core/service.js": "",
+        "core//service.js": "",
+    });
+    assert.equal(bypassErrs.length, 1, bypassErrs.join("\n"));
+    assert.ok(bypassErrs[0].includes("src/core/service.js"), bypassErrs[0]);
+
     const unlayeredErrs = checkLayersAndCycles({ "stray.js": "export const x = 1;\n" });
     for (const dir of hintDirs) {
         assert.ok(unlayeredErrs[0].includes(dir), `Unlayered error must include hint dir ${dir}: ${unlayeredErrs[0]}`);
