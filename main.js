@@ -33,7 +33,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var obsidian = __toESM(require("obsidian"), 1);
-var import_obsidian30 = require("obsidian");
+var import_obsidian32 = require("obsidian");
 
 // src/core/constants.js
 var VIEW = "card-walk";
@@ -408,8 +408,17 @@ function formatTutorPrompt(template, { typeOrTutor, contextOrSrc, text, reason }
 
 // src/core/item-ref.js
 var WIKILINK_RE = /\[\[([^\]|#\r\n]+)(?:[|#][^\]]*)?\]\]/g;
-function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false } = {}) {
-  const src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+var INLINE_CODE_RE = /(`+)[\s\S]*?\1/g;
+var OBSIDIAN_COMMENT_RE = /%%[\s\S]*?%%/g;
+var HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+function stripCodeAndComments(text) {
+  const raw = String(text || "");
+  const nonFenced = raw.includes("```") || raw.includes("~~~") ? splitFenceSegments(raw).filter((seg) => !seg.fenced).map((seg) => seg.lines.join("\n")).join("\n") : raw;
+  return nonFenced.replace(INLINE_CODE_RE, " ").replace(OBSIDIAN_COMMENT_RE, " ").replace(HTML_COMMENT_RE, " ");
+}
+function extractWikiLinks(text, { basename = false, lower = false, stripMarks = false, excludeCode = false } = {}) {
+  let src = stripMarks ? stripCognitiveMarks(text) : String(text || "");
+  if (excludeCode) src = stripCodeAndComments(src);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const m of src.matchAll(WIKILINK_RE)) {
@@ -447,7 +456,7 @@ var EN = {
   mapCount: "{n} cards",
   mapScan: "Reading cards…",
   mapRefresh: "Rescan card library",
-  mapHelp: "Drag rotate · Right/Shift-drag pan · Scroll zoom · Dbl-click zoom",
+  mapHelp: "Drag rotate · Right/Shift-drag pan · Scroll zoom · Shift/⌘-click multi-select",
   mapTouch: "1-finger rotate · 2-finger zoom & pan · Tap subject",
   mapReset: "Reset view",
   mapCenter: "Center and pivot on this card",
@@ -1326,7 +1335,47 @@ var EN = {
   auditPassBtn: "✓ Pass",
   auditPassedStatus: "✓ Inspected (schedule unchanged)",
   mapCreatedToday: "Made today",
-  mapCreatedWeek: "Made this week"
+  mapCreatedWeek: "Made this week",
+  mapSelectNeedMore: "1/4 selected · Shift/⌘-click 1–3 more pillars",
+  mapSelectNoDraft: "Multi-select works on formal cards only; click a draft to inspect it",
+  mapSelectMax: "Select at most {max} pillars at once",
+  mapSelectClear: "Clear selection (Esc)",
+  mapSelectSwap: "Swap #1 / #2 order",
+  mapSelectRemoveTip: "Remove from selection: {name}",
+  mapSelectWalkBtn: "Walk in order ({n})",
+  mapSelectWalkLabel: "Map pick · {first} ({n})",
+  mapSelectContrastBtn: "Contrast draft",
+  mapSelectTutorBtn: "Contrast Tutor",
+  mapSelectBridgeBtn: "Skybridge",
+  mapSelectTwoOnly: "Requires exactly 2 selected pillars",
+  mapSelectCtxAdd: "Add to multi-select",
+  mapSelectCtxRemove: "Remove from multi-select",
+  mapContrastTitle: "Draft #ct/contrast Card",
+  mapContrastSub: "Saves to Card Inbox without touching source notes; promotes into a twin-tower pillar.",
+  mapContrastNoInbox: "Card Inbox is not enabled yet. Enable it to save drafts, or copy / launch Contrast Tutor.",
+  mapContrastSaveBtn: "Save to Card Inbox",
+  mapContrastAiBtn: "AI polish",
+  mapContrastCopyBtn: "Copy draft",
+  mapBridgeTitle: "Build [[Wikilink]] Skybridge (Preview)",
+  mapBridgeAlready: "Already bridged via {links}",
+  mapBridgeMarkVerified: "Mark bridge verified (no note edit)",
+  mapBridgeSameCourt: "Both cards share the same topic court (no cross-court skybridge arc). Consider a contrast draft instead.",
+  mapBridgeTryContrast: "Draft #ct/contrast instead",
+  mapBridgeInputLabel: "Shared concept link (creates bridge via shared link intersection)",
+  mapBridgeInputPh: "Enter or pick a concept, e.g. Redis",
+  mapBridgeMegaWarn: "[[{link}]] appears on {n} cards (over bridge limit {max}) and will be filtered out. Pick a more specific concept.",
+  mapBridgeInvalidLink: "Concept name cannot contain [ ] | # or line breaks",
+  mapBridgeJournalLock: "Journal guard: defaults to editing only the non-journal card.",
+  mapBridgeJournalTag: "Journal note",
+  mapBridgeBothJournalWarn: "Both cards live in journal notes. Prefer a zero-edit option below, or confirm before editing journal notes.",
+  mapBridgeOneJournalWarn: "This edit touches a journal note. Review the diff below and confirm before applying.",
+  mapBridgeJournalConfirm: "I reviewed the preview and confirm editing journal note(s) (10s / Z undo)",
+  mapBridgeAltContrast: "Draft contrast in Card Inbox",
+  mapBridgeAltVerify: "Verify bridge locally only",
+  mapBridgeDupWarn: "Note: selected card has a duplicate ^block-id (kept intact here; reassign it in single-card inspector).",
+  mapBridgePreviewHead: "Will update {n} card header line(s) (10s / Z undo):",
+  mapBridgeApplyBtn: "Apply & build bridge",
+  mapBridgeApplied: "Added [[{link}]] to {n} card(s) and built skybridge "
 };
 
 // src/i18n/i18n-zh.js
@@ -1336,7 +1385,7 @@ var ZH = {
   mapCount: "{n} 张卡",
   mapScan: "正在读取卡片…",
   mapRefresh: "重新扫描卡片库",
-  mapHelp: "拖动旋转 · 右键/Shift 平移 · 滚轮缩放 · 双击放大",
+  mapHelp: "拖动旋转 · 右键/Shift 平移 · 滚轮缩放 · Shift/⌘+点击多选",
   mapTouch: "单指旋转 · 双指缩放平移 · 轻点学科聚焦",
   mapReset: "恢复全景",
   mapCenter: "定位到当前卡并设为旋转轴",
@@ -2215,7 +2264,47 @@ var ZH = {
   auditPassBtn: "✓ 过了",
   auditPassedStatus: "✓ 已复查（未改动排程）",
   mapCreatedToday: "今日新造",
-  mapCreatedWeek: "本周新造"
+  mapCreatedWeek: "本周新造",
+  mapSelectNeedMore: "已选 1/4 · Shift / ⌘ + 点击再选 1–3 根柱子",
+  mapSelectNoDraft: "多选仅支持正式卡片，待审草稿请单点查看",
+  mapSelectMax: "最多同时选择 {max} 根柱子",
+  mapSelectClear: "清空已选柱子 (Esc)",
+  mapSelectSwap: "互换 ① / ② 顺序",
+  mapSelectRemoveTip: "移出已选：{name}",
+  mapSelectWalkBtn: "按序漫步 ({n})",
+  mapSelectWalkLabel: "地图选区 · {first}（{n} 张）",
+  mapSelectContrastBtn: "对比草稿",
+  mapSelectTutorBtn: "对比追问",
+  mapSelectBridgeBtn: "搭天桥",
+  mapSelectTwoOnly: "该动作需要恰好选中 2 根柱子",
+  mapSelectCtxAdd: "加入多选对比",
+  mapSelectCtxRemove: "移出多选对比",
+  mapContrastTitle: "生成 #ct/contrast 对比草稿",
+  mapContrastSub: "仅写入 Card Inbox，不改动源笔记；转正后自动呈现双子塔几何。",
+  mapContrastNoInbox: "尚未开启 Card Inbox。启用后可存入待审草稿，或直接复制 / 启动对比追问。",
+  mapContrastSaveBtn: "存入 Card Inbox",
+  mapContrastAiBtn: "AI 润色辨析",
+  mapContrastCopyBtn: "复制草稿",
+  mapBridgeTitle: "搭建 [[双链]] 天桥（预览）",
+  mapBridgeAlready: "两张卡已通过 {links} 连通天桥",
+  mapBridgeMarkVerified: "标记为已验证飞桥（不改笔记）",
+  mapBridgeSameCourt: "两张卡已在同一主题街坊内，不会拉出跨区天桥弧；建议改为生成对比草稿。",
+  mapBridgeTryContrast: "改做 #ct/contrast 对比草稿",
+  mapBridgeInputLabel: "共享概念双链（写入后将形成双卡交集天桥）",
+  mapBridgeInputPh: "输入或选择概念名，例如 Redis",
+  mapBridgeMegaWarn: "[[{link}]] 已关联 {n} 张卡（超过天桥上限 {max}），会被天桥图过滤，请换更具体的概念。",
+  mapBridgeInvalidLink: "概念名不能包含 [ ] | # 或换行",
+  mapBridgeJournalLock: "单边日记保护：默认只改非日记卡，不触碰日记原文。",
+  mapBridgeJournalTag: "日记原文",
+  mapBridgeBothJournalWarn: "两张卡均位于日记原文。建议优先用下方零改源笔记方案，或勾选确认后再写盘。",
+  mapBridgeOneJournalWarn: "当前方案会改写日记原文，请确认下方预览后再执行。",
+  mapBridgeJournalConfirm: "我已核对预览，确认改写日记原文（支持 10s / Z 撤销）",
+  mapBridgeAltContrast: "改在 Card Inbox 建对比草稿",
+  mapBridgeAltVerify: "仅本地记为已验证飞桥",
+  mapBridgeDupWarn: "提示：选中卡含重复 ^block-id，本次保留原编号不动，建议稍后在单卡体检中重排。",
+  mapBridgePreviewHead: "将修改 {n} 处卡片首行（支持 10s / Z 撤销）：",
+  mapBridgeApplyBtn: "确认写入并建桥",
+  mapBridgeApplied: "已为 {n} 张卡写入 [[{link}]] 并建立天桥 "
 };
 
 // src/i18n/i18n.js
@@ -5874,7 +5963,9 @@ var CardPool = class {
         const text = L.slice(b.s, b.e + 1).join("\n");
         if (plain(text).length < 6 || priv && priv.test(text)) return;
         const ch = chain(b.s);
-        const rawLinks = collectBlockLinks(b.s, b.e, ch);
+        const fcLinks = collectBlockLinks(b.s, b.e, ch);
+        const textLinks = extractWikiLinks(text, { basename: true, stripMarks: true, excludeCode: true });
+        const rawLinks = [...fcLinks, ...textLinks];
         const links = [...new Set(rawLinks.map((x) => x.split("/").pop().toLowerCase()))];
         const ct = detectCardType(L, ch, typeRules);
         targetBucket(kind).push({
@@ -5924,7 +6015,7 @@ var CardPool = class {
           const rootEnd = Math.max(baseEnd, ...cards.map((g) => g.end));
           const rootText = L.slice(rootLine, rootEnd + 1).join("\n");
           const blankCount = cards.reduce((sum, g) => sum + (g.kind === "cloze" ? extractClozeBlanks(g.text).length : 0), 0);
-          const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || /\[\[[^\]]+\]\]/.test(stripCognitiveMarks(rootText));
+          const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || extractWikiLinks(rootText, { stripMarks: true, excludeCode: true }).length > 0;
           const type = cards.find((g) => g.type)?.type || detectCardType(L, [rootLine], typeRules)?.name || null;
           out.inbox.push({
             file: f,
@@ -6362,6 +6453,53 @@ function migrateFsrsNoteKey(state, oldNoteKey, newNoteKey) {
       changed = true;
     }
   }
+  if (state.tutor && typeof state.tutor === "object" && Object.prototype.hasOwnProperty.call(state.tutor, oldNoteKey)) {
+    const merged = Math.max(Number(state.tutor[oldNoteKey]) || 0, Number(state.tutor[newNoteKey]) || 0);
+    if (merged > 0) state.tutor[newNoteKey] = merged;
+    delete state.tutor[oldNoteKey];
+    if (!Object.keys(state.tutor).length) delete state.tutor;
+    changed = true;
+  }
+  if (Array.isArray(state.bridges) && state.bridges.length) {
+    let bridgeChanged = false;
+    const seen = /* @__PURE__ */ new Set();
+    const next = [];
+    for (const entry of state.bridges) {
+      if (typeof entry !== "string") continue;
+      const sep = entry.indexOf("|");
+      if (sep <= 0 || sep >= entry.length - 1 || entry.indexOf("|", sep + 1) !== -1) {
+        if (!seen.has(entry)) {
+          seen.add(entry);
+          next.push(entry);
+        }
+        continue;
+      }
+      let a = entry.slice(0, sep), b = entry.slice(sep + 1);
+      if (a === oldNoteKey) {
+        a = newNoteKey;
+        bridgeChanged = true;
+      }
+      if (b === oldNoteKey) {
+        b = newNoteKey;
+        bridgeChanged = true;
+      }
+      if (a === b) {
+        bridgeChanged = true;
+        continue;
+      }
+      const canon = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (!seen.has(canon)) {
+        seen.add(canon);
+        next.push(canon);
+      }
+    }
+    if (bridgeChanged) {
+      const sorted = next.sort().slice(-500);
+      if (sorted.length) state.bridges = sorted;
+      else delete state.bridges;
+      changed = true;
+    }
+  }
   return changed;
 }
 function reconcileFirstSeen(state, entries, todayBiz) {
@@ -6666,6 +6804,342 @@ function syncPoolFirstSeen(plugin, pool) {
   return false;
 }
 
+// src/host/alpha-log.js
+var logCache = /* @__PURE__ */ new WeakMap();
+var LOG_TTL_MS = 30 * 1e3;
+var DELTA_LOG_FILES = Object.freeze({
+  dismissed: "_dismissed.md",
+  promoted: "_promoted.md",
+  helped: "_helped.md",
+  retired: "_retired.md"
+});
+function isDeltaLogPath(plugin, filePath) {
+  const fp = String(filePath || "");
+  const inboxDir = getInboxDir(plugin);
+  if (!inboxDir || !fp.startsWith(inboxDir + "/")) return false;
+  const rest = fp.slice(inboxDir.length + 1);
+  return rest === DELTA_LOG_FILES.dismissed || rest === DELTA_LOG_FILES.promoted || rest === DELTA_LOG_FILES.helped || rest === DELTA_LOG_FILES.retired;
+}
+function invalidateAlphaCache(vault, kind = null) {
+  if (!vault) return;
+  if (!kind) {
+    logCache.delete(vault);
+    return;
+  }
+  const map = logCache.get(vault);
+  if (map) delete map[kind];
+}
+function alphaKeyOf(item) {
+  const k = parseCwMeta(item?.text || "").key;
+  if (k && /^[A-Za-z0-9_-]+$/.test(k)) return k;
+  return deltaKey(`${item?.file?.path || ""}
+${stripCognitiveMarks(item?.text || "").slice(0, 160)}`);
+}
+function logPathOf(plugin, kind) {
+  const inboxDir = getInboxDir(plugin), fileName = DELTA_LOG_FILES[kind];
+  return inboxDir && fileName ? `${inboxDir}/${fileName}` : "";
+}
+function getVaultLogSlots(vault) {
+  let slots = logCache.get(vault);
+  if (!slots) logCache.set(vault, slots = {});
+  return slots;
+}
+async function readLogSlot(plugin, kind) {
+  const logPath = logPathOf(plugin, kind), vault = plugin?.app?.vault;
+  if (!logPath || !vault) return null;
+  const slots = getVaultLogSlots(vault);
+  const cur = slots[kind];
+  if (cur?.data && cur.data.logPath === logPath && Date.now() - cur.data.at < LOG_TTL_MS) return cur.data;
+  if (cur?.inflight && cur.inflightPath === logPath) return cur.inflight;
+  const slot = slots[kind] || (slots[kind] = {});
+  slot.inflightPath = logPath;
+  const gen = slot.gen = (slot.gen || 0) + 1;
+  const run = (async () => {
+    const f = vault.getAbstractFileByPath(logPath);
+    const raw = f ? await vault.cachedRead(f) : "";
+    const entry = {
+      at: Date.now(),
+      logPath,
+      raw,
+      entries: null,
+      lookup: null
+    };
+    if (slot.gen === gen) slot.data = entry;
+    return entry;
+  })().finally(() => {
+    if (slot.inflight === run) {
+      slot.inflight = null;
+      slot.inflightPath = "";
+    }
+  });
+  slot.inflight = run;
+  return run;
+}
+function slotEntries(slotData) {
+  if (!slotData) return [];
+  if (!slotData.entries) {
+    slotData.entries = slotData.raw ? parseDeltaLogEntries(slotData.raw) : [];
+  }
+  return slotData.entries;
+}
+function slotLookup(slotData) {
+  if (!slotData) return { byKey: /* @__PURE__ */ new Map(), bySrc: /* @__PURE__ */ new Map() };
+  if (!slotData.lookup) slotData.lookup = buildHelpedLookup(slotEntries(slotData));
+  return slotData.lookup;
+}
+async function readDeltaLogRaw(plugin, kind) {
+  return (await readLogSlot(plugin, kind))?.raw || "";
+}
+async function readDeltaLogEntries(plugin, kind) {
+  return slotEntries(await readLogSlot(plugin, kind));
+}
+async function readAllDeltaLogs(plugin) {
+  const [dismissed, promoted, helped, retired] = await Promise.all([
+    readDeltaLogRaw(plugin, "dismissed"),
+    readDeltaLogRaw(plugin, "promoted"),
+    readDeltaLogRaw(plugin, "helped"),
+    readDeltaLogRaw(plugin, "retired")
+  ]);
+  return { dismissed, promoted, helped, retired };
+}
+async function appendDeltaLog(plugin, kind, { key = "", topic = "", tag = "", src = "", day = "", dedupe = false } = {}) {
+  const path = logPathOf(plugin, kind), vault = plugin?.app?.vault;
+  if (!path || !vault) return { ok: false, reason: "noTarget", key, undo: null };
+  if (dedupe && key) {
+    const cur = await readDeltaLogRaw(plugin, kind);
+    if (cur && parseDismissedKeys(cur).has(key)) {
+      return { ok: true, skipped: true, key, undo: async () => true };
+    }
+  }
+  const useDay = day || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const line = formatDeltaLogLine({ day: useDay, key, tag, topic, src });
+  markInternalWrite(plugin);
+  const res = await appendLine(vault, path, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
+  invalidateAlphaCache(vault, kind);
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
+  return {
+    ok: true,
+    skipped: false,
+    key,
+    undo: async () => {
+      markInternalWrite(plugin);
+      const ok = await res.undo();
+      if (ok) {
+        invalidateAlphaCache(vault, kind);
+        invalidateVaultCaches(plugin, { pool: false, pulse: true });
+      }
+      return ok;
+    }
+  };
+}
+async function logPromotedKey(plugin, { key = "", text = "", src = "", day = "" } = {}) {
+  if (!key || !getInboxDir(plugin)) return { ok: true, skipped: true, undo: null };
+  return appendDeltaLog(plugin, "promoted", {
+    key,
+    topic: firstWikiLink(text, { stripMarks: true }),
+    src,
+    day,
+    dedupe: true
+  });
+}
+async function logDismissedKey(plugin, { key = "", text = "", fallbackTopic = "", day = "", dedupe = true } = {}) {
+  if (!key || !getInboxDir(plugin)) return { ok: false, reason: "changed", undo: null };
+  return appendDeltaLog(plugin, "dismissed", {
+    key,
+    topic: firstWikiLink(text, { stripMarks: true }) || fallbackTopic,
+    day,
+    dedupe
+  });
+}
+async function logDismissedMany(plugin, entries, todayIso = "") {
+  const path = logPathOf(plugin, "dismissed"), vault = plugin?.app?.vault;
+  if (!path || !vault || !entries?.length) return { ok: true, undo: null };
+  const useDay = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const lines = [];
+  for (const item of entries) {
+    if (!item?.key) continue;
+    lines.push(formatDeltaLogLine({
+      day: useDay,
+      key: item.key,
+      topic: firstWikiLink(item.text, { stripMarks: true }) || item.fallbackTopic || ""
+    }));
+  }
+  if (!lines.length) return { ok: true, undo: null };
+  markInternalWrite(plugin);
+  const res = await appendLine(vault, path, PRIVATE_LOG_HEADER, lines.join("\n"), PRIVATE_LOG_HEADER);
+  invalidateAlphaCache(vault, "dismissed");
+  invalidateVaultCaches(plugin, { pool: false, pulse: true });
+  return {
+    ok: true,
+    undo: async () => {
+      markInternalWrite(plugin);
+      const ok = await res.undo();
+      if (ok) {
+        invalidateAlphaCache(vault, "dismissed");
+        invalidateVaultCaches(plugin, { pool: false, pulse: true });
+      }
+      return ok;
+    }
+  };
+}
+async function readHelpedEntries(plugin) {
+  return readDeltaLogEntries(plugin, "helped");
+}
+function getCachedHelpedLookup(plugin, entries = null) {
+  const vault = plugin?.app?.vault;
+  const slot = vault ? logCache.get(vault)?.helped?.data : null;
+  if (slot && (!entries || slot.entries === entries)) return slotLookup(slot);
+  return buildHelpedLookup(entries || []);
+}
+function buildHelpedLookup(entries) {
+  const byKey = /* @__PURE__ */ new Map(), bySrc = /* @__PURE__ */ new Map();
+  if (!Array.isArray(entries) || !entries.length) return { byKey, bySrc };
+  entries.forEach((e, idx) => {
+    if (e?.key) {
+      let s = byKey.get(e.key);
+      if (!s) byKey.set(e.key, s = /* @__PURE__ */ new Set());
+      s.add(idx);
+    }
+    if (e?.src) {
+      let s = bySrc.get(e.src);
+      if (!s) bySrc.set(e.src, s = /* @__PURE__ */ new Set());
+      s.add(idx);
+    }
+  });
+  return { byKey, bySrc };
+}
+function helpedCountInLookup(lookup, item) {
+  if (!item || !lookup || !lookup.byKey.size && !lookup.bySrc.size) return 0;
+  const keyHits = lookup.byKey.get(alphaKeyOf(item));
+  const src = itemSrcRef(item);
+  const srcHits = src ? lookup.bySrc.get(src) : null;
+  if (!keyHits && !srcHits) return 0;
+  if (!keyHits) return srcHits.size;
+  if (!srcHits) return keyHits.size;
+  const union = new Set(keyHits);
+  for (const idx of srcHits) union.add(idx);
+  return union.size;
+}
+async function readHelpedCount(plugin, item) {
+  if (!item) return 0;
+  const slot = await readLogSlot(plugin, "helped");
+  return slot ? helpedCountInLookup(slotLookup(slot), item) : 0;
+}
+async function logHelpedCard(plugin, item, todayIso = "") {
+  if (!item) return { ok: false, reason: "noTarget" };
+  const res = await appendDeltaLog(plugin, "helped", {
+    key: alphaKeyOf(item),
+    topic: firstWikiLink(item.text, { stripMarks: true }),
+    src: itemSrcRef(item),
+    day: todayIso
+  });
+  if (!res.ok) return { ok: false, reason: res.reason };
+  const count = await readHelpedCount(plugin, item);
+  return { ok: true, key: res.key, count, undo: res.undo };
+}
+async function logRetiredCard(plugin, item, { tag = "obsolete", todayIso = "" } = {}) {
+  if (!item) return { ok: true, key: "", undo: async () => true };
+  const res = await appendDeltaLog(plugin, "retired", {
+    key: alphaKeyOf(item),
+    tag,
+    topic: firstWikiLink(item.text, { stripMarks: true }),
+    src: itemSrcRef(item),
+    day: todayIso
+  });
+  if (!res.ok) return { ok: true, key: "", undo: async () => true };
+  return { ok: true, key: res.key, undo: res.undo };
+}
+async function readWeeklyPromotedCount(plugin, todayIso = "") {
+  const raw = await readDeltaLogRaw(plugin, "promoted");
+  if (!raw) return 0;
+  const end = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  return countRecentEntries(raw, shiftIsoDay(end, -6), end);
+}
+async function readAlphaSummary(plugin, todayIso = "") {
+  const [weeklyPromoted, entries] = await Promise.all([
+    readWeeklyPromotedCount(plugin, todayIso),
+    readHelpedEntries(plugin)
+  ]);
+  return { weeklyPromoted, totalHelped: entries.length };
+}
+async function readRetiredCount(plugin) {
+  return (await readDeltaLogEntries(plugin, "retired")).length;
+}
+async function readCrystallizedMap(plugin) {
+  const entries = await readDeltaLogEntries(plugin, "retired");
+  const out = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    if (e.tag !== "crystallized" || !e.topic) continue;
+    const k = e.topic.split("/").pop().trim().toLowerCase();
+    if (k) out.set(k, (out.get(k) || 0) + 1);
+  }
+  return out;
+}
+async function readWeeklyPromoteBreakdown(plugin, todayIso = "") {
+  const [promEntries, retEntries] = await Promise.all([
+    readDeltaLogEntries(plugin, "promoted"),
+    readDeltaLogEntries(plugin, "retired")
+  ]);
+  const end = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const start = shiftIsoDay(end, -6);
+  const recentProm = promEntries.filter((e) => e.date >= start && e.date <= end);
+  const recentRet = retEntries.filter((e) => e.date >= start && e.date <= end);
+  const crystallized = recentRet.filter((e) => e.tag === "crystallized" || e.tag === "merged").length;
+  const topics = recentProm.map((e) => e.topic.split("/").pop().trim().toLowerCase()).filter(Boolean);
+  return { total: recentProm.length, topics, crystallized };
+}
+function tutorKeyOf(plugin, item) {
+  if (!item) return "";
+  return plugin?.scheduler?.local?.noteKey?.(item) || itemUid(item);
+}
+function getTutorDepthMap(plugin) {
+  const out = /* @__PURE__ */ new Map();
+  const saved = plugin?.lsGet?.("tutor-depth") || {};
+  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
+  for (const src of [saved, localTutor]) {
+    if (!src || typeof src !== "object") continue;
+    for (const [k, n] of Object.entries(src)) {
+      const val = Math.max(0, Number(n) || 0);
+      if (k && val > (out.get(k) || 0)) out.set(k, val);
+    }
+  }
+  return out;
+}
+function bumpTutorDepth(plugin, item, delta = 1) {
+  var _a;
+  const key = tutorKeyOf(plugin, item);
+  if (!key) return 0;
+  const saved = { ...plugin?.lsGet?.("tutor-depth") };
+  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
+  const prev = Math.max(Number(saved[key]) || 0, Number(localTutor[key]) || 0);
+  const next = Math.max(0, prev + delta);
+  if (next > 0) saved[key] = next;
+  else delete saved[key];
+  plugin?.lsSet?.("tutor-depth", saved);
+  const loc = plugin?.scheduler?.local;
+  if (loc?.loaded && loc.state) {
+    (_a = loc.state).tutor || (_a.tutor = {});
+    if (next > 0) loc.state.tutor[key] = next;
+    else delete loc.state.tutor[key];
+    if (delta < 0) loc._tutorOverridden?.add(key);
+    (loc.markDirty || loc.scheduleSave)?.call(loc);
+  }
+  plugin?.emitMap?.({ type: "tutor", it: item, count: next, delta });
+  return next;
+}
+function migrateTutorDepthStorage(plugin, oldKey, newKey) {
+  if (!plugin?.lsGet || !plugin?.lsSet || !oldKey || !newKey || oldKey === newKey) return false;
+  const saved = plugin.lsGet("tutor-depth");
+  if (!saved || typeof saved !== "object" || !Object.prototype.hasOwnProperty.call(saved, oldKey)) return false;
+  const next = { ...saved };
+  const merged = Math.max(Number(next[oldKey]) || 0, Number(next[newKey]) || 0);
+  if (merged > 0) next[newKey] = merged;
+  else delete next[newKey];
+  delete next[oldKey];
+  plugin.lsSet("tutor-depth", next);
+  return true;
+}
+
 // src/host/local-scheduler.js
 var emptyState = () => ({ v: 1, updatedAt: 0, cards: {}, byDay: {}, revlog: [] });
 var mergeState = (disk, local) => mergeFsrsState(disk, local, FSRS_REVLOG_CAP);
@@ -6808,11 +7282,14 @@ var LocalScheduler = class {
     return key;
   }
   migrateNoteKey(oldKey, newKey) {
-    if (!migrateFsrsNoteKey(this.state, oldKey, newKey)) return false;
+    if (!oldKey || !newKey || oldKey === newKey) return false;
+    if (this.state.tutor && Object.prototype.hasOwnProperty.call(this.state.tutor, oldKey)) this._tutorOverridden.add(oldKey);
+    const fsrsMoved = migrateFsrsNoteKey(this.state, oldKey, newKey), lsMoved = migrateTutorDepthStorage(this.plugin, oldKey, newKey);
+    if (!fsrsMoved && !lsMoved) return false;
     this._keyCache = /* @__PURE__ */ new WeakMap();
     this._subCache = /* @__PURE__ */ new WeakMap();
     this._ghostMap = null;
-    this.markDirty();
+    if (fsrsMoved) this.markDirty();
     return true;
   }
   subCardsOf(it) {
@@ -8857,330 +9334,6 @@ var FX = {
   }
 };
 
-// src/host/alpha-log.js
-var logCache = /* @__PURE__ */ new WeakMap();
-var LOG_TTL_MS = 30 * 1e3;
-var DELTA_LOG_FILES = Object.freeze({
-  dismissed: "_dismissed.md",
-  promoted: "_promoted.md",
-  helped: "_helped.md",
-  retired: "_retired.md"
-});
-function isDeltaLogPath(plugin, filePath) {
-  const fp = String(filePath || "");
-  const inboxDir = getInboxDir(plugin);
-  if (!inboxDir || !fp.startsWith(inboxDir + "/")) return false;
-  const rest = fp.slice(inboxDir.length + 1);
-  return rest === DELTA_LOG_FILES.dismissed || rest === DELTA_LOG_FILES.promoted || rest === DELTA_LOG_FILES.helped || rest === DELTA_LOG_FILES.retired;
-}
-function invalidateAlphaCache(vault, kind = null) {
-  if (!vault) return;
-  if (!kind) {
-    logCache.delete(vault);
-    return;
-  }
-  const map = logCache.get(vault);
-  if (map) delete map[kind];
-}
-function alphaKeyOf(item) {
-  const k = parseCwMeta(item?.text || "").key;
-  if (k && /^[A-Za-z0-9_-]+$/.test(k)) return k;
-  return deltaKey(`${item?.file?.path || ""}
-${stripCognitiveMarks(item?.text || "").slice(0, 160)}`);
-}
-function logPathOf(plugin, kind) {
-  const inboxDir = getInboxDir(plugin), fileName = DELTA_LOG_FILES[kind];
-  return inboxDir && fileName ? `${inboxDir}/${fileName}` : "";
-}
-function getVaultLogSlots(vault) {
-  let slots = logCache.get(vault);
-  if (!slots) logCache.set(vault, slots = {});
-  return slots;
-}
-async function readLogSlot(plugin, kind) {
-  const logPath = logPathOf(plugin, kind), vault = plugin?.app?.vault;
-  if (!logPath || !vault) return null;
-  const slots = getVaultLogSlots(vault);
-  const cur = slots[kind];
-  if (cur?.data && cur.data.logPath === logPath && Date.now() - cur.data.at < LOG_TTL_MS) return cur.data;
-  if (cur?.inflight && cur.inflightPath === logPath) return cur.inflight;
-  const slot = slots[kind] || (slots[kind] = {});
-  slot.inflightPath = logPath;
-  const gen = slot.gen = (slot.gen || 0) + 1;
-  const run = (async () => {
-    const f = vault.getAbstractFileByPath(logPath);
-    const raw = f ? await vault.cachedRead(f) : "";
-    const entry = {
-      at: Date.now(),
-      logPath,
-      raw,
-      entries: null,
-      lookup: null
-    };
-    if (slot.gen === gen) slot.data = entry;
-    return entry;
-  })().finally(() => {
-    if (slot.inflight === run) {
-      slot.inflight = null;
-      slot.inflightPath = "";
-    }
-  });
-  slot.inflight = run;
-  return run;
-}
-function slotEntries(slotData) {
-  if (!slotData) return [];
-  if (!slotData.entries) {
-    slotData.entries = slotData.raw ? parseDeltaLogEntries(slotData.raw) : [];
-  }
-  return slotData.entries;
-}
-function slotLookup(slotData) {
-  if (!slotData) return { byKey: /* @__PURE__ */ new Map(), bySrc: /* @__PURE__ */ new Map() };
-  if (!slotData.lookup) slotData.lookup = buildHelpedLookup(slotEntries(slotData));
-  return slotData.lookup;
-}
-async function readDeltaLogRaw(plugin, kind) {
-  return (await readLogSlot(plugin, kind))?.raw || "";
-}
-async function readDeltaLogEntries(plugin, kind) {
-  return slotEntries(await readLogSlot(plugin, kind));
-}
-async function readAllDeltaLogs(plugin) {
-  const [dismissed, promoted, helped, retired] = await Promise.all([
-    readDeltaLogRaw(plugin, "dismissed"),
-    readDeltaLogRaw(plugin, "promoted"),
-    readDeltaLogRaw(plugin, "helped"),
-    readDeltaLogRaw(plugin, "retired")
-  ]);
-  return { dismissed, promoted, helped, retired };
-}
-async function appendDeltaLog(plugin, kind, { key = "", topic = "", tag = "", src = "", day = "", dedupe = false } = {}) {
-  const path = logPathOf(plugin, kind), vault = plugin?.app?.vault;
-  if (!path || !vault) return { ok: false, reason: "noTarget", key, undo: null };
-  if (dedupe && key) {
-    const cur = await readDeltaLogRaw(plugin, kind);
-    if (cur && parseDismissedKeys(cur).has(key)) {
-      return { ok: true, skipped: true, key, undo: async () => true };
-    }
-  }
-  const useDay = day || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const line = formatDeltaLogLine({ day: useDay, key, tag, topic, src });
-  markInternalWrite(plugin);
-  const res = await appendLine(vault, path, PRIVATE_LOG_HEADER, line, PRIVATE_LOG_HEADER);
-  invalidateAlphaCache(vault, kind);
-  invalidateVaultCaches(plugin, { pool: false, pulse: true });
-  return {
-    ok: true,
-    skipped: false,
-    key,
-    undo: async () => {
-      markInternalWrite(plugin);
-      const ok = await res.undo();
-      if (ok) {
-        invalidateAlphaCache(vault, kind);
-        invalidateVaultCaches(plugin, { pool: false, pulse: true });
-      }
-      return ok;
-    }
-  };
-}
-async function logPromotedKey(plugin, { key = "", text = "", src = "", day = "" } = {}) {
-  if (!key || !getInboxDir(plugin)) return { ok: true, skipped: true, undo: null };
-  return appendDeltaLog(plugin, "promoted", {
-    key,
-    topic: firstWikiLink(text, { stripMarks: true }),
-    src,
-    day,
-    dedupe: true
-  });
-}
-async function logDismissedKey(plugin, { key = "", text = "", fallbackTopic = "", day = "", dedupe = true } = {}) {
-  if (!key || !getInboxDir(plugin)) return { ok: false, reason: "changed", undo: null };
-  return appendDeltaLog(plugin, "dismissed", {
-    key,
-    topic: firstWikiLink(text, { stripMarks: true }) || fallbackTopic,
-    day,
-    dedupe
-  });
-}
-async function logDismissedMany(plugin, entries, todayIso = "") {
-  const path = logPathOf(plugin, "dismissed"), vault = plugin?.app?.vault;
-  if (!path || !vault || !entries?.length) return { ok: true, undo: null };
-  const useDay = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const lines = [];
-  for (const item of entries) {
-    if (!item?.key) continue;
-    lines.push(formatDeltaLogLine({
-      day: useDay,
-      key: item.key,
-      topic: firstWikiLink(item.text, { stripMarks: true }) || item.fallbackTopic || ""
-    }));
-  }
-  if (!lines.length) return { ok: true, undo: null };
-  markInternalWrite(plugin);
-  const res = await appendLine(vault, path, PRIVATE_LOG_HEADER, lines.join("\n"), PRIVATE_LOG_HEADER);
-  invalidateAlphaCache(vault, "dismissed");
-  invalidateVaultCaches(plugin, { pool: false, pulse: true });
-  return {
-    ok: true,
-    undo: async () => {
-      markInternalWrite(plugin);
-      const ok = await res.undo();
-      if (ok) {
-        invalidateAlphaCache(vault, "dismissed");
-        invalidateVaultCaches(plugin, { pool: false, pulse: true });
-      }
-      return ok;
-    }
-  };
-}
-async function readHelpedEntries(plugin) {
-  return readDeltaLogEntries(plugin, "helped");
-}
-function getCachedHelpedLookup(plugin, entries = null) {
-  const vault = plugin?.app?.vault;
-  const slot = vault ? logCache.get(vault)?.helped?.data : null;
-  if (slot && (!entries || slot.entries === entries)) return slotLookup(slot);
-  return buildHelpedLookup(entries || []);
-}
-function buildHelpedLookup(entries) {
-  const byKey = /* @__PURE__ */ new Map(), bySrc = /* @__PURE__ */ new Map();
-  if (!Array.isArray(entries) || !entries.length) return { byKey, bySrc };
-  entries.forEach((e, idx) => {
-    if (e?.key) {
-      let s = byKey.get(e.key);
-      if (!s) byKey.set(e.key, s = /* @__PURE__ */ new Set());
-      s.add(idx);
-    }
-    if (e?.src) {
-      let s = bySrc.get(e.src);
-      if (!s) bySrc.set(e.src, s = /* @__PURE__ */ new Set());
-      s.add(idx);
-    }
-  });
-  return { byKey, bySrc };
-}
-function helpedCountInLookup(lookup, item) {
-  if (!item || !lookup || !lookup.byKey.size && !lookup.bySrc.size) return 0;
-  const keyHits = lookup.byKey.get(alphaKeyOf(item));
-  const src = itemSrcRef(item);
-  const srcHits = src ? lookup.bySrc.get(src) : null;
-  if (!keyHits && !srcHits) return 0;
-  if (!keyHits) return srcHits.size;
-  if (!srcHits) return keyHits.size;
-  const union = new Set(keyHits);
-  for (const idx of srcHits) union.add(idx);
-  return union.size;
-}
-async function readHelpedCount(plugin, item) {
-  if (!item) return 0;
-  const slot = await readLogSlot(plugin, "helped");
-  return slot ? helpedCountInLookup(slotLookup(slot), item) : 0;
-}
-async function logHelpedCard(plugin, item, todayIso = "") {
-  if (!item) return { ok: false, reason: "noTarget" };
-  const res = await appendDeltaLog(plugin, "helped", {
-    key: alphaKeyOf(item),
-    topic: firstWikiLink(item.text, { stripMarks: true }),
-    src: itemSrcRef(item),
-    day: todayIso
-  });
-  if (!res.ok) return { ok: false, reason: res.reason };
-  const count = await readHelpedCount(plugin, item);
-  return { ok: true, key: res.key, count, undo: res.undo };
-}
-async function logRetiredCard(plugin, item, { tag = "obsolete", todayIso = "" } = {}) {
-  if (!item) return { ok: true, key: "", undo: async () => true };
-  const res = await appendDeltaLog(plugin, "retired", {
-    key: alphaKeyOf(item),
-    tag,
-    topic: firstWikiLink(item.text, { stripMarks: true }),
-    src: itemSrcRef(item),
-    day: todayIso
-  });
-  if (!res.ok) return { ok: true, key: "", undo: async () => true };
-  return { ok: true, key: res.key, undo: res.undo };
-}
-async function readWeeklyPromotedCount(plugin, todayIso = "") {
-  const raw = await readDeltaLogRaw(plugin, "promoted");
-  if (!raw) return 0;
-  const end = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  return countRecentEntries(raw, shiftIsoDay(end, -6), end);
-}
-async function readAlphaSummary(plugin, todayIso = "") {
-  const [weeklyPromoted, entries] = await Promise.all([
-    readWeeklyPromotedCount(plugin, todayIso),
-    readHelpedEntries(plugin)
-  ]);
-  return { weeklyPromoted, totalHelped: entries.length };
-}
-async function readRetiredCount(plugin) {
-  return (await readDeltaLogEntries(plugin, "retired")).length;
-}
-async function readCrystallizedMap(plugin) {
-  const entries = await readDeltaLogEntries(plugin, "retired");
-  const out = /* @__PURE__ */ new Map();
-  for (const e of entries) {
-    if (e.tag !== "crystallized" || !e.topic) continue;
-    const k = e.topic.split("/").pop().trim().toLowerCase();
-    if (k) out.set(k, (out.get(k) || 0) + 1);
-  }
-  return out;
-}
-async function readWeeklyPromoteBreakdown(plugin, todayIso = "") {
-  const [promEntries, retEntries] = await Promise.all([
-    readDeltaLogEntries(plugin, "promoted"),
-    readDeltaLogEntries(plugin, "retired")
-  ]);
-  const end = todayIso || plugin.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-  const start = shiftIsoDay(end, -6);
-  const recentProm = promEntries.filter((e) => e.date >= start && e.date <= end);
-  const recentRet = retEntries.filter((e) => e.date >= start && e.date <= end);
-  const crystallized = recentRet.filter((e) => e.tag === "crystallized" || e.tag === "merged").length;
-  const topics = recentProm.map((e) => e.topic.split("/").pop().trim().toLowerCase()).filter(Boolean);
-  return { total: recentProm.length, topics, crystallized };
-}
-function tutorKeyOf(plugin, item) {
-  if (!item) return "";
-  return plugin?.scheduler?.local?.noteKey?.(item) || itemUid(item);
-}
-function getTutorDepthMap(plugin) {
-  const out = /* @__PURE__ */ new Map();
-  const saved = plugin?.lsGet?.("tutor-depth") || {};
-  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
-  for (const src of [saved, localTutor]) {
-    if (!src || typeof src !== "object") continue;
-    for (const [k, n] of Object.entries(src)) {
-      const val = Math.max(0, Number(n) || 0);
-      if (k && val > (out.get(k) || 0)) out.set(k, val);
-    }
-  }
-  return out;
-}
-function bumpTutorDepth(plugin, item, delta = 1) {
-  var _a;
-  const key = tutorKeyOf(plugin, item);
-  if (!key) return 0;
-  const saved = { ...plugin?.lsGet?.("tutor-depth") };
-  const localTutor = plugin?.scheduler?.local?.state?.tutor || {};
-  const prev = Math.max(Number(saved[key]) || 0, Number(localTutor[key]) || 0);
-  const next = Math.max(0, prev + delta);
-  if (next > 0) saved[key] = next;
-  else delete saved[key];
-  plugin?.lsSet?.("tutor-depth", saved);
-  const loc = plugin?.scheduler?.local;
-  if (loc?.loaded && loc.state) {
-    (_a = loc.state).tutor || (_a.tutor = {});
-    if (next > 0) loc.state.tutor[key] = next;
-    else delete loc.state.tutor[key];
-    if (delta < 0) loc._tutorOverridden?.add(key);
-    (loc.markDirty || loc.scheduleSave)?.call(loc);
-  }
-  plugin?.emitMap?.({ type: "tutor", it: item, count: next, delta });
-  return next;
-}
-
 // src/host/ai-boundary.js
 var BOUNDARY_TTL_MS = 10 * 60 * 1e3;
 var boundaryCache = /* @__PURE__ */ new WeakMap();
@@ -11006,7 +11159,7 @@ function createVaultDeltaWatcher(plugin) {
 }
 
 // src/ui/pool-map-view.js
-var import_obsidian16 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 
 // src/ui/gamify-ui.js
 var import_obsidian9 = require("obsidian");
@@ -11486,1751 +11639,545 @@ function renderFinishCard(view, box, { done, goal, wrappedUp, isPlay, recap, day
   };
 }
 
-// src/ui/pool-map-shapes.js
-var PALETTES = MAP_PALETTES.default;
-function drawStarMark(ctx, x, y, r, color) {
-  ctx.save();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = i * Math.PI / 4 - Math.PI / 2;
-    const rad = i % 2 === 0 ? r : r * 0.36;
-    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-function drawPrism(cv, cx, cy, w, d, z0, z1, colors, opts = {}) {
-  const a = cv.rect(cx, cy, w, d, z0), b = cv.rect(cx, cy, w, d, z1);
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    if ((b[j].x - b[i].x) * (a[i].y - b[i].y) >= (b[j].y - b[i].y) * (a[i].x - b[i].x)) continue;
-    cv.path([a[i], a[j], b[j], b[i]], colors[b[i].y < b[j].y ? 1 : 2]);
-    if (opts.braced) {
-      cv.path([a[i], b[j]], null, cv.ink, false);
-      cv.path([a[j], b[i]], null, cv.ink, false);
-    }
-  }
-  cv.path(b, opts.roofFill || colors[0], opts.roofStroke || null);
-  return b;
-}
-function collectBridgeNeighbors(target, map, { verifiedBridges = null, metricOf = null, limit = 12 } = {}) {
-  if (!target?.links?.length || !map) return [];
-  const byCard = /* @__PURE__ */ new Map();
-  const visit = (k, a) => {
-    if (!a || a === target || a.draft) return;
-    if (a.district === target.district && a.court === target.court) return;
-    if (metricOf?.(a)?.hidden) return;
-    let entry = byCard.get(a);
-    if (!entry) {
-      const bid = target.noteKey && a.noteKey ? canonicalBridgeId(target.noteKey, a.noteKey) : "";
-      entry = { card: a, linkKeys: /* @__PURE__ */ new Set(), verified: !!(bid && verifiedBridges?.has(bid)), crossDistrict: a.district !== target.district };
-      byCard.set(a, entry);
-    }
-    entry.linkKeys.add(k);
-  };
-  if (map.linkIndex) {
-    const megaLimit = Math.max(35, Math.round((map.cards?.length || 0) * 0.025));
-    for (const k of target.links) {
-      const bucket = map.linkIndex.get(k);
-      if (!bucket || bucket.length > megaLimit) continue;
-      for (const a of bucket) visit(k, a);
-    }
-  } else if (map.cards) {
-    for (const a of map.cards) {
-      for (const k of target.links) if (a.links?.includes(k)) visit(k, a);
-    }
-  }
-  const items = [...byCard.values()].map((entry) => ({
-    ...entry,
-    sharedLinks: [...entry.linkKeys].map((k) => map.linkNames?.get(k) || k)
-  }));
-  items.sort((a, b) => Number(b.verified) - Number(a.verified) || Number(b.crossDistrict) - Number(a.crossDistrict) || (b.card.record?.s || 0) - (a.card.record?.s || 0) || String(a.card.uid).localeCompare(String(b.card.uid)));
-  return limit > 0 ? items.slice(0, limit) : items;
-}
-function drawGrid(cv) {
-  const { w, h } = cv.map, ctx = cv.ctx, step = w / 20, m = 18 * step;
-  ctx.save();
-  ctx.globalAlpha = cv.cyber ? cv.alphaMode ? 0.3 : 0.62 : cv.alphaMode ? 0.25 : 0.45;
-  ctx.strokeStyle = cv.gridColor;
-  ctx.lineWidth = 0.65;
-  ctx.beginPath();
-  for (let i = -18; i <= 18; i++) {
-    const u = i * step;
-    const a = cv.project(u, -m), b = cv.project(u, m);
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    const c = cv.project(-m, u), d = cv.project(m, u);
-    ctx.moveTo(c.x, c.y);
-    ctx.lineTo(d.x, d.y);
-  }
-  ctx.stroke();
-  ctx.globalAlpha = cv.alphaMode ? 0.45 : 0.9;
-  ctx.lineWidth = 0.9;
-  cv.path(cv.rect(0, 0, w, h, 0), null, (cv.cyber ? cv.accent : cv.edge) + "66");
-  ctx.restore();
-}
-function drawFloor(cv) {
-  const { w, h, districts, empty } = cv.map, ctx = cv.ctx, xrayActive = cv.xray || cv._legendXray;
-  ctx.save();
-  for (const d of districts) {
-    const x = d.x + d.w / 2, y = d.y + d.h / 2, gap = Math.min(3.5, d.w / 8, d.h / 8);
-    const dLive = (d.active || 0) + (d.helpedHits || 0) + (d.tutored || 0) > 0;
-    const filterHas = cv.filteredDistricts ? cv.filteredDistricts.has(d) : !cv.filter || d.cards.some((c) => cv.filter.has(c));
-    const baseAlpha = !filterHas ? 0.14 : cv.boundaryMode && d.boundaryZone === "neutral" ? 0.28 : xrayActive ? cv.alphaMode && !dLive ? 0.14 : 0.24 : cv.alphaMode ? dLive ? 0.62 : 0.24 : 0.78;
-    ctx.globalAlpha = baseAlpha;
-    const topRect = cv.rect(x, y, d.w - gap, d.h - gap, 0);
-    cv.path(cv.rect(x, y, d.w - gap, d.h - gap, -3), cv.edge);
-    cv.path(topRect, cv.base);
-    for (const r of d.courts) {
-      const g = Math.min(3.4, r.w / 6, r.h / 6);
-      const alphaHits = cv.timeState?.courtAlpha ? cv.timeState.courtAlpha.get(r) || 0 : r.alphaHits;
-      const fill = alphaHits > 0 ? cv.cbd : r.active > 0 ? cv.litSlab : cv.slab;
-      const hotCourt = r === cv.focusedCourt || r === cv.hoveredCourt;
-      const stroke = hotCourt ? cv.accent : alphaHits > 0 ? cv.alphaMode ? cv.accent + "88" : cv.accent + "55" : null;
-      if (cv.alphaMode && filterHas) {
-        ctx.globalAlpha = alphaHits > 0 ? 0.95 : r.active > 0 ? 0.78 : 0.18;
-      }
-      const rectPts = cv.rect(r.x + r.w / 2, r.y + r.h / 2, r.w - g, r.h - g, 0);
-      if (hotCourt) {
-        ctx.save();
-        ctx.lineWidth = r === cv.focusedCourt ? 1.6 : 1.1;
-        cv.path(rectPts, fill, stroke);
-        ctx.restore();
-      } else cv.path(rectPts, fill, stroke);
-    }
-    ctx.globalAlpha = !filterHas ? 0.22 : cv.boundaryMode && d.boundaryZone === "neutral" ? 0.42 : xrayActive ? 0.72 : cv.alphaMode && !dLive ? 0.35 : 1;
-    cv.path(topRect, null, cv.edge);
-    if (cv.boundaryMode && filterHas) {
-      if (d.boundaryZone === "cliff" || d.boundaryZone === "novice_cliff") {
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.lineWidth = d.boundaryZone === "novice_cliff" ? 1.9 : 1.6;
-        cv.path(topRect, cv.cliffFill, cv.cliffStroke);
-        if (d.boundaryZone === "novice_cliff" && d.w > 10 && d.h > 10) {
-          ctx.lineWidth = 1.1;
-          cv.path(cv.rect(x, y, d.w - gap - 5, d.h - gap - 5, 0), null, cv.cliffStroke);
-        }
-        ctx.restore();
-      } else if (d.boundaryZone === "watchtower" || d.boundaryZone === "sovereign") {
-        ctx.save();
-        ctx.lineWidth = d.boundaryZone === "watchtower" || d.sovereignPolicy === "redline" ? 1.6 : 1.1;
-        cv.path(topRect, null, cv.accent + (d.sovereignPolicy === "redline" ? "cc" : d.boundaryZone === "watchtower" ? "aa" : "55"));
-        ctx.restore();
-      }
-    }
-  }
-  ctx.restore();
-  cv.emptyHits = [];
-  if (!empty.length) return;
-  ctx.save();
-  const n = empty.length, side = Math.min(w / Math.max(1, n), 24);
-  for (let i = 0; i < n; i++) {
-    const x = (i - (n - 1) / 2) * side, y = -h / 2 - side * 0.8, sz = side * 0.8;
-    const lit = cv.spotlights?.has(String(empty[i] || "").toLowerCase());
-    const hot = cv.hoveredEmpty?.name === empty[i];
-    ctx.setLineDash(lit ? [] : [3, 3]);
-    ctx.lineWidth = lit ? 1.5 : 1;
-    cv.path(cv.rect(x, y, sz, sz, 0), hot || lit ? cv.cbd : cv.base, hot || lit ? cv.hot[0] : cv.accent);
-    const p = cv.project(x, y, 0);
-    cv.emptyHits.push({ name: empty[i], x: p.x, y: p.y, r: Math.max(10, sz * p.k * 0.68), lit });
-  }
-  ctx.restore();
-}
-function drawFoundations(cv, time) {
-  const showShallow = cv.xray || cv._legendXray || cv.shallowHighlight || cv._legendShallow || cv.selected?.topology?.shallowTower || cv.hovered?.topology?.shallowTower;
-  if (!cv.map.tutoredCount && !cv.pulses.length && !showShallow) return;
-  const ctx = cv.ctx;
-  const list = !cv.map.tutoredCount && !cv.pulses.length && !cv.xray && !cv._legendXray && !cv.shallowHighlight && !cv._legendShallow ? cv.selected && cv.hovered && cv.selected !== cv.hovered ? [cv.selected, cv.hovered] : [cv.selected || cv.hovered] : cv.order;
-  for (const c of list) {
-    if (!c) continue;
-    const m = cv.metricOf ? cv.metricOf(c) : c;
-    if (m.hidden) continue;
-    const inLegend = !cv.legendHighlight || cv.legendHighlight.has(c);
-    const shallow = !(c.depth > 0) && c.topology?.shallowTower > 0 && (cv.xray || cv.shallowHighlight || cv._legendShallow || c === cv.selected || c === cv.hovered);
-    if (shallow) {
-      const topCenter2 = cv.project(c.x, c.y, 0), botCenter2 = cv.project(c.x, c.y, -12);
-      const r2 = c.size * topCenter2.k * 0.55;
-      if (topCenter2.x < -r2 || topCenter2.x > cv.width + r2 || botCenter2.y < -r2 || topCenter2.y > cv.height + r2) continue;
-      const top2 = cv.rect(c.x, c.y, c.size * 0.86, c.size * 0.86, 0);
-      const bot2 = cv.rect(c.x, c.y, c.size * 0.68, c.size * 0.68, -12);
-      const stroke = c.topology.shallowTower >= 2 ? cv.accent + "88" : cv.edge + "88";
-      ctx.save();
-      if (!inLegend) ctx.globalAlpha = 0.14;
-      ctx.setLineDash([2.5, 2.5]);
-      ctx.lineWidth = 1;
-      cv.path(bot2, null, stroke);
-      for (let i = 0; i < 4; i++) cv.path([top2[i], bot2[i]], null, stroke, false);
-      ctx.restore();
-      continue;
-    }
-    if (!(c.depth > 0)) continue;
-    const d = cv.foundationDepthAt(c, time);
-    if (!(d > 0)) continue;
-    const topCenter = cv.project(c.x, c.y, 0), botCenter = cv.project(c.x, c.y, -d);
-    const r = c.size * topCenter.k * 0.55;
-    if (topCenter.x < -r || topCenter.x > cv.width + r || botCenter.y < -r || topCenter.y > cv.height + r) continue;
-    const inFilter = !cv.filter || cv.filter.has(c);
-    const muted = (c !== cv.selected || c === cv.activeWalk && !inFilter) && c !== cv.hovered && (!inFilter || !inLegend);
-    const top = cv.rect(c.x, c.y, c.size * 0.86, c.size * 0.86, 0);
-    const bot = cv.rect(c.x, c.y, c.size * 0.68, c.size * 0.68, -d);
-    ctx.save();
-    ctx.globalAlpha = muted ? 0.14 : cv._legendXray && inLegend ? 0.95 : cv.xray ? 0.92 : cv.alphaMode ? 0.9 : 0.85;
-    cv.path(bot, cv.root[2], cv.accent + "66");
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4;
-      if ((top[j].x - top[i].x) * (bot[i].y - top[i].y) >= (top[j].y - top[i].y) * (bot[i].x - top[i].x)) continue;
-      cv.path([top[i], top[j], bot[j], bot[i]], cv.root[top[i].y < top[j].y ? 1 : 2]);
-    }
-    for (let z = 10; z < d - 1; z += 10) {
-      const wRib = c.size * (0.86 - 0.18 * (z / d));
-      cv.path(cv.rect(c.x, c.y, wRib, wRib, -z), null, cv.accent + "55");
-    }
-    ctx.restore();
-  }
-}
-function drawGhostPreview(cv, time) {
-  const gp = cv.ghostPreview;
-  if (!gp) return false;
-  const now = time || 0;
-  if (gp._start == null) gp._start = now;
-  const settled = reducedMotion() || now - gp._start >= 1400;
-  const ctx = cv.ctx, pulse = settled ? 0.78 : 0.55 + 0.35 * Math.sin(now * 5e-3);
-  const a = cv.rect(gp.x, gp.y, gp.size, gp.size, 0), b = cv.rect(gp.x, gp.y, gp.size, gp.size, gp.height || 11);
-  ctx.save();
-  ctx.globalAlpha = pulse;
-  ctx.setLineDash([3, 2]);
-  ctx.lineWidth = 1.4;
-  cv.path(a, cv.accent + "28", cv.hot[0]);
-  for (let i = 0; i < 4; i++) cv.path([a[i], b[i]], null, cv.hot[0], false);
-  cv.path(b, cv.accent + "18", cv.hot[0]);
-  ctx.restore();
-  return !settled;
-}
-function drawPillar(cv, c, time) {
-  const m = cv.metricOf ? cv.metricOf(c) : c;
-  if (m.hidden) return;
-  const { x, y, size } = c, height = m.height, ctx = cv.ctx;
-  const inFilter = !cv.filter || cv.filter.has(c), inLegend = !cv.legendHighlight || cv.legendHighlight.has(c);
-  const bridgeHot = c === cv.bridgeFocus;
-  const selected = c === cv.selected && (inFilter || c !== cv.activeWalk) || c === cv.activeWalk && inFilter;
-  const hovered = c === cv.hovered;
-  const muted = !selected && !hovered && !bridgeHot && (!inFilter || !inLegend);
-  const h = c.draft ? height : cv.pillarHeightAt(c, time);
-  const top = cv.project(x, y, h), bottom = cv.project(x, y);
-  const r = size * top.k * 0.52;
-  if (top.x < -r || top.x > cv.width + r || top.y > cv.height + r || bottom.y < -r) return;
-  if (inFilter) cv.hits.push({ c, top, bottom, r });
-  if (c.draft) {
-    const a = cv.rect(x, y, size, size, 0), b = cv.rect(x, y, size, size, h);
-    const stroke = selected || hovered ? cv.hot[0] : cv.accent;
-    ctx.save();
-    if (muted) ctx.globalAlpha = 0.2;
-    ctx.setLineDash([3, 3]);
-    cv.path(a, cv.accent + "1c", stroke);
-    for (let i = 0; i < 4; i++) cv.path([a[i], b[i]], null, stroke, false);
-    cv.path(b, null, stroke);
-    cv.path([b[0], b[2]], null, stroke + "66", false);
-    ctx.restore();
-    if (c.alphaBoost) drawStarMark(ctx, top.x, top.y - 6, Math.max(3.8, Math.min(5.5, r * 0.42)), cv.hot[0]);
-    return;
-  }
-  const active = height > PILLAR_BASE_HEIGHT, ready = c.category === "outline_ready";
-  const hollow = c.category === "fleeting_pseudo" || c.category === "empty_shell";
-  const isDormant = height === PILLAR_BASE_HEIGHT && !m.helped && !c.tutorCount && !selected && !hovered;
-  const shortGlass = active && !m.burned && m.shortTerm && !selected && !hovered && !bridgeHot;
-  const healthPal = !cv.healthMode ? null : c.category === "active_fsrs" || ready ? cv.healthGood || cv.blue : c.category === "overgrown_or_dupid" || c.category === "elliptical_stem" ? cv.healthWarn || cv.rock : c.category === "anki_legacy" ? cv.legacy : cv.healthBad || cv.rock;
-  const colors = m.burned ? cv.monument : selected || hovered || bridgeHot ? cv.hot : healthPal ? healthPal : shortGlass ? cv.glass || cv.blue : active ? cv.blue : ready ? cv.fresh : c.category === "anki_legacy" ? cv.legacy : cv.rock;
-  ctx.save();
-  if (muted) ctx.globalAlpha = 0.13;
-  else if (cv.alphaMode && isDormant) ctx.globalAlpha = 0.11;
-  else if (shortGlass) ctx.globalAlpha = 0.8;
-  if (c.topology?.isHub && inFilter) {
-    ctx.strokeStyle = cv.accent + "66";
-    ctx.lineWidth = 0.9;
-    for (const mult of [1.28, 1.46]) cv.path(cv.rect(x, y, size * mult, size * mult, 0.1), null, cv.accent + "55");
-  }
-  if (c === cv.activeWalk && inFilter) {
-    ctx.strokeStyle = cv.accent;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.45), Math.max(4, r * 0.78), 0, 0, 7);
-    ctx.stroke();
-  }
-  if (bridgeHot) {
-    ctx.strokeStyle = cv.hot[0];
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.52), Math.max(4, r * 0.82), 0, 0, 7);
-    ctx.stroke();
-  }
-  if (m.helped > 0) {
-    ctx.strokeStyle = cv.hot[0] + "99";
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.ellipse(bottom.x, bottom.y, Math.max(7, r * 1.48), Math.max(3.8, r * 0.8), 0, 0, 7);
-    ctx.stroke();
-  }
-  if (c.depth > 0) cv.path(cv.rect(x, y, size * 1.16, size * 1.16, 0.4), cv.root[2], cv.accent + "88");
-  if ((active || m.braced || m.burned) && !(cv.alphaMode && isDormant)) {
-    cv.path(cv.rect(x + size / 6, y + size / 8, size * 1.25, size * 1.18, 0), cv.shadow);
-  }
-  if (m.braced || c.category === "overgrown_or_dupid") drawPrism(cv, x, y, size * 1.24, size * 1.24, 0, 2.4, cv.rock, { roofStroke: cv.ink + "66" });
-  const roofStroke = selected || hovered || hollow || ready && r > 6 || m.stage >= 2 ? m.stage >= 3 ? cv.hot[0] : colors[2] : shortGlass ? cv.accent + "aa" : active && !m.burned && !cv.healthMode ? cv.hot[0] + "88" : null;
-  const tag = String(c.it?.typeTag || "").toLowerCase();
-  let roofQuad;
-  if (!hollow && tag === "#ct/contrast" && (active || r > 4.5)) {
-    const dirs = cv.sa >= 0 ? [-1, 1] : [1, -1];
-    for (const dir of dirs) {
-      roofQuad = drawPrism(cv, x + dir * size * 0.24, y, size * 0.42, size * 0.86, 0, h, colors, { braced: m.braced, roofStroke });
-    }
-    roofQuad = cv.rect(x, y, size, size, h);
-  } else if (!hollow && tag === "#ct/correction" && h > 8) {
-    const splitZ = h * 0.52;
-    drawPrism(cv, x, y, size, size, 0, splitZ, colors, { braced: m.braced, roofStroke: cv.ink + "55" });
-    roofQuad = drawPrism(cv, x, y, size * 0.78, size * 0.78, splitZ, h, colors, { braced: m.braced, roofStroke });
-  } else {
-    roofQuad = drawPrism(cv, x, y, size, size, 0, h, colors, {
-      braced: m.braced,
-      roofFill: hollow ? cv.slab : colors[0],
-      roofStroke
-    });
-  }
-  if (shortGlass && h > 9) {
-    for (let z = 8; z < h - 2; z += 8) cv.path(cv.rect(x, y, size, size, z), null, cv.accent + "44");
-  }
-  if (!hollow && tag === "#ct/check" && active) {
-    drawPrism(cv, x, y, size * 1.12, size * 1.12, h, h + 2, colors, { roofStroke: cv.hot[0] });
-    drawPrism(cv, x, y, size * 0.34, size * 0.34, h + 2, h + 4.4, cv.hot, { roofStroke: cv.accent });
-  }
-  if (m.burned || m.stage >= 3) {
-    const lift = !hollow && tag === "#ct/check" && active ? 4.4 : 0;
-    const cap = cv.rect(x, y, size * 0.62, size * 0.62, h + lift + (m.burned ? 2.6 : 1.6));
-    cv.path(cap, m.burned ? cv.monument[0] : cv.hot[0], cv.accent);
-  }
-  if (m.helped > 0) drawStarMark(ctx, top.x, top.y - 7, clamp(r * 0.45, 4.5, 6.5), cv.hot[0]);
-  const predObj = c === cv.activeWalk && inFilter && cv.predictions?.[cv.hint];
-  const pred = typeof predObj === "number" ? predObj : predObj?.h;
-  if (height - h > 0.5 && h === m.solid || pred) {
-    const z = pred || height, decay = !pred && m.recall < 0.85;
-    const wColor = pred ? cv.accent : decay ? cv.weatherWarn || cv.cliffStroke || cv.edge : m.recall >= 0.7 ? cv.hot[0] : cv.edge;
-    const roof = cv.rect(x, y, size, size, z);
-    ctx.save();
-    ctx.lineWidth = pred || decay ? 1.35 : 0.9;
-    ctx.setLineDash([2, 2]);
-    cv.path(roof, null, wColor);
-    roof.forEach((p, i) => cv.path([p, roofQuad[i]], null, wColor, false));
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-// src/ui/pool-map-overlays.js
-var RULER_DAY_TICKS = [0, 1, 7, 30, 180].map((d) => [d, d ? pillarHeight({ s: d, reps: 1 }) : 0]);
-var RULER_DEPTH_TICKS = [1, 3, 6].map((n) => [n, tutorFoundationDepth(n)]);
-function drawPulses(cv, time) {
-  if (!cv.pulses.length) return false;
-  const ctx = cv.ctx, keep = [];
-  for (const p of cv.pulses) {
-    const dur = p.kind === "milestone" || p.kind === "burn" || p.kind === "bridge" ? 1100 : 750;
-    const f = clamp((time - p.start) / dur, 0, 1);
-    if (f >= 1) continue;
-    keep.push(p);
-    const c = p.card;
-    if (!c) continue;
-    const bottom = cv.project(c.x, c.y, 0), top = cv.project(c.x, c.y, c.height);
-    ctx.save();
-    ctx.globalAlpha = 1 - f * 0.85;
-    if (p.kind === "milestone") {
-      ctx.strokeStyle = cv.accent;
-      ctx.lineWidth = 1.6;
-      for (const delay of [0, 0.25]) {
-        const g = clamp((f - delay) / (1 - delay), 0, 1);
-        if (g > 0) {
-          ctx.globalAlpha = (1 - g) * 0.9;
-          ctx.beginPath();
-          ctx.ellipse(bottom.x, bottom.y, 44 * g, 23 * g, 0, 0, 7);
-          ctx.stroke();
-        }
-      }
-      const grad = ctx.createLinearGradient(top.x, top.y, top.x, top.y - 46);
-      grad.addColorStop(0, cv.accent + "cc");
-      grad.addColorStop(1, cv.accent + "00");
-      ctx.globalAlpha = (1 - f) * 0.85;
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(top.x, top.y);
-      ctx.lineTo(top.x, top.y - 46 * (0.4 + 0.6 * f));
-      ctx.stroke();
-    } else if (p.kind === "rescue") {
-      ctx.strokeStyle = cv.hot[0];
-      ctx.lineWidth = 1.5;
-      for (const s of [1, 0.68]) {
-        ctx.beginPath();
-        ctx.ellipse(bottom.x, bottom.y, 38 * f * s, 20 * f * s, 0, 0, 7);
-        ctx.stroke();
-      }
-    } else if (p.kind === "burn") {
-      ctx.strokeStyle = cv.monument[0];
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.ellipse(bottom.x, bottom.y, 42 * f, 22 * f, 0, 0, 7);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(top.x, top.y, 12 * (0.5 + f * 0.8), 0, 7);
-      ctx.stroke();
-    } else if (p.kind === "star") {
-      drawStarMark(ctx, top.x, top.y - 10 - 20 * f, 6 * (1 - f * 0.3), cv.hot[0]);
-      ctx.strokeStyle = cv.hot[0];
-      ctx.lineWidth = 1.2;
-      for (let i = 0; i < 6; i++) {
-        const a = i * Math.PI / 3;
-        ctx.beginPath();
-        ctx.moveTo(top.x + Math.cos(a) * (6 + 10 * f), top.y - 10 + Math.sin(a) * (6 + 10 * f));
-        ctx.lineTo(top.x + Math.cos(a) * (12 + 18 * f), top.y - 10 + Math.sin(a) * (12 + 18 * f));
-        ctx.stroke();
-      }
-    } else if (p.kind === "checkin") {
-      ctx.strokeStyle = cv.edge;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.ellipse(bottom.x, bottom.y, 26 * f, 14 * f, 0, 0, 7);
-      ctx.stroke();
-    } else if (p.kind === "dig") {
-      const tip = cv.project(c.x, c.y, -(c.depth || 0)), top0 = cv.project(c.x, c.y, 0);
-      ctx.strokeStyle = cv.accent;
-      ctx.lineWidth = 1.5;
-      for (const s of [1, 0.62]) {
-        ctx.beginPath();
-        ctx.ellipse(tip.x, tip.y, 34 * f * s, 18 * f * s, 0, 0, 7);
-        ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.moveTo(top0.x, top0.y);
-      ctx.lineTo(tip.x, tip.y);
-      ctx.stroke();
-      if (p.label) {
-        ctx.globalAlpha = 1 - f * 0.75;
-        ctx.fillStyle = cv.accent;
-        ctx.font = "600 11px system-ui";
-        ctx.textAlign = "center";
-        ctx.fillText("↓ " + p.label, tip.x, tip.y + 14 + 10 * f);
-      }
-      ctx.restore();
-      continue;
-    } else if (p.kind === "bridge") {
-      ctx.strokeStyle = cv.hot[0];
-      ctx.lineWidth = 1.6;
-      for (const s of [1, 0.65]) {
-        ctx.beginPath();
-        ctx.ellipse(bottom.x, bottom.y, 40 * f * s, 21 * f * s, 0, 0, 7);
-        ctx.stroke();
-      }
-      const r = 5 + 9 * f;
-      ctx.beginPath();
-      ctx.moveTo(top.x, top.y - r);
-      ctx.lineTo(top.x + r, top.y);
-      ctx.lineTo(top.x, top.y + r);
-      ctx.lineTo(top.x - r, top.y);
-      ctx.closePath();
-      ctx.stroke();
-    } else if (p.kind === "solidify") {
-      ctx.strokeStyle = cv.hot[0];
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.ellipse(bottom.x, bottom.y, 38 * f, 20 * f, 0, 0, 7);
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = cv.accent;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.ellipse(bottom.x, bottom.y, 36 * f, 19 * f, 0, 0, 7);
-      ctx.stroke();
-    }
-    const label = p.label || (p.from != null && Math.round(c.height - p.from) !== 0 ? (c.height - p.from > 0 ? "+" : "") + Math.round(c.height - p.from) : "");
-    if (label) {
-      ctx.globalAlpha = 1 - f * 0.75;
-      ctx.fillStyle = p.kind === "checkin" ? cv.edge : p.kind === "burn" ? cv.monument[0] : cv.accent;
-      ctx.font = "600 11px system-ui";
-      ctx.textAlign = "left";
-      ctx.fillText(label, top.x + 8, top.y - 14 - 18 * f);
-    }
-    ctx.restore();
-  }
-  cv.pulses = keep;
-  return keep.length > 0;
-}
-function drawOverlays(cv, time) {
-  const ctx = cv.ctx;
-  ctx.save();
-  const inF = (c) => c && (!cv.filter || cv.filter.has(c)) && !cv.metricOf?.(c)?.hidden;
-  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null;
-  const selectedVis = inF(cv.selected) ? cv.selected : null;
-  const target = cv.hovered || selectedVis || activeVis;
-  cv.districtHits = [];
-  cv.courtHits = [];
-  const roof = (a) => cv.project(a.x, a.y, cv.metricOf ? cv.metricOf(a).height : a.height);
-  const arc = (a, b, color) => {
-    const p = roof(a), q = roof(b), lift = Math.min(95, Math.abs(p.x - q.x) / 3 + 18);
-    ctx.strokeStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.quadraticCurveTo((p.x + q.x) / 2, Math.min(p.y, q.y) - lift, q.x, q.y);
-    ctx.stroke();
-  };
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 4]);
-  if (target?.duplicate) {
-    const group2 = cv.map.duplicates.find((g) => g[0].id === target.id);
-    if (group2) {
-      for (const a of group2) if (a !== target) arc(target, a, cv.ink + "99");
-    }
-  }
-  if (cv.trail.length && activeVis && cv.trail.at(-1) !== activeVis) arc(cv.trail.at(-1), activeVis, cv.accent);
-  ctx.setLineDash([]);
-  if (cv.trail.length > 1) {
-    const trailRoofs = cv.trail.map(roof);
-    cv.path(cv.trail.map((a) => cv.project(a.x, a.y)), null, cv.edge, false);
-    ctx.save();
-    ctx.lineWidth = cv.playMode ? 1.1 + (cv.flowTier || 0) * 0.35 : 1;
-    if (cv.playMode && (cv.flowTier || 0) >= 2) {
-      ctx.shadowColor = cv.accent;
-      ctx.shadowBlur = 4 + cv.flowTier * 2;
-    }
-    cv.path(trailRoofs, null, cv.accent, false);
-    ctx.restore();
-    ctx.fillStyle = cv.accent;
-    for (const p of trailRoofs) {
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.5, 0, 7);
-      ctx.fill();
-    }
-  }
-  let anim = false;
-  if (cv.goalCelebrate) {
-    const rawF = (time - cv.goalCelebrate.start) / 1400;
-    if (rawF >= 1 || !cv.trail.length) cv.goalCelebrate = null;
-    else {
-      anim = true;
-      const f = clamp(rawF, 0, 1);
-      const idx = f * (cv.trail.length - 1), lo = Math.floor(idx), hi = Math.min(cv.trail.length - 1, lo + 1);
-      const p0 = roof(cv.trail[lo]), p1 = roof(cv.trail[hi]), t0 = idx - lo;
-      const sx = p0.x + (p1.x - p0.x) * t0, sy = p0.y + (p1.y - p0.y) * t0;
-      ctx.save();
-      ctx.strokeStyle = cv.hot[0];
-      ctx.fillStyle = cv.hot[0];
-      ctx.beginPath();
-      ctx.arc(sx, sy, 5, 0, 7);
-      ctx.fill();
-      ctx.globalAlpha = 0.6;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 12, 0, 7);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-  if (cv.ghostPreview?.bridgeTargets?.length) {
-    const gp = cv.ghostPreview;
-    const gRoof = cv.project(gp.x, gp.y, gp.height || 11);
-    ctx.save();
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1.25;
-    for (const a of gp.bridgeTargets) {
-      const q = roof(a), lift = Math.min(95, Math.abs(gRoof.x - q.x) / 3 + 18);
-      ctx.strokeStyle = cv.hot[0] + "99";
-      ctx.beginPath();
-      ctx.moveTo(gRoof.x, gRoof.y);
-      ctx.quadraticCurveTo((gRoof.x + q.x) / 2, Math.min(gRoof.y, q.y) - lift, q.x, q.y);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-  const bridgeLabels = [];
-  if (target?.links.length) {
-    const neighbors = collectBridgeNeighbors(target, cv.map, {
-      verifiedBridges: cv.verifiedBridges,
-      metricOf: cv.metricOf ? (a) => cv.metricOf(a) : null,
-      limit: 12
-    });
-    const targetRoof = roof(target), focus = cv.bridgeFocus;
-    for (let i = 0; i < neighbors.length; i++) {
-      const { card: a, sharedLinks, verified } = neighbors[i];
-      const isFocus = focus === a;
-      const q = roof(a), lift = Math.min(95, Math.abs(targetRoof.x - q.x) / 3 + 18);
-      const cx = (targetRoof.x + q.x) / 2, cy0 = Math.min(targetRoof.y, q.y) - lift;
-      const mx = (targetRoof.x + q.x) / 2, my = 0.25 * targetRoof.y + 0.5 * cy0 + 0.25 * q.y;
-      ctx.save();
-      if (focus && !isFocus) ctx.globalAlpha = 0.25;
-      if (isFocus || verified) {
-        ctx.setLineDash([]);
-        ctx.lineWidth = isFocus ? 2.4 : 1.7;
-        ctx.strokeStyle = cv.hot[0];
-        ctx.beginPath();
-        ctx.moveTo(targetRoof.x, targetRoof.y);
-        ctx.quadraticCurveTo(cx, cy0, q.x, q.y);
-        ctx.stroke();
-        ctx.fillStyle = cv.hot[0];
-        ctx.beginPath();
-        ctx.moveTo(mx, my - 3.5);
-        ctx.lineTo(mx + 3.5, my);
-        ctx.lineTo(mx, my + 3.5);
-        ctx.lineTo(mx - 3.5, my);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.strokeStyle = cv.accent + "77";
-        ctx.beginPath();
-        ctx.moveTo(targetRoof.x, targetRoof.y);
-        ctx.quadraticCurveTo(cx, cy0, q.x, q.y);
-        ctx.stroke();
-      }
-      ctx.fillStyle = isFocus || verified ? cv.hot[0] : cv.accent;
-      ctx.beginPath();
-      ctx.arc(q.x, q.y, isFocus ? 4 : 2.2, 0, 7);
-      ctx.fill();
-      ctx.restore();
-      if ((isFocus || i < 2 && cv.zoom >= 0.9 && !cv.drag) && sharedLinks[0]) {
-        bridgeLabels.push({ x: mx, y: my - 11, text: `[[${sharedLinks[0]}]]`, hot: isFocus || verified });
-      }
-    }
-  }
-  if (target?.depth > 0 && !cv.xray) {
-    const d = cv.foundationDepthAt ? cv.foundationDepthAt(target, time) : target.depth;
-    const top = cv.rect(target.x, target.y, target.size * 0.86, target.size * 0.86, 0);
-    const bot = cv.rect(target.x, target.y, target.size * 0.68, target.size * 0.68, -d);
-    ctx.save();
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([3, 2]);
-    cv.path(bot, cv.root[1] + "aa", cv.accent);
-    for (let i = 0; i < 4; i++) cv.path([top[i], bot[i]], null, cv.accent, false);
-    cv.path(top, null, cv.accent);
-    ctx.restore();
-  }
-  if (drawPulses(cv, time)) anim = true;
-  ctx.font = "500 11px system-ui";
-  ctx.textAlign = "center";
-  const labels = [];
-  const label = (p, text, primary, stroke = null) => {
-    const w = (cv.measureLabel ? cv.measureLabel(text) : ctx.measureText(text).width) + 16;
-    const x = clamp(p.x, w / 2 + 3, cv.width - w / 2 - 3);
-    const y = clamp(p.y, 13, cv.height - 13);
-    if (p.x < 0 || p.x > cv.width || p.y > cv.height || p.y < 0) return null;
-    if (labels.some((l) => Math.abs(l.y - y) < 23 && Math.abs(l.x - x) < (l.w + w) / 2 + 5)) return null;
-    labels.push({ x, y, w });
-    ctx.fillStyle = primary ? cv.accent : cv.paper + "ed";
-    ctx.beginPath();
-    ctx.roundRect(x - w / 2, y - 10, w, 20, 4);
-    ctx.fill();
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-    ctx.fillStyle = primary ? cv.paper : cv.ink;
-    ctx.fillText(text, x, y + 4);
-    return { x: x - w / 2, y: y - 10, w, h: 20 };
-  };
-  const short = (s) => s.length > 16 ? s.slice(0, 15) + "…" : s;
-  const labelCard = (c) => {
-    const p = roof(c), x = p.x + (p.x < cv.width / 2 ? 48 : -48), y = p.y < 72 ? p.y + 49 : p.y - 49;
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.bezierCurveTo(p.x, (p.y + y) / 2, x, (p.y + y) / 2, x, y);
-    ctx.strokeStyle = cv.accent;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4, 0, 7);
-    ctx.fillStyle = cv.accent;
-    ctx.fill();
-    const tag = c.draft ? ` · ${t("mapDraftCat")}` : (c.stage >= 1 && c.height > PILLAR_BASE_HEIGHT ? ` · ${stageLabel(c.stage)}` : "") + (c.tutorCount > 0 ? ` · ${t("mapAssetsTutored", { n: c.tutorCount })}` : "");
-    label({ x, y }, short(c.court) + tag, true);
-  };
-  if (cv.hovered && cv.hoverCardActive) {
-    const p = roof(cv.hovered);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4, 0, 7);
-    ctx.fillStyle = cv.accent;
-    ctx.fill();
-    const pin = selectedVis || activeVis;
-    if (pin && pin !== cv.hovered) labelCard(pin);
-  } else if (target) labelCard(target);
-  const labelDists = [...cv.map.districts].sort((a, b) => Number(b === cv.focusedDistrict || b === cv.hoveredDistrict) - Number(a === cv.focusedDistrict || a === cv.hoveredDistrict) || Number((b.active || 0) > 0) - Number((a.active || 0) > 0) || b.count - a.count);
-  for (const d of labelDists) {
-    const distHidden = cv.filteredDistricts ? !cv.filteredDistricts.has(d) : cv.filter && !d.cards.some((a) => cv.filter.has(a));
-    if (distHidden) continue;
-    const small = d.w * d.h * cv.scale ** 2 < 2900;
-    if (small && !(d.active > 0) && d !== cv.focusedDistrict && d !== cv.hoveredDistrict) continue;
-    const lm = d.landmark && (!cv.filter || cv.filter.has(d.landmark)) && !cv.metricOf?.(d.landmark)?.hidden ? d.landmark : null;
-    if (lm) {
-      const lmBase = cv.project(lm.x, lm.y, lm.height), lmTip = cv.project(lm.x, lm.y, lm.height + 15);
-      ctx.save();
-      ctx.strokeStyle = cv.accent;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(lmBase.x, lmBase.y);
-      ctx.lineTo(lmTip.x, lmTip.y);
-      ctx.stroke();
-      ctx.fillStyle = cv.hot[0];
-      ctx.beginPath();
-      ctx.moveTo(lmTip.x, lmTip.y - 4);
-      ctx.lineTo(lmTip.x + 3.2, lmTip.y);
-      ctx.lineTo(lmTip.x, lmTip.y + 4);
-      ctx.lineTo(lmTip.x - 3.2, lmTip.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
-    const pinBase = cv.project(cx, cy, 0), pinTip = cv.project(cx, cy, 14);
-    const formal = d.count - (d.drafts || 0);
-    const zoneMark = cv.boundaryMode ? d.boundaryZone === "novice_cliff" ? " ⚑⚠" : d.boundaryZone === "cliff" ? " ⚠" : d.boundaryZone === "watchtower" ? ` 🗼×${d.watchtowers || 0}` : d.boundaryZone === "sovereign" ? d.sovereignPolicy === "redline" ? " 🛡⚑" : " 🛡" : "" : "";
-    const stat = (d.active ? `${d.active}/${formal}` : String(formal)) + (d.helpedHits ? ` ★${d.helpedHits}` : "") + (d.drafts ? ` +${d.drafts}` : "") + zoneMark;
-    const hotDist = d === cv.hoveredDistrict || d === cv.focusedDistrict;
-    const box = small ? null : label({ x: pinTip.x, y: pinTip.y - 12 }, "◇ " + short(d.name) + "  " + stat, hotDist && d === cv.focusedDistrict, hotDist ? cv.accent : null);
-    if (box) {
-      ctx.save();
-      ctx.strokeStyle = hotDist ? cv.accent : cv.edge;
-      ctx.lineWidth = hotDist ? 1.3 : 0.9;
-      ctx.beginPath();
-      ctx.moveTo(pinBase.x, pinBase.y);
-      ctx.lineTo(pinTip.x, pinTip.y);
-      ctx.stroke();
-      ctx.restore();
-      cv.districtHits.push({ d, ...box });
-    } else if (d.active > 0 && pinTip.x >= 0 && pinTip.x <= cv.width && pinTip.y >= 0 && pinTip.y <= cv.height) {
-      ctx.save();
-      ctx.fillStyle = cv.hot[0];
-      ctx.strokeStyle = cv.accent;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(pinTip.x, pinTip.y, 3.5, 0, 7);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-    if (!small && cv.zoom > 1.55 && !cv.drag) for (const r of d.courts) {
-      if (r.w * r.h * cv.scale ** 2 > 11e3 && r.name !== d.name) {
-        const hotCourt = r === cv.hoveredCourt || r === cv.focusedCourt;
-        const cbox = label(cv.project(r.x + r.w / 2, r.y + r.h / 2, 7), short(r.name), r === cv.focusedCourt, hotCourt ? cv.accent : null);
-        if (cbox) cv.courtHits.push({ d, r, ...cbox });
-      }
-    }
-  }
-  for (const bl of bridgeLabels) label({ x: bl.x, y: bl.y }, short(bl.text), false, bl.hot ? cv.hot[0] : cv.accent + "88");
-  if (cv.hoveredEmpty) {
-    const pref = cv.hoveredEmpty.lit ? "🔦 " : "□ ";
-    label({ x: cv.hoveredEmpty.x, y: cv.hoveredEmpty.y - 18 }, pref + short(cv.hoveredEmpty.name) + " · " + t(cv.hoveredEmpty.lit ? "mapSpotlightActive" : "mapEmptySlot"), false, cv.accent);
-  }
-  for (const e of cv.emptyHits || []) {
-    if (e.lit && e !== cv.hoveredEmpty) label({ x: e.x, y: e.y - 16 }, "🔦 " + short(e.name), false, cv.accent);
-  }
-  const pv = cv.project(cv.pivot.x, cv.pivot.y);
-  ctx.strokeStyle = cv.accent;
-  ctx.beginPath();
-  ctx.ellipse(pv.x, pv.y, 10, 6, 0, 0, 7);
-  ctx.stroke();
-  if (cv.drag) {
-    cv.path([pv, { x: pv.x, y: pv.y - 75 }], null, cv.accent, false);
-    label({ x: pv.x, y: pv.y - 81 }, Math.round(cv.angle * 180 / Math.PI) + "°", true);
-  }
-  ctx.restore();
-  return anim;
-}
-function drawRuler(cv) {
-  const ctx = cv.ctx;
-  cv.rail = [];
-  cv.rulerHits = [];
-  if (cv.height < 220 || cv.width < 400) return;
-  ctx.save();
-  const inF = (c) => c && (!cv.filter || cv.filter.has(c)) && !cv.metricOf?.(c)?.hidden;
-  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null, selectedVis = inF(cv.selected) ? cv.selected : null;
-  const showPred = Boolean(cv.predictions && activeVis);
-  const hasDepth = cv.xray || (cv.map.tutoredCount != null ? cv.map.tutoredCount > 0 : cv.map.cards.some((c) => c.depth > 0));
-  const y = hasDepth ? Math.min(cv.height * 0.56, cv.height - 96) : cv.height / 2 + 78;
-  const k = 2.55, maxDown = hasDepth ? Math.min(88, Math.max(40, cv.height - y - 16)) : 0;
-  ctx.font = "10px system-ui";
-  ctx.textAlign = "right";
-  ctx.fillStyle = cv.paper + "cc";
-  ctx.beginPath();
-  ctx.roundRect(4, y - 196, showPred ? 132 : 50, 211 + maxDown, 6);
-  ctx.fill();
-  cv.path([{ x: 46, y: y + maxDown }, { x: 46, y: y - 181 }], null, cv.edge, false);
-  for (const [days, h0] of RULER_DAY_TICKS) {
-    const v = y - h0 * k;
-    const hotR = cv.hoveredRuler === days || cv.activeRulerDays === days;
-    cv.rulerHits.push({ days, x: 4, y: v - 9, w: 46, h: 18 });
-    if (hotR) {
-      ctx.fillStyle = cv.accent;
-      ctx.beginPath();
-      ctx.roundRect(6, v - 8, 30, 15, 4);
-      ctx.fill();
-    }
-    cv.path([{ x: hotR ? 36 : 38, y: v }, { x: hotR ? 52 : 49, y: v }], null, hotR ? cv.accent : cv.ink, false);
-    ctx.fillStyle = hotR ? cv.paper : cv.ink;
-    ctx.fillText(days + "d", 34, v + 3);
-  }
-  const active = cv.hovered || selectedVis || activeVis;
-  const activeM = active && cv.metricOf ? cv.metricOf(active) : active;
-  if (active && !active.draft && activeM.height > PILLAR_BASE_HEIGHT) {
-    const av = y - activeM.height * k;
-    ctx.fillStyle = cv.accent;
-    ctx.beginPath();
-    ctx.arc(46, av, 3.2, 0, 7);
-    ctx.fill();
-    if (!showPred && activeM.record?.s) {
-      const ds = activeM.record.s < 1 ? "<1d" : Math.round(activeM.record.s) + "d";
-      ctx.save();
-      ctx.textAlign = "left";
-      ctx.fillStyle = cv.accent;
-      ctx.fillText(ds, 53, av + 3);
-      ctx.restore();
-    }
-  }
-  if (hasDepth && maxDown > 24) {
-    const kDown = maxDown / 46;
-    for (const [n, d0] of RULER_DEPTH_TICKS) {
-      const v = y + d0 * kDown;
-      cv.path([{ x: 38, y: v }, { x: 49, y: v }], null, cv.accent, false);
-      ctx.fillStyle = cv.accent;
-      ctx.fillText("↓" + n, 34, v + 3);
-    }
-    if (active?.depth > 0) {
-      const v = y + active.depth * kDown;
-      ctx.fillStyle = cv.accent;
-      ctx.beginPath();
-      ctx.arc(46, v, 3.5, 0, 7);
-      ctx.fill();
-    }
-  }
-  if (!showPred) {
-    ctx.restore();
-    return;
-  }
-  ctx.textAlign = "center";
-  let last = y + 13;
-  if (cv._predRef !== cv.predictions) {
-    const norm = ([ease, val]) => [ease, typeof val === "number" ? { h: val, ivl: 0, label: String(ease) } : val];
-    cv._predRef = cv.predictions;
-    cv._predEntries = Object.entries(cv.predictions).map(norm).sort((a, b) => a[1].h - b[1].h);
-  }
-  const entries = cv._predEntries;
-  for (const [ease, pred] of entries) {
-    const v = y - pred.h * k;
-    last = Math.min(last - 22, Math.max(v, y - 182 + (entries.length - cv.rail.length - 1) * 22));
-    const px = 56, pw = 74, ph = 18;
-    cv.path([{ x: 46, y: v }, { x: px, y: last }], null, cv.accent, false);
-    cv.rail.push({ x: px, y: last - ph / 2, w: pw, h: ph, ease: +ease });
-    ctx.fillStyle = cv.hint === +ease ? cv.accent : cv.ink;
-    ctx.beginPath();
-    ctx.roundRect(px, last - ph / 2, pw, ph, 5);
-    ctx.fill();
-    const dayStr = pred.ivl > 0 ? ` · ${pred.ivl < 1 ? "<1d" : Math.round(pred.ivl) + "d"}` : "";
-    ctx.fillStyle = cv.paper;
-    ctx.fillText(`${ease} ${pred.label}${dayStr}`, px + pw / 2, last + 3.5);
-  }
-  ctx.restore();
-}
-
-// src/ui/pool-map-canvas.js
-var tilt = 33 * Math.PI / 180;
-var sin = Math.sin(tilt);
-var cos = Math.cos(tilt);
-var distance = 1120;
-var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-var CENTER_X = 0.51;
-var CENTER_Y = 0.435;
-var PoolMapCanvas = class {
-  constructor(host, onPick, onHover, onDistrict) {
-    this.el = host.createEl("canvas", { attr: { "aria-label": t("mapHelp"), tabindex: "0" } });
-    this.ctx = this.el.getContext("2d", { alpha: false });
-    this.win = host.ownerDocument.defaultView;
-    this.onPick = onPick;
-    this.onHover = onHover;
-    this.onDistrict = onDistrict;
-    this.pointers = /* @__PURE__ */ new Map();
-    this.hits = [];
-    this.districtHits = [];
-    this.courtHits = [];
-    this.emptyHits = [];
-    this.rail = [];
-    this.rulerHits = [];
-    this.trail = [];
-    this.pulses = [];
-    this._textW = /* @__PURE__ */ new Map();
-    this._cursor = "";
-    this._palDirty = true;
-    this._disposed = false;
-    this.uiTheme = "default";
-    this.playMode = true;
-    this.flowTier = 0;
-    this.xray = false;
-    this.alphaMode = false;
-    this.follow = false;
-    this.timeState = null;
-    this.ghostPreview = null;
-    this.shallowHighlight = false;
-    this.verifiedBridges = null;
-    this.spotlights = /* @__PURE__ */ new Set();
-    this.boundaryMode = false;
-    this.healthMode = false;
-    this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
-    this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = null;
-    this._legendXray = this._legendShallow = this.hoverCardActive = false;
-    this._camSig = "";
-    this._spaceHeld = false;
-    this._suppressCtx = false;
-    this.panDrag = false;
-    this._panBtn = 0;
-    this.reset();
-    this.bind();
-    this.resize = new this.win.ResizeObserver(() => this.invalidate());
-    this.resize.observe(host);
-  }
-  dispose() {
-    this._disposed = true;
-    this.resize?.disconnect();
-    this.win?.cancelAnimationFrame(this.frame);
-    this.frame = null;
-    if (this.win?.removeEventListener) {
-      this.win.removeEventListener("keydown", this._onKeyDown);
-      this.win.removeEventListener("keyup", this._onKeyUp);
-      this.win.removeEventListener("blur", this._onBlur);
-    }
-    if (this.el) {
-      this.el.removeEventListener?.("wheel", this._onWheel);
-      this.el.removeEventListener?.("contextmenu", this._onCtx);
-      this.el.onpointerdown = this.el.onpointermove = this.el.onpointerleave = null;
-      this.el.onpointerup = this.el.onpointercancel = this.el.onlostpointercapture = this.el.ondblclick = null;
-      this.el.width = 0;
-      this.el.height = 0;
-      this.el.remove();
-    }
-    this.pointers?.clear();
-    this._textW?.clear();
-    this.hits = [];
-    this.districtHits = [];
-    this.courtHits = [];
-    this.emptyHits = [];
-    this.rail = [];
-    this.rulerHits = [];
-    this.trail = [];
-    this.pulses = [];
-    this.map = this.sorted = this.order = this.filter = this.filteredDistricts = this.timeState = this.ghostPreview = null;
-    this.selected = this.hovered = this.activeWalk = this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
-    this.predictions = this.verifiedBridges = this.spotlights = this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = null;
-    this.onPick = this.onHover = this.onDistrict = this.onCourt = this.onCameraChange = this.onFollowChange = this.onEmptyClick = this.onRulerHover = this.onRulerClick = this.onContextMenu = this._onWheel = null;
-  }
-  setTheme(theme) {
-    const next = normalizeTheme(theme);
-    if (this.uiTheme !== next) {
-      this.uiTheme = next;
-      this.refreshTheme();
-    }
-  }
-  refreshTheme() {
-    this._palDirty = true;
-    this._textW?.clear();
-    this.invalidate();
-  }
-  measureLabel(text) {
-    if (!this._textW) return this.ctx.measureText(text).width;
-    let w = this._textW.get(text);
-    if (w == null) {
-      if (this._textW.size >= 512) this._textW.clear();
-      w = this.ctx.measureText(text).width;
-      this._textW.set(text, w);
-    }
-    return w;
-  }
-  reset(animate = false) {
-    this.focusedDistrict = this.focusedCourt = null;
-    if (animate && !reducedMotion() && this.width && this.height && this.win?.performance) {
-      const delta = Math.atan2(Math.sin(-0.48 - this.angle), Math.cos(-0.48 - this.angle));
-      this.pivot = { x: 0, y: 0 };
-      this.cameraAnim = {
-        start: this.win.performance.now(),
-        dur: 340,
-        fullReset: true,
-        from: { zoom: this.zoom, panX: this.panX, panY: this.panY, tx: this.tx, ty: this.ty, angle: this.angle },
-        to: { zoom: 1, panX: 0, panY: 0, tx: 0, ty: 0, angle: this.angle + delta }
-      };
-      this.invalidate();
-      return;
-    }
-    this.cameraAnim = null;
-    this.angle = -0.48;
-    this.zoom = 1;
-    this.tx = this.ty = this.panX = this.panY = 0;
-    this.pivot = { x: 0, y: 0 };
-    this.invalidate();
-  }
-  animateAngle(targetAngle) {
-    const delta = Math.atan2(Math.sin(targetAngle - this.angle), Math.cos(targetAngle - this.angle));
-    if (Math.abs(delta) < 1e-4) return;
-    if (reducedMotion() || !this.win?.performance) {
-      this.rotate(delta);
-      return;
-    }
-    this.cameraAnim = {
-      start: this.win.performance.now(),
-      dur: 280,
-      pivotRotate: { x: this.pivot.x, y: this.pivot.y, a0: this.angle, tx0: this.tx, ty0: this.ty, delta }
-    };
-    this.invalidate();
-  }
-  saveCamera() {
-    return { angle: this.angle, zoom: this.zoom, tx: this.tx, ty: this.ty, panX: this.panX, panY: this.panY, pivot: { x: this.pivot.x, y: this.pivot.y } };
-  }
-  restoreCamera(cam) {
-    if (!cam) return;
-    this.cameraAnim = null;
-    Object.assign(this, { angle: cam.angle ?? -0.48, zoom: cam.zoom ?? 1, tx: cam.tx ?? 0, ty: cam.ty ?? 0, panX: cam.panX ?? 0, panY: cam.panY ?? 0, pivot: cam.pivot ? { x: cam.pivot.x, y: cam.pivot.y } : { x: 0, y: 0 } });
-    this.invalidate();
-  }
-  invalidate() {
-    if (!this._disposed && !this.frame) this.frame = this.win.requestAnimationFrame((time) => {
-      this.frame = null;
-      if (!this._disposed && this.map) this.draw(time);
-    });
-  }
-  addPulse(pulse) {
-    this.pulses.push({ ...pulse, start: pulse.start ?? this.win.performance.now() });
-    this.invalidate();
-  }
-  // Rotate in camera space around a ground point. Moving the pivot alone never moves the scene.
-  rotate(by) {
-    const { x, y } = this.pivot, a = this.angle, b = a + by;
-    this.tx += x * (Math.cos(a) - Math.cos(b)) - y * (Math.sin(a) - Math.sin(b));
-    this.ty += x * (Math.sin(a) - Math.sin(b)) + y * (Math.cos(a) - Math.cos(b));
-    this.angle = b;
-    this.invalidate();
-  }
-  updateCenter() {
-    this.cx = this.width * CENTER_X + this.panX;
-    this.cy = this.height * CENTER_Y + this.panY;
-  }
-  baseScale(w = this.width, h = this.height) {
-    return Math.min((w - Math.min(90, w * 0.1)) / (this.map.w * 1.29), h / (this.map.w * 0.83 + 60));
-  }
-  magnify(factor, x = this.width / 2, y = this.height / 2, { clearFocus = true } = {}) {
-    if (!this.width || !this.height) return;
-    this.cameraAnim = null;
-    if (clearFocus) this.focusedDistrict = this.focusedCourt = null;
-    this.updateCenter();
-    const z = clamp(this.zoom * factor, 0.45, 9);
-    this.panX += (x - this.cx) * (1 - z / this.zoom);
-    this.panY += (y - this.cy) * (1 - z / this.zoom);
-    this.zoom = z;
-    this.invalidate();
-  }
-  focus(c, movePivot = true) {
-    if (!c || !this.scale) return;
-    this.updateCenter();
-    const p = this.project(c.x, c.y, c.height);
-    if (!movePivot && p.x >= 28 && p.x <= this.width - 28 && p.y >= 28 && p.y <= this.height - 28) return;
-    this.animateTo(c.x, c.y, (c.height || 0) * 0.35, this.zoom, { movePivot });
-  }
-  animateTo(wx, wy, wz, targetZoom, { movePivot = true } = {}) {
-    if (movePivot) this.pivot = { x: wx, y: wy };
-    const width = this.el?.clientWidth || this.width, height = this.el?.clientHeight || this.height;
-    if (!width || !height) {
-      this.zoom = targetZoom;
-      this.invalidate();
-      return;
-    }
-    this.width = width;
-    this.height = height;
-    const targetScale = this.baseScale(width, height) * targetZoom;
-    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
-    const u = ca * wx - sa * wy + this.tx, v = sa * wx + ca * wy + this.ty;
-    const k = targetScale * distance / Math.max(120, distance - v * cos - wz * sin);
-    const targetPanX = width / 2 - width * CENTER_X - u * k;
-    const targetPanY = height / 2 - height * CENTER_Y - (v * sin - wz * cos) * k;
-    if (reducedMotion()) {
-      this.cameraAnim = null;
-      this.zoom = targetZoom;
-      this.panX = targetPanX;
-      this.panY = targetPanY;
-      this.invalidate();
-      return;
-    }
-    this.cameraAnim = {
-      start: this.win.performance.now(),
-      dur: 320,
-      from: { zoom: this.zoom, panX: this.panX, panY: this.panY },
-      to: { zoom: targetZoom, panX: targetPanX, panY: targetPanY }
-    };
-    this.invalidate();
-  }
-  focusDistrict(d, allowToggle = true) {
-    if (!d || !this.map) return;
-    const toggleBack = allowToggle && this.focusedDistrict === d && !this.focusedCourt;
-    this.focusedDistrict = toggleBack ? null : d;
-    this.focusedCourt = null;
-    const wx = toggleBack ? 0 : d.x + d.w / 2, wy = toggleBack ? 0 : d.y + d.h / 2;
-    const span = Math.max(d.w, d.h * 1.45);
-    const targetZoom = toggleBack ? 1 : clamp(this.map.w / Math.max(48, span) * 0.76, 1.35, 6.5);
-    this.animateTo(wx, wy, 0, targetZoom);
-  }
-  focusCourt(d, r, allowToggle = true) {
-    if (!r || !this.map) return;
-    if (allowToggle && this.focusedCourt === r) {
-      this.focusDistrict(d, false);
-      return;
-    }
-    this.focusedDistrict = d || null;
-    this.focusedCourt = r;
-    const span = Math.max(r.w, r.h * 1.45);
-    const targetZoom = clamp(this.map.w / Math.max(32, span) * 0.68, 2.2, 7.5);
-    this.animateTo(r.x + r.w / 2, r.y + r.h / 2, 0, targetZoom);
-  }
-  focusBounds(items) {
-    if (!items?.length || !this.map) {
-      this.reset(true);
-      return;
-    }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const it of items) {
-      if (it.w != null) {
-        x0 = Math.min(x0, it.x);
-        y0 = Math.min(y0, it.y);
-        x1 = Math.max(x1, it.x + it.w);
-        y1 = Math.max(y1, it.y + it.h);
-      } else {
-        const s = (it.size || 12) * 1.5;
-        x0 = Math.min(x0, it.x - s);
-        y0 = Math.min(y0, it.y - s);
-        x1 = Math.max(x1, it.x + s);
-        y1 = Math.max(y1, it.y + s);
-      }
-    }
-    this.focusedDistrict = this.focusedCourt = null;
-    const span = Math.max(x1 - x0, (y1 - y0) * 1.45);
-    const targetZoom = clamp(this.map.w / Math.max(48, span) * 0.78, 1.15, 6.5);
-    this.animateTo((x0 + x1) / 2, (y0 + y1) / 2, 0, targetZoom);
-  }
-  focusCardClose(c) {
-    if (!c || !this.map) return;
-    const targetZoom = clamp(this.zoom >= 2.8 ? this.zoom : 3.4, 2.6, 6.5);
-    this.animateTo(c.x, c.y, (c.height || 0) * 0.35, targetZoom);
-  }
-  project(x, y, z = 0) {
-    const u = this.ca * x - this.sa * y + this.tx, v = this.sa * x + this.ca * y + this.ty;
-    const k = this.scale * distance / Math.max(120, distance - v * cos - z * sin);
-    return { x: this.cx + u * k, y: this.cy + (v * sin - z * cos) * k, k };
-  }
-  ground(x, y) {
-    const h = (y - this.cy) / this.scale;
-    const v = h * distance / Math.max(40, distance * sin + h * cos);
-    const u = (x - this.cx) * (distance - v * cos) / distance / this.scale - this.tx;
-    const { w, h: height } = this.map;
-    return {
-      x: clamp(this.ca * u + this.sa * (v - this.ty), -w / 2, w / 2),
-      y: clamp(this.ca * (v - this.ty) - this.sa * u, -height / 2, height / 2)
-    };
-  }
-  pick(x, y) {
-    let nearest, best = 7;
-    for (let i = this.hits.length - 1; i >= 0; i--) {
-      const { c, top, bottom, r } = this.hits[i];
-      const margin = r + best;
-      if (x < top.x - margin && x < bottom.x - margin) continue;
-      if (x > top.x + margin && x > bottom.x + margin) continue;
-      if (y < top.y - margin || y > bottom.y + margin) continue;
-      const s = clamp((y - top.y) / (bottom.y - top.y || 1), 0, 1);
-      const d = Math.hypot(x - top.x - s * (bottom.x - top.x), (y - top.y - s * (bottom.y - top.y)) / sin);
-      if (d <= r) return c;
-      if (d < best) {
-        nearest = c;
-        best = d;
-      }
-    }
-    return nearest;
-  }
-  bind() {
-    const el = this.el, pts = this.pointers;
-    const point = (e) => {
-      const r = el.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
-    };
-    const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const railAt = (p) => this.rail.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
-    const rulerAt = (p) => (this.rulerHits || []).find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
-    const distAt = (p) => this.districtHits.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
-    const courtAt = (p) => (this.courtHits || []).find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
-    const emptyAt = (p) => this.emptyHits.find((b) => Math.hypot(p.x - b.x, p.y - b.y) <= b.r);
-    this._onWheel = (e) => {
-      e.preventDefault();
-      if (this.follow) {
-        this.follow = false;
-        this.onFollowChange?.(false);
-      }
-      const p = point(e);
-      this.magnify(Math.exp(-e.deltaY * (e.ctrlKey ? 8e-3 : 2e-3)), p.x, p.y);
-    };
-    this._onCtx = (e) => {
-      if (this._suppressCtx || this.panDrag && this._panBtn === 2) {
-        e.preventDefault();
-        this._suppressCtx = false;
-        return;
-      }
-      if (this.onContextMenu && this.scale) {
-        const p = point(e), dist = distAt(p), court = dist ? null : courtAt(p), card = dist || court ? null : this.pick(p.x, p.y);
-        this.onContextMenu(e, { dist: dist?.d || null, court: court?.r || null, courtDist: court?.d || null, card: card || null, ground: this.ground(p.x, p.y) });
-      }
-    };
-    this._onKeyDown = (e) => {
-      if (e.code !== "Space" || e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
-      this._spaceHeld = true;
-      if (!this.drag && this._cursor !== "grab") {
-        this._cursor = "grab";
-        el.style.cursor = "grab";
-      }
-    };
-    this._onKeyUp = (e) => {
-      if (e.code === "Space") {
-        this._spaceHeld = false;
-        if (!this.drag) {
-          this._cursor = "";
-          el.style.cursor = "grab";
-        }
-      }
-    };
-    this._onBlur = () => {
-      this._spaceHeld = false;
-      this.panDrag = false;
-    };
-    this.win?.addEventListener?.("keydown", this._onKeyDown);
-    this.win?.addEventListener?.("keyup", this._onKeyUp);
-    this.win?.addEventListener?.("blur", this._onBlur);
-    el.addEventListener("wheel", this._onWheel, { passive: false });
-    el.addEventListener("contextmenu", this._onCtx);
-    el.onpointerdown = (e) => {
-      if (!this.scale || ![0, 1, 2].includes(e.button)) return;
-      try {
-        el.setPointerCapture(e.pointerId);
-      } catch {
-      }
-      const p = point(e);
-      pts.set(e.pointerId, p);
-      this.origin = p;
-      this.drag = pts.size > 1;
-      this.panDrag = e.button === 1 || e.button === 2 || e.shiftKey || this._spaceHeld;
-      this._panBtn = e.button;
-      this.moveAxis = !this.panDrag && span(p, this.project(this.pivot.x, this.pivot.y)) < 10;
-    };
-    el.onpointermove = (e) => {
-      const p = point(e), last = pts.get(e.pointerId);
-      if (!last) {
-        if (e.pointerType === "touch" || pts.size) return;
-        const rail = railAt(p), ruler = rail ? null : rulerAt(p), dist = rail || ruler ? null : distAt(p);
-        const court = rail || ruler || dist ? null : courtAt(p);
-        const emptySlot = rail || ruler || dist || court ? null : emptyAt(p);
-        const c = rail || ruler || dist || court || emptySlot ? null : this.pick(p.x, p.y);
-        const nextCursor = this._spaceHeld ? "grab" : rail || ruler || dist || court || emptySlot || c ? "pointer" : "grab";
-        if (this._cursor !== nextCursor) {
-          this._cursor = nextCursor;
-          el.style.cursor = nextCursor;
-        }
-        const nextHint = rail?.ease ?? null, nextRuler = ruler?.days ?? null, nextDist = dist?.d ?? null, nextCourt = court?.r ?? null, nextEmpty = emptySlot ?? null, nextHover = c ?? null;
-        let dirty = false, hoverEvt = false;
-        if ((this.hint ?? null) !== nextHint) {
-          this.hint = nextHint;
-          dirty = true;
-        }
-        if ((this.hoveredRuler ?? null) !== nextRuler) {
-          this.hoveredRuler = nextRuler;
-          this.onRulerHover?.(nextRuler);
-          dirty = true;
-        }
-        if ((this.hoveredDistrict ?? null) !== nextDist) {
-          this.hoveredDistrict = nextDist;
-          dirty = hoverEvt = true;
-        }
-        if ((this.hoveredCourt ?? null) !== nextCourt) {
-          this.hoveredCourt = nextCourt;
-          dirty = hoverEvt = true;
-        }
-        if ((this.hoveredEmpty ?? null) !== nextEmpty) {
-          this.hoveredEmpty = nextEmpty;
-          dirty = true;
-        }
-        if ((this.hovered ?? null) !== nextHover) {
-          this.hovered = nextHover;
-          dirty = hoverEvt = true;
-        }
-        if (hoverEvt) this.onHover?.(this.hovered);
-        if (dirty) this.invalidate();
-        return;
-      }
-      if (!this.drag && span(this.origin, p) < 4) return;
-      this.drag = true;
-      this.cameraAnim = null;
-      if (this.follow) {
-        this.follow = false;
-        this.onFollowChange?.(false);
-      }
-      pts.set(e.pointerId, p);
-      if (pts.size === 2) {
-        const other = [...pts.values()].find((x) => x !== p);
-        const midX = (p.x + other.x) / 2, midY = (p.y + other.y) / 2;
-        this.focusedDistrict = this.focusedCourt = null;
-        this.panX += midX - (last.x + other.x) / 2;
-        this.panY += midY - (last.y + other.y) / 2;
-        this.magnify(span(other, p) / Math.max(1, span(other, last)), midX, midY);
-      } else if (this.moveAxis) this.pivot = this.ground(p.x, p.y);
-      else if (e.shiftKey || this.panDrag || this._spaceHeld) {
-        this.focusedDistrict = this.focusedCourt = null;
-        this.panX += p.x - last.x;
-        this.panY += p.y - last.y;
-        if (this._panBtn === 2) this._suppressCtx = true;
-        if (this._cursor !== "grabbing") {
-          this._cursor = "grabbing";
-          el.style.cursor = "grabbing";
-        }
-      } else this.rotate((p.x - last.x) * 9e-3);
-      this.invalidate();
-    };
-    el.onpointerleave = () => {
-      const hadHover = !!(this.hovered || this.hint || this.hoveredRuler != null || this.hoveredDistrict || this.hoveredCourt || this.hoveredEmpty);
-      const emitHover = !!(this.hovered || this.hoveredDistrict || this.hoveredCourt);
-      const emitRuler = this.hoveredRuler != null;
-      this.hovered = this.hint = this.hoveredRuler = this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = null;
-      if (emitRuler) this.onRulerHover?.(null);
-      if (emitHover) this.onHover?.(null);
-      if (hadHover) this.invalidate();
-    };
-    el.onpointerup = (e) => {
-      if (!pts.delete(e.pointerId)) return;
-      const p = point(e);
-      if (!this.drag && e.button === 0) {
-        const rail = railAt(p), ruler = rail ? null : rulerAt(p), dist = rail || ruler ? null : distAt(p);
-        const court = rail || ruler || dist ? null : courtAt(p);
-        const emptySlot = rail || ruler || dist || court ? null : emptyAt(p);
-        const c = rail || ruler || dist || court || emptySlot ? null : this.pick(p.x, p.y);
-        if (e.altKey) this.pivot = c ? { x: c.x, y: c.y } : this.ground(p.x, p.y);
-        else if (rail) this.hint = this.hint === rail.ease ? null : rail.ease;
-        else if (ruler) this.onRulerClick?.(ruler.days);
-        else if (dist) {
-          this.focusDistrict(dist.d, true);
-          this.onDistrict?.(this.focusedDistrict);
-        } else if (court) {
-          this.focusCourt(court.d, court.r, true);
-          this.onCourt?.(this.focusedDistrict, this.focusedCourt);
-        } else if (emptySlot) this.onEmptyClick?.(emptySlot.name);
-        else this.onPick?.(c || null);
-      }
-      if (!pts.size) {
-        this.drag = false;
-        this.panDrag = false;
-      }
-      this.invalidate();
-    };
-    el.onpointercancel = el.onlostpointercapture = (e) => {
-      if (pts.delete(e.pointerId) && !pts.size) {
-        this.drag = false;
-        this.panDrag = false;
-        this.invalidate();
-      }
-    };
-    el.ondblclick = (e) => {
-      const p = point(e), dist = distAt(p), court = dist ? null : courtAt(p), c = dist || court ? null : this.pick(p.x, p.y);
-      if (dist) {
-        this.focusDistrict(dist.d, false);
-        this.onDistrict?.(this.focusedDistrict);
-      } else if (court) {
-        this.focusCourt(court.d, court.r, false);
-        this.onCourt?.(this.focusedDistrict, this.focusedCourt);
-      } else if (c) {
-        this.focusCardClose(c);
-        this.onPick?.(c);
-      } else {
-        const g = this.ground(p.x, p.y);
-        this.animateTo(g.x, g.y, 0, clamp(this.zoom * 1.75, 1.35, 6.5));
-      }
-    };
-  }
-  path(points, fill, stroke, close = true) {
-    const ctx = this.ctx;
-    ctx.beginPath();
-    ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-    if (close) ctx.closePath();
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.stroke();
-    }
-  }
-  rect(x, y, w, h, z) {
-    return corners.map(([i, j]) => this.project(x + i * w / 2, y + j * h / 2, z));
-  }
-  grid() {
-    drawGrid(this);
-  }
-  floor() {
-    drawFloor(this);
-  }
-  foundationDepthAt(c, time) {
-    if (!this.pulses.length) return c.depth || 0;
-    for (let i = this.pulses.length - 1; i >= 0; i--) {
-      const p = this.pulses[i];
-      if (p.card === c && p.fromDepth != null) {
-        const f = clamp((time - p.start) / 650, 0, 1);
-        if (f < 1) return c.depth + (p.fromDepth - c.depth) * Math.cos(f * 8) * Math.exp(-5 * f);
-      }
-    }
-    return c.depth || 0;
-  }
-  metricOf(c) {
-    if (!c || !this.timeState?.cards) return c;
-    return this.timeState.cards.get(c.uid) || c;
-  }
-  pillarHeightAt(c, time) {
-    const m = this.metricOf(c);
-    if (this.timeState || !this.pulses.length) return m.solid;
-    for (let i = this.pulses.length - 1; i >= 0; i--) {
-      const p = this.pulses[i];
-      if (p.card === c && p.from != null) {
-        const f = clamp((time - p.start) / 650, 0, 1);
-        if (f < 1) return m.height + (p.from - m.height) * Math.cos(f * 8) * Math.exp(-5 * f);
-      }
-    }
-    return m.solid;
-  }
-  draw(time) {
-    const el = this.el, ctx = this.ctx, ratio = Math.min(this.win.devicePixelRatio || 1, 2);
-    const w = this.width = el.clientWidth, h = this.height = el.clientHeight;
-    if (!w || !h) return;
-    if (el.width !== Math.round(w * ratio) || el.height !== Math.round(h * ratio)) {
-      el.width = Math.round(w * ratio);
-      el.height = Math.round(h * ratio);
-    }
-    let camMoving = false;
-    if (this.cameraAnim) {
-      const { start, dur, from, to, pivotRotate, fullReset } = this.cameraAnim;
-      const t0 = clamp((time - start) / dur, 0, 1), ease = 1 - Math.pow(1 - t0, 3);
-      if (pivotRotate) {
-        const a = pivotRotate.a0 + pivotRotate.delta * ease;
-        this.angle = a;
-        this.tx = pivotRotate.tx0 + pivotRotate.x * (Math.cos(pivotRotate.a0) - Math.cos(a)) - pivotRotate.y * (Math.sin(pivotRotate.a0) - Math.sin(a));
-        this.ty = pivotRotate.ty0 + pivotRotate.x * (Math.sin(pivotRotate.a0) - Math.sin(a)) + pivotRotate.y * (Math.cos(pivotRotate.a0) - Math.cos(a));
-      } else {
-        this.zoom = from.zoom + (to.zoom - from.zoom) * ease;
-        this.panX = from.panX + (to.panX - from.panX) * ease;
-        this.panY = from.panY + (to.panY - from.panY) * ease;
-        if (fullReset) {
-          this.tx = from.tx + (to.tx - from.tx) * ease;
-          this.ty = from.ty + (to.ty - from.ty) * ease;
-          this.angle = from.angle + (to.angle - from.angle) * ease;
-        }
-      }
-      if (t0 >= 1) {
-        if (fullReset) {
-          this.angle = -0.48;
-          this.zoom = 1;
-          this.tx = this.ty = this.panX = this.panY = 0;
-        }
-        this.cameraAnim = null;
-      } else camMoving = true;
-    }
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.lineWidth = 1;
-    ctx.setLineDash([]);
-    if (this._palDirty || !this._pal) {
-      const pal = resolveMapPalette(this.uiTheme, !!el.closest?.(".theme-dark"));
-      if (this._pal !== pal) {
-        this._pal = pal;
-        this.bgGlow = this.bgNebula = null;
-        this.cyber = false;
-        Object.assign(this, pal);
-      }
-      this._palDirty = false;
-    }
-    ctx.fillStyle = this.paper;
-    ctx.fillRect(0, 0, w, h);
-    if (this.bgGlow && typeof ctx.createRadialGradient === "function") {
-      const r = Math.max(w, h) * 0.72, g = ctx.createRadialGradient(w * 0.52, h * 0.42, 0, w * 0.52, h * 0.42, r);
-      g.addColorStop(0, this.bgGlow[0]);
-      g.addColorStop(1, this.bgGlow[1]);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-      if (this.bgNebula) {
-        const n = ctx.createRadialGradient(w * 0.16, h * 0.84, 0, w * 0.16, h * 0.84, r * 0.8);
-        n.addColorStop(0, this.bgNebula);
-        n.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = n;
-        ctx.fillRect(0, 0, w, h);
-      }
-    }
-    this.scale = this.baseScale(w, h) * this.zoom;
-    this.updateCenter();
-    this.ca = Math.cos(this.angle);
-    this.sa = Math.sin(this.angle);
-    if (this.sorted !== this.map || this.sortedAngle !== this.angle) {
-      if (this.sorted !== this.map || !this.order) {
-        this.sorted = this.map;
-        this.order = this.map.cards.slice();
-      }
-      this.sortedAngle = this.angle;
-      for (const c of this.order) c._z = c.x * this.sa + c.y * this.ca;
-      this.order.sort((a, b) => a._z - b._z);
-    }
-    this.hits.length = 0;
-    this.grid();
-    drawFoundations(this, time);
-    this.floor();
-    for (const c of this.order) drawPillar(this, c, time);
-    const ghostAnim = this.ghostPreview ? drawGhostPreview(this, time) : false;
-    const anim = drawOverlays(this, time) || ghostAnim;
-    drawRuler(this);
-    const camSig = `${this.angle.toFixed(4)}|${this.zoom.toFixed(3)}|${this.panX.toFixed(1)}|${this.panY.toFixed(1)}|${w}x${h}`;
-    if (camSig !== this._camSig) {
-      this._camSig = camSig;
-      this.onCameraChange?.();
-    }
-    if (anim || camMoving) this.invalidate();
-  }
-};
-
-// src/ui/pool-map-hud.js
+// src/ui/pool-map-selection-bar.js
 var import_obsidian14 = require("obsidian");
 
-// src/ui/pool-map-nav.js
-var import_obsidian13 = require("obsidian");
-
-// src/ui/pool-map-time-ui.js
-var import_obsidian12 = require("obsidian");
-
-// src/core/pool-map-time.js
-var TIME_ANCHORS = Object.freeze([-90, -60, -30, -14, -7, 0, 7, 14, 30]);
-var REPLAY_LEARN_STEPS = [6e4, 6e5];
-var REPLAY_RELEARN_STEPS = [6e5];
-var replayDayDiff = (fromMs, toMs) => Math.max(0, Math.floor((toMs - fromMs) / DAY_MS));
-var CARD_TIME_META = /* @__PURE__ */ new WeakMap();
-function cardTimeMeta(c) {
-  let m = CARD_TIME_META.get(c);
-  if (m) return m;
-  const metaKey = parseCwMeta(c.it?.text || "").key || "";
-  let minAdded = "";
-  for (const r of c.records || []) {
-    if (r?.added && (!minAdded || r.added < minAdded)) minAdded = r.added;
+// src/core/pool-map-selection-state.js
+var MAP_MULTI_SELECT_MAX = 4;
+var isFormalCard = (c) => Boolean(c && !c.draft && c.uid);
+function toggleMultiSelection(list, card, { max = MAP_MULTI_SELECT_MAX, seedCard = null } = {}) {
+  const cur = Array.isArray(list) ? list.filter(isFormalCard) : [];
+  const cap = Math.max(2, Number(max) || MAP_MULTI_SELECT_MAX);
+  if (!card) return { next: cur, changed: false, reason: "" };
+  if (card.draft) return { next: cur, changed: false, reason: "draft" };
+  if (!card.uid) return { next: cur, changed: false, reason: "" };
+  const idx = cur.findIndex((c) => c === card || c.uid === card.uid);
+  if (idx >= 0) {
+    const next = cur.slice(0, idx).concat(cur.slice(idx + 1));
+    return { next, changed: true, reason: "removed" };
   }
-  m = { metaKey, minAdded };
-  CARD_TIME_META.set(c, m);
-  return m;
+  if (!cur.length && isFormalCard(seedCard) && seedCard.uid !== card.uid) {
+    return { next: [seedCard, card].slice(0, cap), changed: true, reason: "seeded" };
+  }
+  if (cur.length >= cap) {
+    return { next: cur, changed: false, reason: "max" };
+  }
+  return { next: [...cur, card], changed: true, reason: "added" };
 }
-function buildRevlogIndex(revlog) {
-  const out = /* @__PURE__ */ new Map();
-  if (!Array.isArray(revlog)) return out;
-  for (const row of revlog) {
-    if (!Array.isArray(row) || row.length < 3) continue;
-    const cid = String(row[1] || "");
-    if (!cid) continue;
-    let list = out.get(cid);
-    if (!list) out.set(cid, list = []);
-    list.push(row);
+function removeMultiSelectionByUid(list, uid) {
+  const cur = Array.isArray(list) ? list : [];
+  const next = cur.filter((c) => c && c.uid !== uid);
+  return { next, changed: next.length !== cur.length };
+}
+function swapMultiSelectionOrder(list, idxA = 0, idxB = 1) {
+  if (!Array.isArray(list)) return [];
+  if (idxA === idxB || idxA < 0 || idxB < 0 || idxA >= list.length || idxB >= list.length) {
+    return list.slice();
   }
-  for (const list of out.values()) list.sort((a, b) => a[0] - b[0]);
+  const next = list.slice();
+  const tmp = next[idxA];
+  next[idxA] = next[idxB];
+  next[idxB] = tmp;
+  return next;
+}
+function reconcileMultiSelection(prevListOrUids, map, { metricOf = null, max = MAP_MULTI_SELECT_MAX } = {}) {
+  if (!Array.isArray(prevListOrUids) || !prevListOrUids.length || !map) return [];
+  const cap = Math.max(2, Number(max) || MAP_MULTI_SELECT_MAX);
+  const byUid = map.byUid instanceof Map ? map.byUid : new Map((map.cards || []).map((c) => [c.uid, c]));
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of prevListOrUids) {
+    const uid = typeof entry === "string" ? entry : entry?.uid;
+    if (!uid || seen.has(uid)) continue;
+    const resolved = byUid.get(uid);
+    if (!isFormalCard(resolved)) continue;
+    if (metricOf?.(resolved)?.hidden) continue;
+    seen.add(uid);
+    out.push(resolved);
+    if (out.length >= cap) break;
+  }
   return out;
 }
-function replayCardAt(rows, targetMs, weights = FSRS6_DEFAULTS) {
-  if (!Array.isArray(rows) || !rows.length) return null;
-  let cur = null;
-  const w = Array.isArray(weights) && weights.length === 21 ? weights : FSRS6_DEFAULTS;
-  for (const row of rows) {
-    const ts = Number(row[0]);
-    if (!Number.isFinite(ts) || ts > targetMs) break;
-    if (!cur) cur = createNewCard(ts, "");
-    const ease = clamp(Number(row[2]) || 3, 1, 4);
-    cur = reviewCard(cur, ease, ts, {
-      w,
-      retention: 0.9,
-      maxInterval: 36500,
-      learnSteps: REPLAY_LEARN_STEPS,
-      relearnSteps: REPLAY_RELEARN_STEPS,
-      nextDayDueMs: (days) => ts + days * DAY_MS,
-      dayDiff: replayDayDiff,
-      fuzzRand: null
-    }).card;
+function buildOrderedSelectionWalkIntent(cards, { label = "" } = {}) {
+  const formal = (Array.isArray(cards) ? cards : []).filter(isFormalCard);
+  if (!formal.length) return null;
+  const uids = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const c of formal) {
+    if (seen.has(c.uid)) continue;
+    seen.add(c.uid);
+    uids.push(c.uid);
   }
-  return cur;
-}
-function buildHelpedFilter(entries, targetIso) {
-  const byKey = /* @__PURE__ */ new Map(), bySrc = /* @__PURE__ */ new Map();
-  for (let i = 0; i < (entries || []).length; i++) {
-    const e = entries[i];
-    if (!e || targetIso && e.date && e.date > targetIso) continue;
-    if (e.key) {
-      let s = byKey.get(e.key);
-      if (!s) byKey.set(e.key, s = /* @__PURE__ */ new Set());
-      s.add(i);
-    }
-    if (e.src) {
-      let s = bySrc.get(e.src);
-      if (!s) bySrc.set(e.src, s = /* @__PURE__ */ new Set());
-      s.add(i);
-    }
-  }
-  return (c) => {
-    if (!byKey.size && !bySrc.size) return 0;
-    const metaKey = cardTimeMeta(c).metaKey;
-    const src = itemSrcRef(c.it);
-    const kh = metaKey ? byKey.get(metaKey) : null;
-    const sh = src ? bySrc.get(src) : null;
-    if (!kh && !sh) return 0;
-    if (!kh) return sh.size;
-    if (!sh) return kh.size;
-    const union = new Set(kh);
-    for (const idx of sh) union.add(idx);
-    return union.size;
-  };
-}
-function futureCardMetric(c, simNow) {
-  let rec = null;
-  if (c.records?.length) {
-    rec = aggregateSubRecords(c.records, simNow, c.weights);
-  } else if (c.record?.s > 0) {
-    const r = c.record;
-    const recall2 = r.last && r.due <= simNow && r.s > 0 ? forgettingCurve((simNow - r.last) / DAY_MS, r.s, c.weights) : 1;
-    rec = { ...r, recall: recall2 };
-  }
-  const height = c.height;
-  const recall = rec ? rec.recall : 1;
-  const solid = recall < 0.9 ? height * recall : height;
+  if (!uids.length) return null;
+  const first = formal[0].court || formal[0].district || "";
+  const scopeLabel = String(label || "").trim() || (first ? `${first} (${uids.length})` : `${uids.length}`);
   return {
-    ...c,
-    record: rec || c.record,
-    recall,
-    solid,
-    hidden: false,
-    approximate: false
+    scope: {
+      label: scopeLabel,
+      keys: new Set(uids),
+      orderedKeys: uids,
+      mode: "audit_all",
+      bypassGoal: true,
+      bypassFilters: true
+    }
   };
 }
-function cardExistedAt(c, targetMs, targetIso) {
-  if (c.bornDay && targetIso) return c.bornDay <= targetIso;
-  const minAdded = cardTimeMeta(c).minAdded;
-  if (minAdded && targetIso) return minAdded <= targetIso;
-  if (c.it?.at > 0) return c.it.at <= targetMs;
-  return true;
+
+// src/core/pool-skybridge-planner.js
+var INVALID_LINK_RE = /[[\]|#\r\n]/;
+var TRAILING_TOKEN_PATTERNS = [
+  /[ \t]+\^[\w-]+$/,
+  /[ \t]*<!--(?:(?!-->)[\s\S])*-->$/,
+  /[ \t]*#(?:card|flashcard|reversed)(?:-reminder|-reverse|\/reverse)?(?![\w-])$/i,
+  /[ \t]*#ct\/[a-z0-9-]+(?![\w-])$/i
+];
+function megaLinkLimitFor(map) {
+  return Math.max(35, Math.round((map?.cards?.length || 0) * 0.025));
 }
-function projectMapAtOffset(map, offsetDays, {
-  nowMs: nowMs2 = Date.now(),
-  todayIso = "",
-  revlogIndex = null,
-  helpedEntries = [],
-  isLocal = true
-} = {}) {
-  const off = Math.round(Number(offsetDays) || 0);
-  if (!off || !map?.cards) return null;
-  const cards = /* @__PURE__ */ new Map();
-  const targetMs = nowMs2 + off * DAY_MS;
-  const targetIso = todayIso ? shiftIsoDay(todayIso, off) : "";
-  if (off > 0) {
-    const weatheringUids = [];
-    let visibleCount2 = 0, activeCount2 = 0, helpedCount2 = 0;
-    for (const c of map.cards) {
-      if (c.draft) continue;
-      const m = futureCardMetric(c, targetMs);
-      cards.set(c.uid, m);
-      visibleCount2++;
-      if (m.height > PILLAR_BASE_HEIGHT) activeCount2++;
-      if (m.helped > 0) helpedCount2 += m.helped;
-      if (m.height > PILLAR_BASE_HEIGHT && m.recall < 0.85) weatheringUids.push(c.uid);
-    }
-    return {
-      offsetDays: off,
-      targetIso,
-      cards,
-      courtAlpha: null,
-      weatheringUids,
-      approximateCount: 0,
-      summary: { visibleCount: visibleCount2, activeCount: activeCount2, weatheringCount: weatheringUids.length, helpedCount: helpedCount2 }
-    };
+function linkKeyOf(raw) {
+  return String(raw || "").split("/").pop().trim().toLowerCase();
+}
+function sanitizeBridgeLinkName(raw) {
+  let s = String(raw || "").trim();
+  if (s.startsWith("[[") && s.endsWith("]]")) s = s.slice(2, -2).trim();
+  if (!s) return { ok: false, name: "", reason: "empty" };
+  if (INVALID_LINK_RE.test(s)) return { ok: false, name: s, reason: "invalid" };
+  return { ok: true, name: s, reason: "" };
+}
+function isMegaLink(linkName, map) {
+  const limit = megaLinkLimitFor(map);
+  const key = linkKeyOf(linkName);
+  const count = key && map?.linkIndex instanceof Map ? map.linkIndex.get(key)?.length || 0 : 0;
+  return { isMega: count > limit, count, limit };
+}
+function sharedBridgeLinks(cardA, cardB, map = null) {
+  if (!cardA?.links?.length || !cardB?.links?.length) return [];
+  const setB = new Set(cardB.links.map((k) => String(k || "").toLowerCase()));
+  const linkIndex = map?.linkIndex instanceof Map ? map.linkIndex : null;
+  const linkNames = map?.linkNames instanceof Map ? map.linkNames : null;
+  const limit = megaLinkLimitFor(map);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const rawKey of cardA.links) {
+    const k = String(rawKey || "").toLowerCase();
+    if (!k || seen.has(k) || !setB.has(k)) continue;
+    if (linkIndex && (linkIndex.get(k)?.length || 0) > limit) continue;
+    seen.add(k);
+    out.push(linkNames?.get(k) || rawKey);
   }
-  if (!isLocal) return null;
-  const countHelpedAt = buildHelpedFilter(helpedEntries, targetIso);
-  const courtAlpha = /* @__PURE__ */ new Map();
-  let approximateCount = 0, visibleCount = 0, activeCount = 0, weatheringCount = 0, helpedCount = 0;
-  for (const c of map.cards) {
-    if (c.draft) continue;
-    const subIds = c.subCardIds || (c.noteKey ? [`${c.noteKey}:0`] : []);
-    const histRecs = [];
-    for (const cid of subIds) {
-      const rows = revlogIndex?.get(cid);
-      if (!rows?.length) continue;
-      const h = replayCardAt(rows, targetMs, c.weights);
-      if (h) histRecs.push(h);
+  return out;
+}
+function insertWikiLinkInCardBlock(rawText, linkName) {
+  const clean = sanitizeBridgeLinkName(linkName);
+  if (!clean.ok) return { text: String(rawText ?? ""), changed: false, alreadyHas: false, error: clean.reason };
+  const src = String(rawText ?? "");
+  const targetKey = linkKeyOf(clean.name);
+  const existing = extractWikiLinks(src, { basename: true, lower: true, stripMarks: true, excludeCode: true });
+  if (existing.includes(targetKey)) {
+    return { text: src, changed: false, alreadyHas: true, error: "" };
+  }
+  const eol = detectEol(src);
+  const lines = splitLines(src);
+  let head = lines[0].replace(/[ \t]+$/, "");
+  let suffix = "";
+  let matched = true;
+  while (matched) {
+    matched = false;
+    for (const re of TRAILING_TOKEN_PATTERNS) {
+      const m = head.match(re);
+      if (!m) continue;
+      suffix = m[0] + suffix;
+      head = head.slice(0, m.index).replace(/[ \t]+$/, "");
+      matched = true;
+      break;
     }
-    const existed = cardExistedAt(c, targetMs, targetIso);
-    const helped = existed ? countHelpedAt(c) : 0;
-    if (helped > 0 && c.courtObj) {
-      courtAlpha.set(c.courtObj, (courtAlpha.get(c.courtObj) || 0) + helped);
-    }
-    if (histRecs.length) {
-      const rec = aggregateSubRecords(histRecs, targetMs, c.weights);
-      const height = pillarHeight(rec);
-      const burned = Boolean(rec?.q === -1 && (rec.ivl >= BURN_MIN_DAYS || rec.s >= BURN_MIN_DAYS));
-      const shortTerm = height > PILLAR_BASE_HEIGHT && !burned && ((rec?.s || 0) < 7 || (rec?.reps || 0) <= 2);
-      const stage = burned ? 4 : rec?.reps > 0 && rec.s > 0 ? stageOf(rec.ivl || rec.s, rec.q ?? 2).id : 0;
-      const recall = rec ? rec.recall : 1;
-      const solid = recall < 0.9 ? height * recall : height;
-      const braced = rec?.lapses >= 1 || rec?.d >= 7.1;
-      visibleCount++;
-      if (height > PILLAR_BASE_HEIGHT) {
-        activeCount++;
-        if (recall < 0.85) weatheringCount++;
+  }
+  const sep = suffix && !/^\s/.test(suffix) ? " " : "";
+  const prefix = head ? `${head} ` : "";
+  lines[0] = `${prefix}[[${clean.name}]]${sep}${suffix}`;
+  return { text: lines.join(eol), changed: true, alreadyHas: false, error: "" };
+}
+function cardHasLinkKey(card, key) {
+  if (!card || !key) return false;
+  if ((card.links || []).some((k) => linkKeyOf(k) === key)) return true;
+  return extractWikiLinks(card.it?.text || "", { basename: true, lower: true, stripMarks: true, excludeCode: true }).includes(key);
+}
+function collectBridgeCandidates(cardA, cardB, map) {
+  const linkIndex = map?.linkIndex instanceof Map ? map.linkIndex : null;
+  const linkNames = map?.linkNames instanceof Map ? map.linkNames : null;
+  const limit = megaLinkLimitFor(map);
+  const byKey = /* @__PURE__ */ new Map();
+  const addFrom = (card, source) => {
+    for (const rawKey of card?.links || []) {
+      const key = linkKeyOf(rawKey);
+      if (!key || key.length < 2) continue;
+      const count = linkIndex ? linkIndex.get(key)?.length || 0 : 0;
+      if (count > limit) continue;
+      const prev = byKey.get(key);
+      if (prev) {
+        if (prev.source !== source) prev.source = "both";
+        continue;
       }
-      helpedCount += helped;
-      cards.set(c.uid, { ...c, record: rec, height, burned, shortTerm, stage, recall, solid, braced, helped, hidden: false, approximate: false });
-      continue;
+      byKey.set(key, {
+        key,
+        name: linkNames?.get(key) || rawKey,
+        source,
+        count,
+        defaultDirection: source === "A" ? "intoB" : "intoA"
+      });
     }
-    if (!existed) {
-      cards.set(c.uid, { ...c, height: PILLAR_BASE_HEIGHT, solid: PILLAR_BASE_HEIGHT, recall: 1, burned: false, shortTerm: false, stage: 0, braced: false, helped: 0, hidden: true, approximate: false });
-      continue;
+  };
+  addFrom(cardA, "A");
+  addFrom(cardB, "B");
+  const list = [...byKey.values()].filter((c) => c.source !== "both").map((c) => ({
+    ...c,
+    touchesJournal: c.source === "A" ? Boolean(cardB?.journal) : Boolean(cardA?.journal)
+  })).sort((x, y) => Number(x.touchesJournal) - Number(y.touchesJournal) || (x.source === "A" ? 0 : 1) - (y.source === "A" ? 0 : 1) || x.count - y.count || x.name.localeCompare(y.name));
+  if (!list.length) {
+    for (const [card, source] of [[cardA, "A"], [cardB, "B"]]) {
+      const fallback = !card?.journal && card?.it?.file?.basename ? card.it.file.basename : "";
+      const clean = sanitizeBridgeLinkName(fallback);
+      if (!clean.ok) continue;
+      const key = linkKeyOf(clean.name);
+      if (byKey.has(key)) continue;
+      const mega = isMegaLink(clean.name, map);
+      if (mega.isMega) continue;
+      const entry = {
+        key,
+        name: clean.name,
+        source,
+        count: mega.count,
+        defaultDirection: "both",
+        touchesJournal: Boolean(cardA?.journal || cardB?.journal)
+      };
+      byKey.set(key, entry);
+      list.push(entry);
     }
-    let totalLogs = 0;
-    for (const cid of subIds) {
-      const rows = revlogIndex?.get(cid);
-      if (!rows?.length) continue;
-      for (const r of rows) if (Number(r?.[0]) <= nowMs2) totalLogs++;
+  }
+  return list;
+}
+function planSkybridgeLink(cardA, cardB, map = null, { customLink = "", direction = "auto" } = {}) {
+  const sameCourt = Boolean(cardA && cardB && cardA.district === cardB.district && cardA.court === cardB.court);
+  const existingShared = sharedBridgeLinks(cardA, cardB, map);
+  const alreadyBridged = !sameCourt && existingShared.length > 0;
+  const bothJournal = Boolean(cardA?.journal && cardB?.journal);
+  const oneJournal = !bothJournal && Boolean(cardA?.journal || cardB?.journal);
+  const hasDupId = Boolean(cardA?.duplicate || cardB?.duplicate);
+  const megaLimit = megaLinkLimitFor(map);
+  const candidates = collectBridgeCandidates(cardA, cardB, map);
+  const pickDefaultCandidate = () => {
+    if (!candidates.length) return null;
+    if (cardA?.journal && !cardB?.journal) {
+      return candidates.find((c) => c.source === "A") || candidates[0];
     }
-    const totalReps = (c.records || []).reduce((sum, r) => sum + (Number(r?.reps) || 0), 0);
-    const missingHistory = totalReps > 0 && totalLogs < totalReps;
-    if (missingHistory) approximateCount++;
-    visibleCount++;
-    helpedCount += helped;
-    cards.set(c.uid, {
-      ...c,
-      record: null,
-      height: PILLAR_BASE_HEIGHT,
-      solid: PILLAR_BASE_HEIGHT,
-      recall: 1,
-      burned: false,
-      shortTerm: false,
-      stage: 0,
-      braced: false,
-      helped,
-      hidden: false,
-      approximate: missingHistory
+    if (!cardA?.journal && cardB?.journal) {
+      return candidates.find((c) => c.source === "B") || candidates[0];
+    }
+    return candidates.find((c) => c.source === "A" || c.source === "B") || candidates[0];
+  };
+  const rawInput = String(customLink || "").trim();
+  const chosenCand = rawInput ? null : pickDefaultCandidate();
+  const checked = sanitizeBridgeLinkName(rawInput || chosenCand?.name || "");
+  const linkName = checked.ok ? checked.name : "";
+  const linkError = checked.ok ? "" : checked.reason;
+  const megaInfo = linkName ? isMegaLink(linkName, map) : { isMega: false, count: 0, limit: megaLimit };
+  const targetKey = linkName ? linkKeyOf(linkName) : "";
+  const aHas = Boolean(targetKey && cardHasLinkKey(cardA, targetKey));
+  const bHas = Boolean(targetKey && cardHasLinkKey(cardB, targetKey));
+  const allowedDirections = !targetKey ? [] : aHas && bHas ? [] : aHas ? ["intoB"] : bHas ? ["intoA"] : ["both"];
+  let effectiveDirection = allowedDirections[0] || "both";
+  if (direction && direction !== "auto" && allowedDirections.includes(direction)) {
+    effectiveDirection = direction;
+  }
+  const targets = [];
+  if (linkName && !linkError && allowedDirections.length) {
+    if (effectiveDirection === "intoA" || effectiveDirection === "both") targets.push(cardA);
+    if (effectiveDirection === "intoB" || effectiveDirection === "both") targets.push(cardB);
+  }
+  const edits = [];
+  for (const card of targets) {
+    if (!card?.it) continue;
+    const patched = insertWikiLinkInCardBlock(card.it.text, linkName);
+    if (!patched.changed) continue;
+    edits.push({
+      card,
+      item: card.it,
+      file: card.it.file,
+      line: card.it.line,
+      before: card.it.text,
+      after: patched.text,
+      beforeLine: splitLines(card.it.text)[0] || "",
+      afterLine: splitLines(patched.text)[0] || "",
+      isJournal: Boolean(card.journal),
+      duplicate: Boolean(card.duplicate)
     });
   }
+  const touchesJournal = edits.some((e) => e.isJournal);
+  const willCreateBridge = Boolean(!sameCourt && linkName && !linkError && !megaInfo.isMega && edits.length > 0);
   return {
-    offsetDays: off,
-    targetIso,
-    cards,
-    courtAlpha,
-    weatheringUids: [],
-    approximateCount,
-    summary: { visibleCount, activeCount, weatheringCount, helpedCount }
+    linkName,
+    linkError,
+    isMega: megaInfo.isMega,
+    megaCount: megaInfo.count,
+    megaLimit,
+    sameCourt,
+    alreadyBridged,
+    existingShared,
+    bothJournal,
+    oneJournal,
+    touchesJournal,
+    hasDupId,
+    candidates,
+    direction: effectiveDirection,
+    allowedDirections,
+    edits,
+    willCreateBridge
   };
+}
+
+// src/ui/pool-map-action-popovers.js
+var import_obsidian12 = require("obsidian");
+
+// src/core/pool-contrast-draft.js
+var cleanTopicToken = (raw) => String(raw || "").replace(/\[\[|\]\]/g, "").replace(/[|#\r\n]/g, " ").replace(/\s+/g, " ").trim();
+function pickCardAnchorConcept(card, map = null) {
+  if (!card) return "";
+  const links = Array.isArray(card.links) ? card.links : [];
+  const linkIndex = map?.linkIndex instanceof Map ? map.linkIndex : null;
+  const linkNames = map?.linkNames instanceof Map ? map.linkNames : null;
+  const limit = megaLinkLimitFor(map);
+  if (links.length) {
+    const nonMega = links.filter((k) => {
+      if (!k || k.length < 2) return false;
+      return !linkIndex || (linkIndex.get(k)?.length || 0) <= limit;
+    });
+    const bestKey = nonMega[0] || links[0];
+    const named = cleanTopicToken(linkNames?.get(bestKey) || bestKey);
+    if (named) return named;
+  }
+  if (!card.journal && card.it?.file?.basename) {
+    const base = cleanTopicToken(card.it.file.basename);
+    if (base) return base;
+  }
+  const court = cleanTopicToken(card.court);
+  if (court) return court;
+  return cardStemSummary(card, 24);
+}
+function cardStemSummary(card, maxLen = 88) {
+  const raw = card?.it?.text || "";
+  const first = splitLines(cardMd(raw))[0] || raw;
+  const text = plain(first).replace(/\s+/g, " ").trim() || plain(raw).replace(/\s+/g, " ").trim();
+  if (!text) return card?.court || "";
+  return text.length > maxLen ? `${text.slice(0, Math.max(1, maxLen - 1))}…` : text;
+}
+function contrastPairKey(cardA, cardB) {
+  const a = cardA?.uid || itemUid(cardA?.it) || cardStemSummary(cardA, 48);
+  const b = cardB?.uid || itemUid(cardB?.it) || cardStemSummary(cardB, 48);
+  const pair = [String(a || ""), String(b || "")].sort();
+  return deltaKey(`contrast
+${pair.join("\n")}`);
+}
+function buildContrastDraftBlock(cardA, cardB, { map = null, coolIso = "", langCode = "zh", reasonLabel = "" } = {}) {
+  if (!cardA || !cardB) return { text: "", key: "", topicA: "", topicB: "" };
+  const zh = langCode === "zh";
+  const topicA = pickCardAnchorConcept(cardA, map) || (zh ? "概念A" : "Concept A");
+  const topicB = pickCardAnchorConcept(cardB, map) || (zh ? "概念B" : "Concept B");
+  const sameTopic = topicA.toLowerCase() === topicB.toLowerCase();
+  const sumA = cardStemSummary(cardA, 88);
+  const sumB = cardStemSummary(cardB, 88);
+  const key = contrastPairKey(cardA, cardB);
+  const src = itemSrcRef(cardA.it);
+  const cw = buildCwComment({
+    src,
+    cool: coolIso,
+    seen: 1,
+    reason: reasonLabel || (zh ? "地图对比" : "Map contrast"),
+    key
+  });
+  const head = zh ? sameTopic ? `- [[${topicA}]] 中这两条知识的核心区别与适用边界是什么？ #ct/contrast #card` : `- [[${topicA}]] 与 [[${topicB}]] 的核心区别与适用边界是什么？ #ct/contrast #card` : sameTopic ? `- What is the core distinction and boundary between these two [[${topicA}]] ideas? #ct/contrast #card` : `- What is the core distinction and decision boundary between [[${topicA}]] and [[${topicB}]]? #ct/contrast #card`;
+  const lineA = zh ? `  - ${sameTopic ? "要点 1" : `[[${topicA}]]`}：${sumA}` : `  - ${sameTopic ? "Point 1" : `[[${topicA}]]`}: ${sumA}`;
+  const lineB = zh ? `  - ${sameTopic ? "要点 2" : `[[${topicB}]]`}：${sumB}` : `  - ${sameTopic ? "Point 2" : `[[${topicB}]]`}: ${sumB}`;
+  const lineBoundary = zh ? "  - 分界条件：（待补充：什么场景下该选前者而非后者？）" : "  - Boundary: (TODO: when should you choose the first over the second?)";
+  const text = `${head}${cw ? " " + cw : ""}
+${lineA}
+${lineB}
+${lineBoundary}`;
+  return { text, key, topicA, topicB };
+}
+function buildContrastLlmPrompt(cardA, cardB, { map = null, coolIso = "", langCode = "zh", reasonLabel = "" } = {}) {
+  const zh = langCode === "zh";
+  const topicA = pickCardAnchorConcept(cardA, map);
+  const topicB = pickCardAnchorConcept(cardB, map);
+  const key = contrastPairKey(cardA, cardB);
+  const src = itemSrcRef(cardA?.it);
+  const reason = reasonLabel || (zh ? "地图对比" : "Map contrast");
+  const cw = buildCwComment({ src, cool: coolIso, seen: 1, reason, key });
+  const bodyA = cardMd(cardA?.it?.text || "").trim();
+  const bodyB = cardMd(cardB?.it?.text || "").trim();
+  const linksHint = topicA && topicB && topicA.toLowerCase() !== topicB.toLowerCase() ? `[[${topicA}]] / [[${topicB}]]` : topicA ? `[[${topicA}]]` : "";
+  const system = zh ? "你是严谨的间隔重复（SRS）对比辨析制卡助手。只输出 1 张可直接写入 Obsidian 的纯 Markdown 列表卡片，不要代码块包裹；`#ct/contrast` 必须写在 `#card` 前，并在第一行末尾原样保留 `<!-- cw:... -->` 注释。" : "You are a precise SRS contrast-card writer. Output ONLY 1 plain Markdown list card for Obsidian (no code fences), keep `#ct/contrast` strictly before `#card`, and preserve the exact trailing `<!-- cw:... -->` comment on line 1.";
+  const prompt = [
+    zh ? "请把下面两张卡片提炼为 1 张锋利的对比辨析卡（聚焦机制差异、易混点与选型/决策分界线，最多 3 条缩进要点）：" : "Synthesize the two cards below into 1 sharp contrast flashcard (focus on mechanism difference, confusion trap, and decision boundary; at most 3 indented bullets):",
+    linksHint ? zh ? `- 保留双链：${linksHint}` : `- Preserve wikilinks: ${linksHint}` : "",
+    zh ? `- 第一行必须以 \`#ct/contrast #card ${cw}\` 结尾` : `- Line 1 must end with \`#ct/contrast #card ${cw}\``,
+    "",
+    `### 1 (${cardA?.court || ""})`,
+    bodyA,
+    "",
+    `### 2 (${cardB?.court || ""})`,
+    bodyB
+  ].filter(Boolean).join("\n");
+  return {
+    system,
+    prompt,
+    cand: {
+      src,
+      seen: 1,
+      key,
+      text: `${topicA} vs ${topicB}`,
+      suggestedType: "#ct/contrast"
+    },
+    key,
+    topicA,
+    topicB
+  };
+}
+
+// src/host/pool-skybridge-vault-writer.js
+function applyGroupToContent(data, group2) {
+  const eol = detectEol(data);
+  const lines = splitLines(data);
+  for (const ed of group2) {
+    const at = locateBlockLine(lines, ed.item.line, ed.item.text);
+    if (at < 0) return { ok: false, after: data };
+    lines.splice(at, splitLines(ed.item.text).length, ...splitLines(ed.after));
+  }
+  return { ok: true, after: lines.join(eol) };
+}
+async function applySkybridgeLinkEdits(plugin, edits) {
+  const vault = plugin?.app?.vault;
+  if (!vault?.process) return { ok: false, reason: "changed", changedCount: 0, migrated: [] };
+  const valid = (Array.isArray(edits) ? edits : []).filter(
+    (ed) => ed?.item?.file && typeof ed.after === "string" && ed.after !== ed.item.text
+  );
+  if (!valid.length) return { ok: false, reason: "changed", changedCount: 0, migrated: [] };
+  const local = plugin?.scheduler?.local;
+  const prepared = valid.map((ed) => ({
+    ...ed,
+    oldKey: local?.noteKey ? local.noteKey(ed.item) : ""
+  }));
+  const byFile = /* @__PURE__ */ new Map();
+  for (const ed of prepared) {
+    const key = ed.item.file.path;
+    let list = byFile.get(key);
+    if (!list) byFile.set(key, list = []);
+    list.push(ed);
+  }
+  const appliedFiles = [];
+  const appliedEdits = [];
+  const rollbackFiles = async () => {
+    markInternalWrite(plugin);
+    for (let i = appliedFiles.length - 1; i >= 0; i--) {
+      const f = appliedFiles[i];
+      try {
+        await restoreExact(vault, f.file, f.after, f.before);
+      } catch {
+      }
+    }
+  };
+  markInternalWrite(plugin);
+  for (const list of byFile.values()) {
+    list.sort((a, b) => (b.item.line ?? 0) - (a.item.line ?? 0));
+    const file = list[0].item.file;
+    let before = "", after = "", matched = false;
+    try {
+      await vault.process(file, (data) => {
+        before = data;
+        const res = applyGroupToContent(data, list);
+        if (!res.ok) return data;
+        matched = true;
+        after = res.after;
+        return after;
+      });
+    } catch {
+      await rollbackFiles();
+      return { ok: false, reason: "changed", changedCount: 0, migrated: [] };
+    }
+    if (!matched) {
+      await rollbackFiles();
+      return { ok: false, reason: "changed", changedCount: 0, migrated: [] };
+    }
+    appliedFiles.push({ file, before, after });
+    appliedEdits.push(...list);
+  }
+  const migrated = [];
+  if (local?.noteKey && local?.migrateNoteKey) {
+    for (const ed of appliedEdits) {
+      const newKey = local.noteKey({ ...ed.item, text: ed.after });
+      if (ed.oldKey && newKey && ed.oldKey !== newKey && local.migrateNoteKey(ed.oldKey, newKey)) {
+        migrated.push({ oldKey: ed.oldKey, newKey });
+      }
+    }
+  }
+  invalidateVaultCaches(plugin, { pool: true });
+  const undo = async () => {
+    markInternalWrite(plugin);
+    const restored = [];
+    let allOk = true;
+    for (let i = appliedFiles.length - 1; i >= 0; i--) {
+      const f = appliedFiles[i];
+      const ok = await restoreExact(vault, f.file, f.after, f.before);
+      if (!ok) {
+        allOk = false;
+        break;
+      }
+      restored.push(f);
+    }
+    if (!allOk) {
+      for (const f of restored) {
+        try {
+          await restoreExact(vault, f.file, f.before, f.after);
+        } catch {
+        }
+      }
+      return false;
+    }
+    for (let i = migrated.length - 1; i >= 0; i--) {
+      const { oldKey, newKey } = migrated[i];
+      local?.migrateNoteKey?.(newKey, oldKey);
+    }
+    invalidateVaultCaches(plugin, { pool: true });
+    return true;
+  };
+  return {
+    ok: true,
+    changedCount: appliedEdits.length,
+    fileCount: appliedFiles.length,
+    migrated,
+    undo
+  };
+}
+async function synthesizeContrastWithLlm(plugin, cardA, cardB, { map = null, coolIso = "", langCode = "zh", reasonLabel = "" } = {}) {
+  const built = buildContrastLlmPrompt(cardA, cardB, { map, coolIso, langCode, reasonLabel });
+  const reply = await callTutorLlm(plugin.settings, built.system, [{ role: "user", content: built.prompt }]);
+  let normalized = normalizeLlmDraft(reply, built.cand, {
+    coolIso,
+    reasonLabel: reasonLabel || (langCode === "zh" ? "地图对比" : "Map contrast")
+  });
+  const lines = splitLines(normalized);
+  if (lines.length && !/#ct\/contrast(?![\w-])/i.test(lines[0])) {
+    if (/#ct\/[a-z0-9-]+(?![\w-])/i.test(lines[0])) {
+      lines[0] = lines[0].replace(/#ct\/[a-z0-9-]+(?![\w-])/i, "#ct/contrast");
+    } else if (/#(?:card|flashcard|reversed)\b/i.test(lines[0])) {
+      lines[0] = lines[0].replace(/(#(?:card|flashcard|reversed)(?:-\w+)?)/i, "#ct/contrast $1");
+    } else if (/<!--\s*cw:/.test(lines[0])) {
+      lines[0] = lines[0].replace(/(\s*<!--\s*cw:)/, " #ct/contrast$1");
+    } else {
+      lines[0] = `${lines[0].replace(/[ \t]+$/, "")} #ct/contrast`;
+    }
+    normalized = lines.join("\n");
+  }
+  return { text: normalized, key: built.key, topicA: built.topicA, topicB: built.topicB };
 }
 
 // src/ui/ui-shared.js
@@ -13768,6 +12715,598 @@ function renderWalkEmptyState(view, container, { held = false, lang: lang2 = fal
   return box;
 }
 
+// src/ui/pool-map-action-popovers.js
+function closeExistingPop(scene) {
+  const old = scene?.querySelector?.(".cw-map-slot-pop");
+  if (!old) return;
+  old._cwOnClose?.();
+  old.remove();
+}
+function launchContrastTutor(view, cards) {
+  const list = (Array.isArray(cards) ? cards : []).filter((c) => c && !c.draft && c.it);
+  if (list.length < 2) return false;
+  const intent = buildOrderedSelectionWalkIntent(list, {
+    label: t("mapSelectWalkLabel", { first: list[0].court || list[0].district || t("mapTitle"), n: list.length })
+  });
+  if (!intent) return false;
+  view.plugin?.walkFromMap?.({
+    ...intent,
+    item: list[0].it,
+    redTeamItems: list.map((c) => c.it),
+    redTeamMode: "transfer"
+  });
+  return true;
+}
+function recordLocalVerifiedBridge(view, cardA, cardB, closePop) {
+  const p = view.plugin;
+  const local = p?.scheduler?.local;
+  if (!p?.scheduler?.isLocal?.() || !local?.recordVerifiedBridges) return false;
+  const kA = cardA.noteKey || local.noteKey?.(cardA.it);
+  const kB = cardB.noteKey || local.noteKey?.(cardB.it);
+  const bid = canonicalBridgeId(kA, kB);
+  if (!bid) return false;
+  const res = local.recordVerifiedBridges([bid]);
+  playSoundCue(p, "stamp");
+  commitWithUndo(p, {
+    field: "tutorActed",
+    msg: t("redTeamBridgeSaved"),
+    undo: res.undo,
+    mapEvent: { type: "bridgesUpdated", cards: [cardA.it, cardB.it] },
+    onUndo: (ok) => {
+      if (!ok) return;
+      const cv = view.canvas;
+      if (cv) {
+        cv.verifiedBridges = new Set(local.state?.bridges || []);
+        cv.invalidate?.();
+      }
+      p.notify?.("goal");
+    }
+  });
+  closePop?.();
+  return true;
+}
+function openContrastDraftPopover(view, scene, cardA, cardB) {
+  if (!scene || !cardA || !cardB) return null;
+  closeExistingPop(scene);
+  const p = view.plugin;
+  const todayIso = p.tracker?.businessDay?.() || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const built = buildContrastDraftBlock(cardA, cardB, {
+    map: view.map,
+    coolIso: todayIso,
+    langCode: lang()
+  });
+  let draftKey = built.key;
+  const pop = scene.createDiv("cw-map-slot-pop cw-map-select-pop");
+  const close = () => {
+    pop._cwOnClose?.();
+    pop.remove();
+  };
+  const head = pop.createDiv("cw-map-bar");
+  head.createEl("strong", { text: t("mapContrastTitle") });
+  const closeBtn = head.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
+  (0, import_obsidian12.setIcon)(closeBtn, "x");
+  closeBtn.onclick = close;
+  pop.createDiv({ cls: "cw-hint", text: t("mapContrastSub") });
+  const hasInbox = !!getInboxDir(p);
+  if (!hasInbox) {
+    const warn = pop.createDiv({ cls: "cw-map-callout" });
+    warn.createSpan({ text: t("mapContrastNoInbox") });
+    const setupBtn = warn.createEl("button", { text: t("inboxSetupBtn") });
+    setupBtn.onclick = async () => {
+      setupBtn.disabled = true;
+      try {
+        await p.ensureInboxReady?.();
+        if (scene.isConnected) openContrastDraftPopover(view, scene, cardA, cardB);
+      } finally {
+        if (setupBtn.isConnected) setupBtn.disabled = false;
+      }
+    };
+  }
+  const ta = pop.createEl("textarea", {
+    cls: "cw-map-draft-ta",
+    attr: { rows: "5", "aria-label": t("mapContrastTitle") }
+  });
+  const scrollDraftTop = () => {
+    ta.setSelectionRange?.(0, 0);
+    ta.scrollTop = 0;
+  };
+  ta.value = built.text;
+  scrollDraftTop();
+  const acts = pop.createDiv("cw-actions cw-map-actions");
+  const saveDraft = async () => {
+    if (!getInboxDir(p)) {
+      await copyTutorPrompt(ta.value);
+      close();
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      const res = await saveInboxDraft(p, ta.value, { dateIso: todayIso, key: draftKey });
+      if (!res.ok) {
+        new import_obsidian12.Notice(t(res.reason, { p: res.targetPath || "" }));
+        return;
+      }
+      playSoundCue(p, "stamp");
+      const refreshInbox = async (ok) => {
+        if (!ok) return;
+        p.notify?.("inbox", { pool: false, onlyInbox: true, mapEvent: null, renderViews: true });
+        if (view.contentEl?.isConnected) await view.loadMap(true, { keepCamera: true });
+      };
+      commitWithUndo(p, {
+        field: "inboxActed",
+        msg: t("harvestSaved", { p: res.path }),
+        undo: res.undo,
+        onUndo: refreshInbox
+      });
+      close();
+      await refreshInbox(true);
+    } finally {
+      if (saveBtn.isConnected) saveBtn.disabled = false;
+    }
+  };
+  const saveBtn = acts.createEl("button", {
+    cls: hasInbox ? "mod-cta" : "",
+    text: t(hasInbox ? "mapContrastSaveBtn" : "mapContrastCopyBtn")
+  });
+  saveBtn.onclick = saveDraft;
+  if (hasTutorCredentials(p.settings)) {
+    const aiBtn = acts.createEl("button", { text: t("mapContrastAiBtn") });
+    aiBtn.onclick = async () => {
+      aiBtn.disabled = true;
+      aiBtn.setText(t("harvestAiBusy"));
+      try {
+        const res = await synthesizeContrastWithLlm(p, cardA, cardB, {
+          map: view.map,
+          coolIso: todayIso,
+          langCode: lang()
+        });
+        if (ta.isConnected && res?.text) {
+          ta.value = res.text;
+          scrollDraftTop();
+          draftKey = res.key || draftKey;
+        }
+      } catch (e) {
+        new import_obsidian12.Notice(t("mapFail", { e: shortErr(e) }));
+      } finally {
+        if (aiBtn.isConnected) {
+          aiBtn.disabled = false;
+          aiBtn.setText(t("mapContrastAiBtn"));
+        }
+      }
+    };
+  }
+  const tutorBtn = acts.createEl("button", { text: t("mapSelectTutorBtn") });
+  tutorBtn.onclick = () => {
+    close();
+    launchContrastTutor(view, [cardA, cardB]);
+  };
+  bindDraftKeys(ta, { onSubmit: saveDraft, onCancel: close });
+  ta.focus?.({ preventScroll: true });
+  scrollDraftTop();
+  return pop;
+}
+function openSkybridgePopover(view, scene, cardA, cardB, { onOpenContrast } = {}) {
+  if (!scene || !cardA || !cardB) return null;
+  closeExistingPop(scene);
+  const p = view.plugin;
+  const cv = view.canvas;
+  if (cv) {
+    cv.bridgePreviewHover = true;
+    cv.invalidate?.();
+  }
+  const pop = scene.createDiv("cw-map-slot-pop cw-map-select-pop");
+  pop._cwOnClose = () => {
+    if (view.canvas) {
+      view.canvas.bridgePreviewHover = false;
+      view.canvas.invalidate?.();
+    }
+  };
+  const close = () => {
+    pop._cwOnClose?.();
+    pop.remove();
+  };
+  const head = pop.createDiv("cw-map-bar");
+  head.createEl("strong", { text: t("mapBridgeTitle") });
+  const closeBtn = head.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
+  (0, import_obsidian12.setIcon)(closeBtn, "x");
+  closeBtn.onclick = close;
+  const initPlan = planSkybridgeLink(cardA, cardB, view.map);
+  let customLink = initPlan.linkName || "";
+  let journalConfirmed = false;
+  const inputWrap = pop.createDiv("cw-map-bridge-input-wrap");
+  inputWrap.createEl("label", { cls: "cw-hint", text: t("mapBridgeInputLabel") });
+  const input = inputWrap.createEl("input", {
+    type: "text",
+    cls: "cw-map-bridge-input",
+    attr: { placeholder: t("mapBridgeInputPh"), "aria-label": t("mapBridgeInputLabel") }
+  });
+  input.value = customLink;
+  const candsWrap = pop.createDiv("cw-map-bridge-cands");
+  const body = pop.createDiv("cw-map-bridge-body");
+  const renderCands = (plan) => {
+    candsWrap.empty();
+    if (!plan.candidates.length) {
+      candsWrap.hidden = true;
+      return;
+    }
+    candsWrap.hidden = false;
+    for (const cand of plan.candidates.slice(0, 6)) {
+      const active = cand.name.toLowerCase() === (customLink || "").trim().toLowerCase();
+      const label = cand.touchesJournal ? `[[${cand.name}]] · ${t("mapBridgeJournalTag")}` : `[[${cand.name}]]`;
+      const chip = candsWrap.createEl("button", {
+        cls: "cw-map-btn cw-map-bridge-cand" + (active ? " is-active" : ""),
+        text: label,
+        attr: { "aria-pressed": String(active) }
+      });
+      chip.onclick = () => {
+        customLink = cand.name;
+        input.value = cand.name;
+        journalConfirmed = false;
+        renderBody();
+      };
+    }
+  };
+  const renderBody = () => {
+    const plan = planSkybridgeLink(cardA, cardB, view.map, { customLink });
+    renderCands(plan);
+    body.empty();
+    if (plan.alreadyBridged) {
+      const box = body.createDiv("cw-map-callout");
+      box.createSpan({ text: t("mapBridgeAlready", { links: plan.existingShared.map((x) => `[[${x}]]`).join(" · ") }) });
+      if (p.scheduler?.isLocal?.()) {
+        const vBtn = box.createEl("button", { text: t("mapBridgeMarkVerified") });
+        vBtn.onclick = () => recordLocalVerifiedBridge(view, cardA, cardB, close);
+      }
+    }
+    if (plan.sameCourt) {
+      const box = body.createDiv("cw-map-callout cw-map-callout-warn");
+      box.createSpan({ text: t("mapBridgeSameCourt") });
+      if (onOpenContrast) {
+        const cBtn = box.createEl("button", { text: t("mapBridgeTryContrast") });
+        cBtn.onclick = () => {
+          close();
+          onOpenContrast();
+        };
+      }
+    }
+    if (plan.oneJournal && !plan.touchesJournal && plan.edits.length > 0) {
+      body.createDiv({ cls: "cw-hint", text: t("mapBridgeJournalLock") });
+    }
+    if (plan.linkError === "invalid") {
+      body.createDiv({ cls: "cw-map-callout cw-map-callout-warn", text: t("mapBridgeInvalidLink") });
+    } else if (plan.isMega) {
+      body.createDiv({
+        cls: "cw-map-callout cw-map-callout-warn",
+        text: t("mapBridgeMegaWarn", { link: plan.linkName, n: plan.megaCount, max: plan.megaLimit })
+      });
+    }
+    if (plan.bothJournal || plan.touchesJournal) {
+      const warn = body.createDiv("cw-map-callout cw-map-callout-warn");
+      warn.createSpan({ text: t(plan.bothJournal ? "mapBridgeBothJournalWarn" : "mapBridgeOneJournalWarn") });
+      const altRow = warn.createDiv("cw-actions cw-map-actions");
+      if (onOpenContrast) {
+        const altContrast = altRow.createEl("button", { text: t("mapBridgeAltContrast") });
+        altContrast.onclick = () => {
+          close();
+          onOpenContrast();
+        };
+      }
+      if (p.scheduler?.isLocal?.()) {
+        const altVerify = altRow.createEl("button", { text: t("mapBridgeAltVerify") });
+        altVerify.onclick = () => recordLocalVerifiedBridge(view, cardA, cardB, close);
+      }
+      const chkLbl = warn.createEl("label", { cls: "cw-map-bridge-confirm" });
+      const chk = chkLbl.createEl("input", { type: "checkbox" });
+      chk.checked = journalConfirmed;
+      chk.onchange = () => {
+        journalConfirmed = !!chk.checked;
+        applyBtn.disabled = !canApply();
+      };
+      chkLbl.createSpan({ text: t("mapBridgeJournalConfirm") });
+    }
+    if (plan.hasDupId) {
+      body.createDiv({ cls: "cw-hint cw-map-bridge-dup", text: t("mapBridgeDupWarn") });
+    }
+    if (plan.edits.length) {
+      body.createDiv({ cls: "cw-hint", text: t("mapBridgePreviewHead", { n: plan.edits.length }) });
+      const listEl = body.createDiv("cw-map-bridge-diffs");
+      for (const ed of plan.edits) {
+        const box = listEl.createDiv("cw-map-bridge-diff");
+        const meta = box.createDiv("cw-map-bridge-diff-path");
+        meta.createSpan({ text: itemSrcRef(ed.item) });
+        if (ed.isJournal) meta.createSpan({ cls: "cw-map-bridge-jtag", text: t("mapBridgeJournalTag") });
+        box.createDiv({ cls: "cw-map-diff-before", text: `- ${ed.beforeLine}` });
+        box.createDiv({ cls: "cw-map-diff-after", text: `+ ${ed.afterLine}` });
+      }
+    }
+    const canApply = () => Boolean(
+      plan.edits.length > 0 && !plan.linkError && !plan.isMega && !plan.sameCourt && (!plan.touchesJournal || journalConfirmed)
+    );
+    const acts = body.createDiv("cw-actions cw-map-actions");
+    const applyBtn = acts.createEl("button", { cls: "mod-cta", text: t("mapBridgeApplyBtn") });
+    applyBtn.disabled = !canApply();
+    applyBtn.onclick = async () => {
+      if (!canApply()) return;
+      applyBtn.disabled = true;
+      try {
+        const res = await applySkybridgeLinkEdits(p, plan.edits);
+        if (!res.ok) {
+          new import_obsidian12.Notice(t(res.reason || "changed"));
+          return;
+        }
+        playSoundCue(p, "stamp");
+        const keepUids = [cardA.uid, cardB.uid];
+        const appliedLink = plan.linkName;
+        close();
+        commitWithUndo(p, {
+          msg: t("mapBridgeApplied", { link: appliedLink, n: res.changedCount }),
+          undo: res.undo,
+          onUndo: async (ok) => {
+            if (!ok) return;
+            p.notify?.("pool", { renderViews: true });
+            if (view.contentEl?.isConnected) await view.loadMap(false, { keepCamera: true });
+          }
+        });
+        p.notify?.("pool", { renderViews: true });
+        if (view.contentEl?.isConnected) {
+          await view.loadMap(false, { keepCamera: true });
+          const nextCv = view.canvas;
+          const nA = view.byUid?.get(keepUids[0]);
+          const nB = view.byUid?.get(keepUids[1]);
+          if (nextCv && p.settings?.fxAnim && !reducedMotion()) {
+            if (nA) nextCv.addPulse({ card: nA, kind: "bridge", label: `[[${appliedLink}]]` });
+            if (nB) nextCv.addPulse({ card: nB, kind: "bridge" });
+          }
+        }
+      } finally {
+        if (applyBtn.isConnected) applyBtn.disabled = !canApply();
+      }
+    };
+    acts.createEl("button", { text: t("cancel") }).onclick = close;
+  };
+  input.oninput = () => {
+    customLink = input.value;
+    journalConfirmed = false;
+    renderBody();
+  };
+  input.addEventListener("keydown", (evt) => {
+    if (evt.key === "Escape" && !evt.isComposing) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      close();
+    }
+  });
+  renderBody();
+  return pop;
+}
+
+// src/ui/pool-map-time-ui.js
+var import_obsidian13 = require("obsidian");
+
+// src/core/pool-map-time.js
+var TIME_ANCHORS = Object.freeze([-90, -60, -30, -14, -7, 0, 7, 14, 30]);
+var REPLAY_LEARN_STEPS = [6e4, 6e5];
+var REPLAY_RELEARN_STEPS = [6e5];
+var replayDayDiff = (fromMs, toMs) => Math.max(0, Math.floor((toMs - fromMs) / DAY_MS));
+var CARD_TIME_META = /* @__PURE__ */ new WeakMap();
+function cardTimeMeta(c) {
+  let m = CARD_TIME_META.get(c);
+  if (m) return m;
+  const metaKey = parseCwMeta(c.it?.text || "").key || "";
+  let minAdded = "";
+  for (const r of c.records || []) {
+    if (r?.added && (!minAdded || r.added < minAdded)) minAdded = r.added;
+  }
+  m = { metaKey, minAdded };
+  CARD_TIME_META.set(c, m);
+  return m;
+}
+function buildRevlogIndex(revlog) {
+  const out = /* @__PURE__ */ new Map();
+  if (!Array.isArray(revlog)) return out;
+  for (const row of revlog) {
+    if (!Array.isArray(row) || row.length < 3) continue;
+    const cid = String(row[1] || "");
+    if (!cid) continue;
+    let list = out.get(cid);
+    if (!list) out.set(cid, list = []);
+    list.push(row);
+  }
+  for (const list of out.values()) list.sort((a, b) => a[0] - b[0]);
+  return out;
+}
+function replayCardAt(rows, targetMs, weights = FSRS6_DEFAULTS) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  let cur = null;
+  const w = Array.isArray(weights) && weights.length === 21 ? weights : FSRS6_DEFAULTS;
+  for (const row of rows) {
+    const ts = Number(row[0]);
+    if (!Number.isFinite(ts) || ts > targetMs) break;
+    if (!cur) cur = createNewCard(ts, "");
+    const ease = clamp(Number(row[2]) || 3, 1, 4);
+    cur = reviewCard(cur, ease, ts, {
+      w,
+      retention: 0.9,
+      maxInterval: 36500,
+      learnSteps: REPLAY_LEARN_STEPS,
+      relearnSteps: REPLAY_RELEARN_STEPS,
+      nextDayDueMs: (days) => ts + days * DAY_MS,
+      dayDiff: replayDayDiff,
+      fuzzRand: null
+    }).card;
+  }
+  return cur;
+}
+function buildHelpedFilter(entries, targetIso) {
+  const byKey = /* @__PURE__ */ new Map(), bySrc = /* @__PURE__ */ new Map();
+  for (let i = 0; i < (entries || []).length; i++) {
+    const e = entries[i];
+    if (!e || targetIso && e.date && e.date > targetIso) continue;
+    if (e.key) {
+      let s = byKey.get(e.key);
+      if (!s) byKey.set(e.key, s = /* @__PURE__ */ new Set());
+      s.add(i);
+    }
+    if (e.src) {
+      let s = bySrc.get(e.src);
+      if (!s) bySrc.set(e.src, s = /* @__PURE__ */ new Set());
+      s.add(i);
+    }
+  }
+  return (c) => {
+    if (!byKey.size && !bySrc.size) return 0;
+    const metaKey = cardTimeMeta(c).metaKey;
+    const src = itemSrcRef(c.it);
+    const kh = metaKey ? byKey.get(metaKey) : null;
+    const sh = src ? bySrc.get(src) : null;
+    if (!kh && !sh) return 0;
+    if (!kh) return sh.size;
+    if (!sh) return kh.size;
+    const union = new Set(kh);
+    for (const idx of sh) union.add(idx);
+    return union.size;
+  };
+}
+function futureCardMetric(c, simNow) {
+  let rec = null;
+  if (c.records?.length) {
+    rec = aggregateSubRecords(c.records, simNow, c.weights);
+  } else if (c.record?.s > 0) {
+    const r = c.record;
+    const recall2 = r.last && r.due <= simNow && r.s > 0 ? forgettingCurve((simNow - r.last) / DAY_MS, r.s, c.weights) : 1;
+    rec = { ...r, recall: recall2 };
+  }
+  const height = c.height;
+  const recall = rec ? rec.recall : 1;
+  const solid = recall < 0.9 ? height * recall : height;
+  return {
+    ...c,
+    record: rec || c.record,
+    recall,
+    solid,
+    hidden: false,
+    approximate: false
+  };
+}
+function cardExistedAt(c, targetMs, targetIso) {
+  if (c.bornDay && targetIso) return c.bornDay <= targetIso;
+  const minAdded = cardTimeMeta(c).minAdded;
+  if (minAdded && targetIso) return minAdded <= targetIso;
+  if (c.it?.at > 0) return c.it.at <= targetMs;
+  return true;
+}
+function projectMapAtOffset(map, offsetDays, {
+  nowMs: nowMs2 = Date.now(),
+  todayIso = "",
+  revlogIndex = null,
+  helpedEntries = [],
+  isLocal = true
+} = {}) {
+  const off = Math.round(Number(offsetDays) || 0);
+  if (!off || !map?.cards) return null;
+  const cards = /* @__PURE__ */ new Map();
+  const targetMs = nowMs2 + off * DAY_MS;
+  const targetIso = todayIso ? shiftIsoDay(todayIso, off) : "";
+  if (off > 0) {
+    const weatheringUids = [];
+    let visibleCount2 = 0, activeCount2 = 0, helpedCount2 = 0;
+    for (const c of map.cards) {
+      if (c.draft) continue;
+      const m = futureCardMetric(c, targetMs);
+      cards.set(c.uid, m);
+      visibleCount2++;
+      if (m.height > PILLAR_BASE_HEIGHT) activeCount2++;
+      if (m.helped > 0) helpedCount2 += m.helped;
+      if (m.height > PILLAR_BASE_HEIGHT && m.recall < 0.85) weatheringUids.push(c.uid);
+    }
+    return {
+      offsetDays: off,
+      targetIso,
+      cards,
+      courtAlpha: null,
+      weatheringUids,
+      approximateCount: 0,
+      summary: { visibleCount: visibleCount2, activeCount: activeCount2, weatheringCount: weatheringUids.length, helpedCount: helpedCount2 }
+    };
+  }
+  if (!isLocal) return null;
+  const countHelpedAt = buildHelpedFilter(helpedEntries, targetIso);
+  const courtAlpha = /* @__PURE__ */ new Map();
+  let approximateCount = 0, visibleCount = 0, activeCount = 0, weatheringCount = 0, helpedCount = 0;
+  for (const c of map.cards) {
+    if (c.draft) continue;
+    const subIds = c.subCardIds || (c.noteKey ? [`${c.noteKey}:0`] : []);
+    const histRecs = [];
+    for (const cid of subIds) {
+      const rows = revlogIndex?.get(cid);
+      if (!rows?.length) continue;
+      const h = replayCardAt(rows, targetMs, c.weights);
+      if (h) histRecs.push(h);
+    }
+    const existed = cardExistedAt(c, targetMs, targetIso);
+    const helped = existed ? countHelpedAt(c) : 0;
+    if (helped > 0 && c.courtObj) {
+      courtAlpha.set(c.courtObj, (courtAlpha.get(c.courtObj) || 0) + helped);
+    }
+    if (histRecs.length) {
+      const rec = aggregateSubRecords(histRecs, targetMs, c.weights);
+      const height = pillarHeight(rec);
+      const burned = Boolean(rec?.q === -1 && (rec.ivl >= BURN_MIN_DAYS || rec.s >= BURN_MIN_DAYS));
+      const shortTerm = height > PILLAR_BASE_HEIGHT && !burned && ((rec?.s || 0) < 7 || (rec?.reps || 0) <= 2);
+      const stage = burned ? 4 : rec?.reps > 0 && rec.s > 0 ? stageOf(rec.ivl || rec.s, rec.q ?? 2).id : 0;
+      const recall = rec ? rec.recall : 1;
+      const solid = recall < 0.9 ? height * recall : height;
+      const braced = rec?.lapses >= 1 || rec?.d >= 7.1;
+      visibleCount++;
+      if (height > PILLAR_BASE_HEIGHT) {
+        activeCount++;
+        if (recall < 0.85) weatheringCount++;
+      }
+      helpedCount += helped;
+      cards.set(c.uid, { ...c, record: rec, height, burned, shortTerm, stage, recall, solid, braced, helped, hidden: false, approximate: false });
+      continue;
+    }
+    if (!existed) {
+      cards.set(c.uid, { ...c, height: PILLAR_BASE_HEIGHT, solid: PILLAR_BASE_HEIGHT, recall: 1, burned: false, shortTerm: false, stage: 0, braced: false, helped: 0, hidden: true, approximate: false });
+      continue;
+    }
+    let totalLogs = 0;
+    for (const cid of subIds) {
+      const rows = revlogIndex?.get(cid);
+      if (!rows?.length) continue;
+      for (const r of rows) if (Number(r?.[0]) <= nowMs2) totalLogs++;
+    }
+    const totalReps = (c.records || []).reduce((sum, r) => sum + (Number(r?.reps) || 0), 0);
+    const missingHistory = totalReps > 0 && totalLogs < totalReps;
+    if (missingHistory) approximateCount++;
+    visibleCount++;
+    helpedCount += helped;
+    cards.set(c.uid, {
+      ...c,
+      record: null,
+      height: PILLAR_BASE_HEIGHT,
+      solid: PILLAR_BASE_HEIGHT,
+      recall: 1,
+      burned: false,
+      shortTerm: false,
+      stage: 0,
+      braced: false,
+      helped,
+      hidden: false,
+      approximate: missingHistory
+    });
+  }
+  return {
+    offsetDays: off,
+    targetIso,
+    cards,
+    courtAlpha,
+    weatheringUids: [],
+    approximateCount,
+    summary: { visibleCount, activeCount, weatheringCount, helpedCount }
+  };
+}
+
 // src/ui/pool-map-time-ui.js
 var COMPACT_ANCHORS = /* @__PURE__ */ new Set([-90, -30, -7, 0, 7, 30]);
 var CREATED_FILTER_IDS = ["mapCreatedToday", "mapCreatedWeek"];
@@ -13854,6 +13393,7 @@ function attachMapCreatedFilters(view, bar) {
 function closeMapPopovers(scene) {
   const pop = scene?.querySelector?.(".cw-map-slot-pop");
   if (!pop) return false;
+  pop._cwOnClose?.();
   pop.remove();
   return true;
 }
@@ -13877,7 +13417,7 @@ function attachMapTimeControls(view, scene, tools) {
     cls: "cw-map-btn cw-map-mode",
     attr: { "aria-label": t("mapTimeTip"), "aria-pressed": "false" }
   });
-  (0, import_obsidian12.setIcon)(toggleBtn, "clock");
+  (0, import_obsidian13.setIcon)(toggleBtn, "clock");
   toggleBtn.createSpan({ text: t("mapTimeShort") });
   const labelEl = bar.createSpan({ cls: "cw-map-time-lbl" });
   const slider = bar.createEl("input", {
@@ -13901,7 +13441,7 @@ function attachMapTimeControls(view, scene, tools) {
     cls: "cw-map-btn cw-map-time-play",
     attr: { "aria-label": t("mapTimePlay"), "aria-pressed": "false" }
   });
-  (0, import_obsidian12.setIcon)(playBtn, "play");
+  (0, import_obsidian13.setIcon)(playBtn, "play");
   const TIME_CACHE_CAP = 12;
   const getSnapshot = (d) => {
     if (!d) return null;
@@ -13964,6 +13504,7 @@ function attachMapTimeControls(view, scene, tools) {
       if (cv.metricOf?.(view.inspected)?.hidden) view.inspect(null);
       else view.refreshInspector?.();
     }
+    view.selectCtrl?.reconcile?.();
     view.mapHud?.syncLegend?.();
     view.mapHud?.syncHover?.();
     cv.invalidate();
@@ -13973,13 +13514,13 @@ function attachMapTimeControls(view, scene, tools) {
     playTimer = null;
     if (!playing) return;
     playing = false;
-    (0, import_obsidian12.setIcon)(playBtn, "play");
+    (0, import_obsidian13.setIcon)(playBtn, "play");
     playBtn.setAttribute("aria-pressed", "false");
     playBtn.setAttribute("aria-label", t("mapTimePlay"));
   }
   function startPlay() {
     playing = true;
-    (0, import_obsidian12.setIcon)(playBtn, "pause");
+    (0, import_obsidian13.setIcon)(playBtn, "pause");
     playBtn.setAttribute("aria-pressed", "true");
     playBtn.setAttribute("aria-label", t("mapTimePause"));
     let end = maxDays;
@@ -14104,7 +13645,7 @@ function openEmptySlotPopover(view, scene, slotName) {
   const head = pop.createDiv("cw-map-bar");
   head.createEl("strong", { text: (lit ? "🔦 " : "□ ") + slotName });
   const closeBtn = head.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
-  (0, import_obsidian12.setIcon)(closeBtn, "x");
+  (0, import_obsidian13.setIcon)(closeBtn, "x");
   closeBtn.onclick = () => pop.remove();
   pop.createDiv({ cls: "cw-hint", text: t("mapEmptySlotSub") });
   const acts = pop.createDiv("cw-actions cw-map-actions");
@@ -14121,7 +13662,7 @@ function openEmptySlotPopover(view, scene, slotName) {
     cv.spotlights = activeSpotlights(cur, todayIso);
     if (view.empty) renderEmptySlotBar(view, view.empty, view.map?.empty || []);
     cv.invalidate();
-    new import_obsidian12.Notice(t(lit ? "mapSpotlightCleared" : "mapSpotlightSet", { topic: slotName }));
+    new import_obsidian13.Notice(t(lit ? "mapSpotlightCleared" : "mapSpotlightSet", { topic: slotName }));
     pop.remove();
   };
   if (getInboxDir(p)) {
@@ -14133,7 +13674,7 @@ function openEmptySlotPopover(view, scene, slotName) {
         todayIso
       });
       if (!res.ok) {
-        new import_obsidian12.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       commitWithUndo(p, {
@@ -14171,10 +13712,10 @@ function renderEmptySlotBar(view, host, emptyList = []) {
 function attachMapMatchNav(view, bar) {
   const wrap = bar.createSpan({ cls: "cw-map-nav" });
   const prevBtn = wrap.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapPrevMatch") } });
-  (0, import_obsidian12.setIcon)(prevBtn, "chevron-left");
+  (0, import_obsidian13.setIcon)(prevBtn, "chevron-left");
   const pos = wrap.createSpan({ cls: "cw-map-pos" });
   const nextBtn = wrap.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapNextMatch") } });
-  (0, import_obsidian12.setIcon)(nextBtn, "chevron-right");
+  (0, import_obsidian13.setIcon)(nextBtn, "chevron-right");
   const sync = () => {
     const m = view.matches || [], total = view.map?.cards?.length || 0;
     const idx = view.inspected ? m.indexOf(view.inspected) : -1;
@@ -14210,10 +13751,18 @@ function bindMapKeys(view) {
       }
       return;
     }
+    if (!e.shiftKey && !e.altKey && (e.key === "z" || e.key === "Z") && getUndoCount()) {
+      e.preventDefault();
+      triggerLastUndo();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "Escape") {
       if (closeMapPopovers(view.sceneEl)) e.preventDefault();
-      else if (view.mapHud?.isLegendOpen?.()) {
+      else if (view.selectCtrl?.hasSelection?.()) {
+        e.preventDefault();
+        view.selectCtrl.clear();
+      } else if (view.mapHud?.isLegendOpen?.()) {
         e.preventDefault();
         view.mapHud.closeLegend();
       } else if (view.guideEl && !view.guideEl.hidden) {
@@ -14260,6 +13809,9 @@ function bindMapKeys(view) {
     } else if (e.key === " " && view.timeCtrl?.isOpen?.()) {
       e.preventDefault();
       view.timeCtrl.togglePlay?.();
+    } else if (e.key === "Enter" && view.multiSelected?.length >= 2) {
+      e.preventDefault();
+      view.selectCtrl?.walkSelected?.();
     } else if (e.key === "Enter" && view.inspected && !view.inspected.draft) {
       e.preventDefault();
       view.plugin?.walkFromMap?.({ item: view.inspected.it });
@@ -14269,6 +13821,1826 @@ function bindMapKeys(view) {
     }
   });
 }
+
+// src/ui/pool-map-selection-bar.js
+var shortChip = (s) => {
+  const str = String(s || "");
+  return str.length > 12 ? `${str.slice(0, 11)}…` : str;
+};
+function drawMultiSelectArcs(cv, roof) {
+  const raw = cv?.multiSelected;
+  if (!Array.isArray(raw) || raw.length < 2) {
+    if (cv) cv._multiArcLabels = null;
+    return;
+  }
+  const vis = raw.filter((c) => c && !cv.metricOf?.(c)?.hidden);
+  if (vis.length < 2) {
+    cv._multiArcLabels = null;
+    return;
+  }
+  const ctx = cv.ctx;
+  const labels = [];
+  ctx.save();
+  for (let i = 0; i < vis.length - 1; i++) {
+    const a = vis[i], b = vis[i + 1];
+    const p = roof(a), q = roof(b);
+    const lift = Math.min(95, Math.abs(p.x - q.x) / 3 + 22);
+    const cx = (p.x + q.x) / 2, cy = Math.min(p.y, q.y) - lift;
+    const mx = (p.x + q.x) / 2, my = 0.25 * p.y + 0.5 * cy + 0.25 * q.y;
+    const sameCourt = a.district === b.district && a.court === b.court;
+    const shared = sameCourt ? [] : sharedBridgeLinks(a, b, cv.map);
+    const isBridged = shared.length > 0;
+    const bid = a.noteKey && b.noteKey ? canonicalBridgeId(a.noteKey, b.noteKey) : "";
+    const verified = Boolean(bid && cv.verifiedBridges?.has(bid));
+    const previewHot = Boolean(!isBridged && cv.bridgePreviewHover && vis.length === 2);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.quadraticCurveTo(cx, cy, q.x, q.y);
+    if (isBridged) {
+      ctx.setLineDash([]);
+      ctx.lineWidth = verified ? 2.1 : 1.75;
+      ctx.strokeStyle = cv.hot[0];
+      ctx.stroke();
+      if (verified) {
+        ctx.fillStyle = cv.hot[0];
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 3.5);
+        ctx.lineTo(mx + 3.5, my);
+        ctx.lineTo(mx, my + 3.5);
+        ctx.lineTo(mx - 3.5, my);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (!cv.drag) labels.push({ x: mx, y: my - 11, text: `✓ [[${shared[0]}]]`, hot: true });
+    } else {
+      ctx.setLineDash(previewHot ? [6, 3] : [5, 4]);
+      ctx.lineWidth = previewHot ? 2.1 : 1.3;
+      ctx.strokeStyle = previewHot ? cv.hot[0] : cv.accent + "99";
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  cv._multiArcLabels = labels;
+}
+function drawMultiSelectBadges(cv, roof, label) {
+  const raw = cv?.multiSelected;
+  if (!Array.isArray(raw) || !raw.length) return;
+  const ctx = cv.ctx;
+  if (Array.isArray(cv._multiArcLabels) && typeof label === "function") {
+    for (const item of cv._multiArcLabels) {
+      label({ x: item.x, y: item.y }, item.text, false, item.hot ? cv.hot[0] : cv.accent);
+    }
+  }
+  ctx.save();
+  ctx.font = "700 10px system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (!c || cv.metricOf?.(c)?.hidden) continue;
+    const p = roof(c);
+    if (p.x < -12 || p.x > cv.width + 12 || p.y < -12 || p.y > cv.height + 12) continue;
+    const bx = p.x, by = p.y - 14;
+    ctx.fillStyle = cv.hot[0];
+    ctx.strokeStyle = cv.paper;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = cv.paper;
+    ctx.fillText(String(i + 1), bx, by + 0.5);
+  }
+  ctx.restore();
+}
+function attachMapSelection(view, scene) {
+  view.multiSelected = [];
+  const bar = scene.createDiv("cw-map-select-bar");
+  bar.hidden = true;
+  const syncCanvas = (invalidate = true) => {
+    const cv = view.canvas;
+    if (!cv) return;
+    const list = view.multiSelected || [];
+    cv.multiSelected = list.length ? list : null;
+    cv.multiSelectedSet = list.length ? new Set(list) : null;
+    if (!list.length) cv.bridgePreviewHover = false;
+    if (invalidate) cv.invalidate?.();
+  };
+  const walkSelected = () => {
+    const list = view.multiSelected || [];
+    if (list.length < 2) return false;
+    const intent = buildOrderedSelectionWalkIntent(list, {
+      label: t("mapSelectWalkLabel", { first: list[0].court || list[0].district || t("mapTitle"), n: list.length })
+    });
+    if (!intent) return false;
+    view.plugin?.walkFromMap?.(intent);
+    return true;
+  };
+  const setSelection = (next, { invalidate = true, closePops = true } = {}) => {
+    view.multiSelected = next;
+    if (closePops) closeMapPopovers(scene);
+    syncCanvas(invalidate);
+    renderBar();
+  };
+  const renderBar = () => {
+    const list = view.multiSelected || [];
+    bar.empty();
+    if (!list.length) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const main = bar.createDiv("cw-map-sel-main");
+    const chips = main.createDiv("cw-map-sel-chips");
+    list.forEach((c, idx) => {
+      const name = c.court || c.district || c.it?.file?.basename || `#${idx + 1}`;
+      const chip = chips.createEl("button", {
+        cls: "cw-map-sel-chip",
+        attr: { "aria-label": t("mapSelectRemoveTip", { name }) }
+      });
+      chip.createSpan({ cls: "cw-map-sel-num", text: String(idx + 1) });
+      chip.createSpan({ cls: "cw-map-sel-name", text: shortChip(name) });
+      chip.createSpan({ cls: "cw-map-sel-x", text: "×" });
+      chip.onclick = () => {
+        const { next } = removeMultiSelectionByUid(view.multiSelected, c.uid);
+        setSelection(next);
+      };
+    });
+    if (list.length === 2) {
+      const swapBtn = chips.createEl("button", {
+        cls: "cw-map-btn cw-map-sel-swap",
+        text: "⇄",
+        attr: { "aria-label": t("mapSelectSwap"), title: t("mapSelectSwap") }
+      });
+      swapBtn.onclick = () => setSelection(swapMultiSelectionOrder(view.multiSelected, 0, 1));
+    }
+    if (list.length === 1) {
+      main.createSpan({ cls: "cw-map-sel-hint", text: t("mapSelectNeedMore") });
+    } else {
+      const acts = main.createDiv("cw-map-sel-acts");
+      const walkBtn = acts.createEl("button", {
+        cls: "cw-map-btn mod-cta cw-map-sel-walk",
+        text: t("mapSelectWalkBtn", { n: list.length })
+      });
+      walkBtn.onclick = () => walkSelected();
+      const twoOnly = list.length !== 2;
+      const contrastBtn = acts.createEl("button", {
+        cls: "cw-map-btn cw-map-sel-contrast",
+        text: t("mapSelectContrastBtn"),
+        attr: twoOnly ? { title: t("mapSelectTwoOnly") } : {}
+      });
+      contrastBtn.disabled = twoOnly;
+      contrastBtn.onclick = () => {
+        if (view.multiSelected.length === 2) {
+          openContrastDraftPopover(view, scene, view.multiSelected[0], view.multiSelected[1]);
+        }
+      };
+      const tutorBtn = acts.createEl("button", {
+        cls: "cw-map-btn cw-map-sel-tutor",
+        text: t("mapSelectTutorBtn")
+      });
+      tutorBtn.onclick = () => launchContrastTutor(view, view.multiSelected);
+      const bridgeBtn = acts.createEl("button", {
+        cls: "cw-map-btn cw-map-sel-bridge",
+        text: t("mapSelectBridgeBtn"),
+        attr: twoOnly ? { title: t("mapSelectTwoOnly") } : {}
+      });
+      bridgeBtn.disabled = twoOnly;
+      bridgeBtn.onmouseenter = () => {
+        if (view.multiSelected.length === 2 && view.canvas) {
+          view.canvas.bridgePreviewHover = true;
+          view.canvas.invalidate?.();
+        }
+      };
+      bridgeBtn.onmouseleave = () => {
+        if (view.canvas && !scene.querySelector?.(".cw-map-select-pop")) {
+          view.canvas.bridgePreviewHover = false;
+          view.canvas.invalidate?.();
+        }
+      };
+      bridgeBtn.onclick = () => {
+        if (view.multiSelected.length === 2) {
+          const [a, b] = view.multiSelected;
+          openSkybridgePopover(view, scene, a, b, {
+            onOpenContrast: () => openContrastDraftPopover(view, scene, a, b)
+          });
+        }
+      };
+    }
+    const clearBtn = bar.createEl("button", {
+      cls: "cw-map-btn cw-map-sel-clear",
+      attr: { "aria-label": t("mapSelectClear"), title: t("mapSelectClear") }
+    });
+    (0, import_obsidian14.setIcon)(clearBtn, "x");
+    clearBtn.onclick = () => clear();
+  };
+  const toggle = (card) => {
+    const res = toggleMultiSelection(view.multiSelected, card, {
+      max: MAP_MULTI_SELECT_MAX,
+      seedCard: view.inspected
+    });
+    if (res.reason === "draft") {
+      new import_obsidian14.Notice(t("mapSelectNoDraft"));
+      return false;
+    }
+    if (res.reason === "max") {
+      new import_obsidian14.Notice(t("mapSelectMax", { max: MAP_MULTI_SELECT_MAX }));
+      return false;
+    }
+    if (!res.changed) return false;
+    if (view.inspected) view.inspect?.(null);
+    setSelection(res.next);
+    return true;
+  };
+  const clear = (invalidate = true) => {
+    if (!view.multiSelected?.length) return false;
+    setSelection([], { invalidate, closePops: true });
+    return true;
+  };
+  const onPick = (card, mod = null) => {
+    if (mod?.shift || mod?.mod) {
+      if (card) toggle(card);
+      return;
+    }
+    if (view.multiSelected?.length) clear(false);
+    view.inspect?.(card);
+  };
+  const reconcile = () => {
+    const prev = view.multiSelected || [];
+    if (!prev.length) return;
+    const next = reconcileMultiSelection(prev, view.map, {
+      metricOf: view.canvas?.metricOf ? (c) => view.canvas.metricOf(c) : null
+    });
+    if (next.length !== prev.length || next.some((c, i) => c !== prev[i])) {
+      setSelection(next, { closePops: next.length < 2 });
+    }
+  };
+  const restore = (uids) => {
+    const next = reconcileMultiSelection(uids, view.map, {
+      metricOf: view.canvas?.metricOf ? (c) => view.canvas.metricOf(c) : null
+    });
+    if (next.length) setSelection(next, { closePops: false });
+  };
+  return {
+    el: bar,
+    toggle,
+    onPick,
+    clear,
+    reconcile,
+    restore,
+    walkSelected,
+    has: (card) => Boolean(card && (view.multiSelected || []).some((c) => c === card || c.uid === card.uid)),
+    hasSelection: () => Boolean(view.multiSelected?.length),
+    dispose: () => {
+      view.multiSelected = [];
+      if (view.canvas) {
+        view.canvas.multiSelected = null;
+        view.canvas.multiSelectedSet = null;
+        view.canvas.bridgePreviewHover = false;
+      }
+      bar.remove?.();
+    }
+  };
+}
+
+// src/ui/pool-map-shapes.js
+var PALETTES = MAP_PALETTES.default;
+function drawStarMark(ctx, x, y, r, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 - Math.PI / 2;
+    const rad = i % 2 === 0 ? r : r * 0.36;
+    const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+function drawPrism(cv, cx, cy, w, d, z0, z1, colors, opts = {}) {
+  const a = cv.rect(cx, cy, w, d, z0), b = cv.rect(cx, cy, w, d, z1);
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    if ((b[j].x - b[i].x) * (a[i].y - b[i].y) >= (b[j].y - b[i].y) * (a[i].x - b[i].x)) continue;
+    cv.path([a[i], a[j], b[j], b[i]], colors[b[i].y < b[j].y ? 1 : 2]);
+    if (opts.braced) {
+      cv.path([a[i], b[j]], null, cv.ink, false);
+      cv.path([a[j], b[i]], null, cv.ink, false);
+    }
+  }
+  cv.path(b, opts.roofFill || colors[0], opts.roofStroke || null);
+  return b;
+}
+function collectBridgeNeighbors(target, map, { verifiedBridges = null, metricOf = null, limit = 12 } = {}) {
+  if (!target?.links?.length || !map) return [];
+  const byCard = /* @__PURE__ */ new Map();
+  const visit = (k, a) => {
+    if (!a || a === target || a.draft) return;
+    if (a.district === target.district && a.court === target.court) return;
+    if (metricOf?.(a)?.hidden) return;
+    let entry = byCard.get(a);
+    if (!entry) {
+      const bid = target.noteKey && a.noteKey ? canonicalBridgeId(target.noteKey, a.noteKey) : "";
+      entry = { card: a, linkKeys: /* @__PURE__ */ new Set(), verified: !!(bid && verifiedBridges?.has(bid)), crossDistrict: a.district !== target.district };
+      byCard.set(a, entry);
+    }
+    entry.linkKeys.add(k);
+  };
+  if (map.linkIndex) {
+    const megaLimit = Math.max(35, Math.round((map.cards?.length || 0) * 0.025));
+    for (const k of target.links) {
+      const bucket = map.linkIndex.get(k);
+      if (!bucket || bucket.length > megaLimit) continue;
+      for (const a of bucket) visit(k, a);
+    }
+  } else if (map.cards) {
+    for (const a of map.cards) {
+      for (const k of target.links) if (a.links?.includes(k)) visit(k, a);
+    }
+  }
+  const items = [...byCard.values()].map((entry) => ({
+    ...entry,
+    sharedLinks: [...entry.linkKeys].map((k) => map.linkNames?.get(k) || k)
+  }));
+  items.sort((a, b) => Number(b.verified) - Number(a.verified) || Number(b.crossDistrict) - Number(a.crossDistrict) || (b.card.record?.s || 0) - (a.card.record?.s || 0) || String(a.card.uid).localeCompare(String(b.card.uid)));
+  return limit > 0 ? items.slice(0, limit) : items;
+}
+function drawGrid(cv) {
+  const { w, h } = cv.map, ctx = cv.ctx, step = w / 20, m = 18 * step;
+  ctx.save();
+  ctx.globalAlpha = cv.cyber ? cv.alphaMode ? 0.3 : 0.62 : cv.alphaMode ? 0.25 : 0.45;
+  ctx.strokeStyle = cv.gridColor;
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  for (let i = -18; i <= 18; i++) {
+    const u = i * step;
+    const a = cv.project(u, -m), b = cv.project(u, m);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    const c = cv.project(-m, u), d = cv.project(m, u);
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = cv.alphaMode ? 0.45 : 0.9;
+  ctx.lineWidth = 0.9;
+  cv.path(cv.rect(0, 0, w, h, 0), null, (cv.cyber ? cv.accent : cv.edge) + "66");
+  ctx.restore();
+}
+function drawFloor(cv) {
+  const { w, h, districts, empty } = cv.map, ctx = cv.ctx, xrayActive = cv.xray || cv._legendXray;
+  ctx.save();
+  for (const d of districts) {
+    const x = d.x + d.w / 2, y = d.y + d.h / 2, gap = Math.min(3.5, d.w / 8, d.h / 8);
+    const dLive = (d.active || 0) + (d.helpedHits || 0) + (d.tutored || 0) > 0;
+    const filterHas = cv.filteredDistricts ? cv.filteredDistricts.has(d) : !cv.filter || d.cards.some((c) => cv.filter.has(c));
+    const baseAlpha = !filterHas ? 0.14 : cv.boundaryMode && d.boundaryZone === "neutral" ? 0.28 : xrayActive ? cv.alphaMode && !dLive ? 0.14 : 0.24 : cv.alphaMode ? dLive ? 0.62 : 0.24 : 0.78;
+    ctx.globalAlpha = baseAlpha;
+    const topRect = cv.rect(x, y, d.w - gap, d.h - gap, 0);
+    cv.path(cv.rect(x, y, d.w - gap, d.h - gap, -3), cv.edge);
+    cv.path(topRect, cv.base);
+    for (const r of d.courts) {
+      const g = Math.min(3.4, r.w / 6, r.h / 6);
+      const alphaHits = cv.timeState?.courtAlpha ? cv.timeState.courtAlpha.get(r) || 0 : r.alphaHits;
+      const fill = alphaHits > 0 ? cv.cbd : r.active > 0 ? cv.litSlab : cv.slab;
+      const hotCourt = r === cv.focusedCourt || r === cv.hoveredCourt;
+      const stroke = hotCourt ? cv.accent : alphaHits > 0 ? cv.alphaMode ? cv.accent + "88" : cv.accent + "55" : null;
+      if (cv.alphaMode && filterHas) {
+        ctx.globalAlpha = alphaHits > 0 ? 0.95 : r.active > 0 ? 0.78 : 0.18;
+      }
+      const rectPts = cv.rect(r.x + r.w / 2, r.y + r.h / 2, r.w - g, r.h - g, 0);
+      if (hotCourt) {
+        ctx.save();
+        ctx.lineWidth = r === cv.focusedCourt ? 1.6 : 1.1;
+        cv.path(rectPts, fill, stroke);
+        ctx.restore();
+      } else cv.path(rectPts, fill, stroke);
+    }
+    ctx.globalAlpha = !filterHas ? 0.22 : cv.boundaryMode && d.boundaryZone === "neutral" ? 0.42 : xrayActive ? 0.72 : cv.alphaMode && !dLive ? 0.35 : 1;
+    cv.path(topRect, null, cv.edge);
+    if (cv.boundaryMode && filterHas) {
+      if (d.boundaryZone === "cliff" || d.boundaryZone === "novice_cliff") {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = d.boundaryZone === "novice_cliff" ? 1.9 : 1.6;
+        cv.path(topRect, cv.cliffFill, cv.cliffStroke);
+        if (d.boundaryZone === "novice_cliff" && d.w > 10 && d.h > 10) {
+          ctx.lineWidth = 1.1;
+          cv.path(cv.rect(x, y, d.w - gap - 5, d.h - gap - 5, 0), null, cv.cliffStroke);
+        }
+        ctx.restore();
+      } else if (d.boundaryZone === "watchtower" || d.boundaryZone === "sovereign") {
+        ctx.save();
+        ctx.lineWidth = d.boundaryZone === "watchtower" || d.sovereignPolicy === "redline" ? 1.6 : 1.1;
+        cv.path(topRect, null, cv.accent + (d.sovereignPolicy === "redline" ? "cc" : d.boundaryZone === "watchtower" ? "aa" : "55"));
+        ctx.restore();
+      }
+    }
+  }
+  ctx.restore();
+  cv.emptyHits = [];
+  if (!empty.length) return;
+  ctx.save();
+  const n = empty.length, side = Math.min(w / Math.max(1, n), 24);
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * side, y = -h / 2 - side * 0.8, sz = side * 0.8;
+    const lit = cv.spotlights?.has(String(empty[i] || "").toLowerCase());
+    const hot = cv.hoveredEmpty?.name === empty[i];
+    ctx.setLineDash(lit ? [] : [3, 3]);
+    ctx.lineWidth = lit ? 1.5 : 1;
+    cv.path(cv.rect(x, y, sz, sz, 0), hot || lit ? cv.cbd : cv.base, hot || lit ? cv.hot[0] : cv.accent);
+    const p = cv.project(x, y, 0);
+    cv.emptyHits.push({ name: empty[i], x: p.x, y: p.y, r: Math.max(10, sz * p.k * 0.68), lit });
+  }
+  ctx.restore();
+}
+function drawFoundations(cv, time) {
+  const showShallow = cv.xray || cv._legendXray || cv.shallowHighlight || cv._legendShallow || cv.selected?.topology?.shallowTower || cv.hovered?.topology?.shallowTower;
+  if (!cv.map.tutoredCount && !cv.pulses.length && !showShallow) return;
+  const ctx = cv.ctx;
+  const list = !cv.map.tutoredCount && !cv.pulses.length && !cv.xray && !cv._legendXray && !cv.shallowHighlight && !cv._legendShallow ? cv.selected && cv.hovered && cv.selected !== cv.hovered ? [cv.selected, cv.hovered] : [cv.selected || cv.hovered] : cv.order;
+  for (const c of list) {
+    if (!c) continue;
+    const m = cv.metricOf ? cv.metricOf(c) : c;
+    if (m.hidden) continue;
+    const inLegend = !cv.legendHighlight || cv.legendHighlight.has(c);
+    const shallow = !(c.depth > 0) && c.topology?.shallowTower > 0 && (cv.xray || cv.shallowHighlight || cv._legendShallow || c === cv.selected || c === cv.hovered);
+    if (shallow) {
+      const topCenter2 = cv.project(c.x, c.y, 0), botCenter2 = cv.project(c.x, c.y, -12);
+      const r2 = c.size * topCenter2.k * 0.55;
+      if (topCenter2.x < -r2 || topCenter2.x > cv.width + r2 || botCenter2.y < -r2 || topCenter2.y > cv.height + r2) continue;
+      const top2 = cv.rect(c.x, c.y, c.size * 0.86, c.size * 0.86, 0);
+      const bot2 = cv.rect(c.x, c.y, c.size * 0.68, c.size * 0.68, -12);
+      const stroke = c.topology.shallowTower >= 2 ? cv.accent + "88" : cv.edge + "88";
+      ctx.save();
+      if (!inLegend) ctx.globalAlpha = 0.14;
+      ctx.setLineDash([2.5, 2.5]);
+      ctx.lineWidth = 1;
+      cv.path(bot2, null, stroke);
+      for (let i = 0; i < 4; i++) cv.path([top2[i], bot2[i]], null, stroke, false);
+      ctx.restore();
+      continue;
+    }
+    if (!(c.depth > 0)) continue;
+    const d = cv.foundationDepthAt(c, time);
+    if (!(d > 0)) continue;
+    const topCenter = cv.project(c.x, c.y, 0), botCenter = cv.project(c.x, c.y, -d);
+    const r = c.size * topCenter.k * 0.55;
+    if (topCenter.x < -r || topCenter.x > cv.width + r || botCenter.y < -r || topCenter.y > cv.height + r) continue;
+    const inFilter = !cv.filter || cv.filter.has(c);
+    const muted = (c !== cv.selected || c === cv.activeWalk && !inFilter) && c !== cv.hovered && (!inFilter || !inLegend);
+    const top = cv.rect(c.x, c.y, c.size * 0.86, c.size * 0.86, 0);
+    const bot = cv.rect(c.x, c.y, c.size * 0.68, c.size * 0.68, -d);
+    ctx.save();
+    ctx.globalAlpha = muted ? 0.14 : cv._legendXray && inLegend ? 0.95 : cv.xray ? 0.92 : cv.alphaMode ? 0.9 : 0.85;
+    cv.path(bot, cv.root[2], cv.accent + "66");
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      if ((top[j].x - top[i].x) * (bot[i].y - top[i].y) >= (top[j].y - top[i].y) * (bot[i].x - top[i].x)) continue;
+      cv.path([top[i], top[j], bot[j], bot[i]], cv.root[top[i].y < top[j].y ? 1 : 2]);
+    }
+    for (let z = 10; z < d - 1; z += 10) {
+      const wRib = c.size * (0.86 - 0.18 * (z / d));
+      cv.path(cv.rect(c.x, c.y, wRib, wRib, -z), null, cv.accent + "55");
+    }
+    ctx.restore();
+  }
+}
+function drawGhostPreview(cv, time) {
+  const gp = cv.ghostPreview;
+  if (!gp) return false;
+  const now = time || 0;
+  if (gp._start == null) gp._start = now;
+  const settled = reducedMotion() || now - gp._start >= 1400;
+  const ctx = cv.ctx, pulse = settled ? 0.78 : 0.55 + 0.35 * Math.sin(now * 5e-3);
+  const a = cv.rect(gp.x, gp.y, gp.size, gp.size, 0), b = cv.rect(gp.x, gp.y, gp.size, gp.size, gp.height || 11);
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.setLineDash([3, 2]);
+  ctx.lineWidth = 1.4;
+  cv.path(a, cv.accent + "28", cv.hot[0]);
+  for (let i = 0; i < 4; i++) cv.path([a[i], b[i]], null, cv.hot[0], false);
+  cv.path(b, cv.accent + "18", cv.hot[0]);
+  ctx.restore();
+  return !settled;
+}
+function drawPillar(cv, c, time) {
+  const m = cv.metricOf ? cv.metricOf(c) : c;
+  if (m.hidden) return;
+  const { x, y, size } = c, height = m.height, ctx = cv.ctx;
+  const inFilter = !cv.filter || cv.filter.has(c), inLegend = !cv.legendHighlight || cv.legendHighlight.has(c);
+  const bridgeHot = c === cv.bridgeFocus;
+  const multiSel = Boolean(cv.multiSelectedSet?.has(c));
+  const selected = multiSel || c === cv.selected && (inFilter || c !== cv.activeWalk) || c === cv.activeWalk && inFilter;
+  const hovered = c === cv.hovered;
+  const muted = !selected && !hovered && !bridgeHot && (!inFilter || !inLegend);
+  const h = c.draft ? height : cv.pillarHeightAt(c, time);
+  const top = cv.project(x, y, h), bottom = cv.project(x, y);
+  const r = size * top.k * 0.52;
+  if (top.x < -r || top.x > cv.width + r || top.y > cv.height + r || bottom.y < -r) return;
+  if (inFilter) cv.hits.push({ c, top, bottom, r });
+  if (c.draft) {
+    const a = cv.rect(x, y, size, size, 0), b = cv.rect(x, y, size, size, h);
+    const stroke = selected || hovered ? cv.hot[0] : cv.accent;
+    ctx.save();
+    if (muted) ctx.globalAlpha = 0.2;
+    ctx.setLineDash([3, 3]);
+    cv.path(a, cv.accent + "1c", stroke);
+    for (let i = 0; i < 4; i++) cv.path([a[i], b[i]], null, stroke, false);
+    cv.path(b, null, stroke);
+    cv.path([b[0], b[2]], null, stroke + "66", false);
+    ctx.restore();
+    if (c.alphaBoost) drawStarMark(ctx, top.x, top.y - 6, Math.max(3.8, Math.min(5.5, r * 0.42)), cv.hot[0]);
+    return;
+  }
+  const active = height > PILLAR_BASE_HEIGHT, ready = c.category === "outline_ready";
+  const hollow = c.category === "fleeting_pseudo" || c.category === "empty_shell";
+  const isDormant = height === PILLAR_BASE_HEIGHT && !m.helped && !c.tutorCount && !selected && !hovered;
+  const shortGlass = active && !m.burned && m.shortTerm && !selected && !hovered && !bridgeHot;
+  const healthPal = !cv.healthMode ? null : c.category === "active_fsrs" || ready ? cv.healthGood || cv.blue : c.category === "overgrown_or_dupid" || c.category === "elliptical_stem" ? cv.healthWarn || cv.rock : c.category === "anki_legacy" ? cv.legacy : cv.healthBad || cv.rock;
+  const colors = m.burned ? cv.monument : selected || hovered || bridgeHot ? cv.hot : healthPal ? healthPal : shortGlass ? cv.glass || cv.blue : active ? cv.blue : ready ? cv.fresh : c.category === "anki_legacy" ? cv.legacy : cv.rock;
+  ctx.save();
+  if (muted) ctx.globalAlpha = 0.13;
+  else if (cv.alphaMode && isDormant) ctx.globalAlpha = 0.11;
+  else if (shortGlass) ctx.globalAlpha = 0.8;
+  if (c.topology?.isHub && inFilter) {
+    ctx.strokeStyle = cv.accent + "66";
+    ctx.lineWidth = 0.9;
+    for (const mult of [1.28, 1.46]) cv.path(cv.rect(x, y, size * mult, size * mult, 0.1), null, cv.accent + "55");
+  }
+  if (c === cv.activeWalk && inFilter) {
+    ctx.strokeStyle = cv.accent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.45), Math.max(4, r * 0.78), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (bridgeHot) {
+    ctx.strokeStyle = cv.hot[0];
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(8, r * 1.52), Math.max(4, r * 0.82), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (multiSel) {
+    ctx.strokeStyle = cv.hot[0];
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(9, r * 1.62), Math.max(4.8, r * 0.88), 0, 0, 7);
+    ctx.stroke();
+    ctx.strokeStyle = cv.accent;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(6.5, r * 1.28), Math.max(3.5, r * 0.68), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (m.helped > 0) {
+    ctx.strokeStyle = cv.hot[0] + "99";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(bottom.x, bottom.y, Math.max(7, r * 1.48), Math.max(3.8, r * 0.8), 0, 0, 7);
+    ctx.stroke();
+  }
+  if (c.depth > 0) cv.path(cv.rect(x, y, size * 1.16, size * 1.16, 0.4), cv.root[2], cv.accent + "88");
+  if ((active || m.braced || m.burned) && !(cv.alphaMode && isDormant)) {
+    cv.path(cv.rect(x + size / 6, y + size / 8, size * 1.25, size * 1.18, 0), cv.shadow);
+  }
+  if (m.braced || c.category === "overgrown_or_dupid") drawPrism(cv, x, y, size * 1.24, size * 1.24, 0, 2.4, cv.rock, { roofStroke: cv.ink + "66" });
+  const roofStroke = selected || hovered || hollow || ready && r > 6 || m.stage >= 2 ? m.stage >= 3 ? cv.hot[0] : colors[2] : shortGlass ? cv.accent + "aa" : active && !m.burned && !cv.healthMode ? cv.hot[0] + "88" : null;
+  const tag = String(c.it?.typeTag || "").toLowerCase();
+  let roofQuad;
+  if (!hollow && tag === "#ct/contrast" && (active || r > 4.5)) {
+    const dirs = cv.sa >= 0 ? [-1, 1] : [1, -1];
+    for (const dir of dirs) {
+      roofQuad = drawPrism(cv, x + dir * size * 0.24, y, size * 0.42, size * 0.86, 0, h, colors, { braced: m.braced, roofStroke });
+    }
+    roofQuad = cv.rect(x, y, size, size, h);
+  } else if (!hollow && tag === "#ct/correction" && h > 8) {
+    const splitZ = h * 0.52;
+    drawPrism(cv, x, y, size, size, 0, splitZ, colors, { braced: m.braced, roofStroke: cv.ink + "55" });
+    roofQuad = drawPrism(cv, x, y, size * 0.78, size * 0.78, splitZ, h, colors, { braced: m.braced, roofStroke });
+  } else {
+    roofQuad = drawPrism(cv, x, y, size, size, 0, h, colors, {
+      braced: m.braced,
+      roofFill: hollow ? cv.slab : colors[0],
+      roofStroke
+    });
+  }
+  if (shortGlass && h > 9) {
+    for (let z = 8; z < h - 2; z += 8) cv.path(cv.rect(x, y, size, size, z), null, cv.accent + "44");
+  }
+  if (!hollow && tag === "#ct/check" && active) {
+    drawPrism(cv, x, y, size * 1.12, size * 1.12, h, h + 2, colors, { roofStroke: cv.hot[0] });
+    drawPrism(cv, x, y, size * 0.34, size * 0.34, h + 2, h + 4.4, cv.hot, { roofStroke: cv.accent });
+  }
+  if (m.burned || m.stage >= 3) {
+    const lift = !hollow && tag === "#ct/check" && active ? 4.4 : 0;
+    const cap = cv.rect(x, y, size * 0.62, size * 0.62, h + lift + (m.burned ? 2.6 : 1.6));
+    cv.path(cap, m.burned ? cv.monument[0] : cv.hot[0], cv.accent);
+  }
+  if (m.helped > 0) drawStarMark(ctx, top.x, top.y - 7, clamp(r * 0.45, 4.5, 6.5), cv.hot[0]);
+  const predObj = c === cv.activeWalk && inFilter && cv.predictions?.[cv.hint];
+  const pred = typeof predObj === "number" ? predObj : predObj?.h;
+  if (height - h > 0.5 && h === m.solid || pred) {
+    const z = pred || height, decay = !pred && m.recall < 0.85;
+    const wColor = pred ? cv.accent : decay ? cv.weatherWarn || cv.cliffStroke || cv.edge : m.recall >= 0.7 ? cv.hot[0] : cv.edge;
+    const roof = cv.rect(x, y, size, size, z);
+    ctx.save();
+    ctx.lineWidth = pred || decay ? 1.35 : 0.9;
+    ctx.setLineDash([2, 2]);
+    cv.path(roof, null, wColor);
+    roof.forEach((p, i) => cv.path([p, roofQuad[i]], null, wColor, false));
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// src/ui/pool-map-overlays.js
+var RULER_DAY_TICKS = [0, 1, 7, 30, 180].map((d) => [d, d ? pillarHeight({ s: d, reps: 1 }) : 0]);
+var RULER_DEPTH_TICKS = [1, 3, 6].map((n) => [n, tutorFoundationDepth(n)]);
+function drawPulses(cv, time) {
+  if (!cv.pulses.length) return false;
+  const ctx = cv.ctx, keep = [];
+  for (const p of cv.pulses) {
+    const dur = p.kind === "milestone" || p.kind === "burn" || p.kind === "bridge" ? 1100 : 750;
+    const f = clamp((time - p.start) / dur, 0, 1);
+    if (f >= 1) continue;
+    keep.push(p);
+    const c = p.card;
+    if (!c) continue;
+    const bottom = cv.project(c.x, c.y, 0), top = cv.project(c.x, c.y, c.height);
+    ctx.save();
+    ctx.globalAlpha = 1 - f * 0.85;
+    if (p.kind === "milestone") {
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.6;
+      for (const delay of [0, 0.25]) {
+        const g = clamp((f - delay) / (1 - delay), 0, 1);
+        if (g > 0) {
+          ctx.globalAlpha = (1 - g) * 0.9;
+          ctx.beginPath();
+          ctx.ellipse(bottom.x, bottom.y, 44 * g, 23 * g, 0, 0, 7);
+          ctx.stroke();
+        }
+      }
+      const grad = ctx.createLinearGradient(top.x, top.y, top.x, top.y - 46);
+      grad.addColorStop(0, cv.accent + "cc");
+      grad.addColorStop(1, cv.accent + "00");
+      ctx.globalAlpha = (1 - f) * 0.85;
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(top.x, top.y - 46 * (0.4 + 0.6 * f));
+      ctx.stroke();
+    } else if (p.kind === "rescue") {
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.5;
+      for (const s of [1, 0.68]) {
+        ctx.beginPath();
+        ctx.ellipse(bottom.x, bottom.y, 38 * f * s, 20 * f * s, 0, 0, 7);
+        ctx.stroke();
+      }
+    } else if (p.kind === "burn") {
+      ctx.strokeStyle = cv.monument[0];
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 42 * f, 22 * f, 0, 0, 7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(top.x, top.y, 12 * (0.5 + f * 0.8), 0, 7);
+      ctx.stroke();
+    } else if (p.kind === "star") {
+      drawStarMark(ctx, top.x, top.y - 10 - 20 * f, 6 * (1 - f * 0.3), cv.hot[0]);
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        ctx.beginPath();
+        ctx.moveTo(top.x + Math.cos(a) * (6 + 10 * f), top.y - 10 + Math.sin(a) * (6 + 10 * f));
+        ctx.lineTo(top.x + Math.cos(a) * (12 + 18 * f), top.y - 10 + Math.sin(a) * (12 + 18 * f));
+        ctx.stroke();
+      }
+    } else if (p.kind === "checkin") {
+      ctx.strokeStyle = cv.edge;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 26 * f, 14 * f, 0, 0, 7);
+      ctx.stroke();
+    } else if (p.kind === "dig") {
+      const tip = cv.project(c.x, c.y, -(c.depth || 0)), top0 = cv.project(c.x, c.y, 0);
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.5;
+      for (const s of [1, 0.62]) {
+        ctx.beginPath();
+        ctx.ellipse(tip.x, tip.y, 34 * f * s, 18 * f * s, 0, 0, 7);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(top0.x, top0.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+      if (p.label) {
+        ctx.globalAlpha = 1 - f * 0.75;
+        ctx.fillStyle = cv.accent;
+        ctx.font = "600 11px system-ui";
+        ctx.textAlign = "center";
+        ctx.fillText("↓ " + p.label, tip.x, tip.y + 14 + 10 * f);
+      }
+      ctx.restore();
+      continue;
+    } else if (p.kind === "bridge") {
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.6;
+      for (const s of [1, 0.65]) {
+        ctx.beginPath();
+        ctx.ellipse(bottom.x, bottom.y, 40 * f * s, 21 * f * s, 0, 0, 7);
+        ctx.stroke();
+      }
+      const r = 5 + 9 * f;
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y - r);
+      ctx.lineTo(top.x + r, top.y);
+      ctx.lineTo(top.x, top.y + r);
+      ctx.lineTo(top.x - r, top.y);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (p.kind === "solidify") {
+      ctx.strokeStyle = cv.hot[0];
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 38 * f, 20 * f, 0, 0, 7);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.ellipse(bottom.x, bottom.y, 36 * f, 19 * f, 0, 0, 7);
+      ctx.stroke();
+    }
+    const label = p.label || (p.from != null && Math.round(c.height - p.from) !== 0 ? (c.height - p.from > 0 ? "+" : "") + Math.round(c.height - p.from) : "");
+    if (label) {
+      ctx.globalAlpha = 1 - f * 0.75;
+      ctx.fillStyle = p.kind === "checkin" ? cv.edge : p.kind === "burn" ? cv.monument[0] : cv.accent;
+      ctx.font = "600 11px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText(label, top.x + 8, top.y - 14 - 18 * f);
+    }
+    ctx.restore();
+  }
+  cv.pulses = keep;
+  return keep.length > 0;
+}
+function drawOverlays(cv, time) {
+  const ctx = cv.ctx;
+  ctx.save();
+  const inF = (c) => c && (!cv.filter || cv.filter.has(c)) && !cv.metricOf?.(c)?.hidden;
+  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null;
+  const selectedVis = inF(cv.selected) ? cv.selected : null;
+  const target = cv.hovered || selectedVis || activeVis;
+  cv.districtHits = [];
+  cv.courtHits = [];
+  const roof = (a) => cv.project(a.x, a.y, cv.metricOf ? cv.metricOf(a).height : a.height);
+  const arc = (a, b, color) => {
+    const p = roof(a), q = roof(b), lift = Math.min(95, Math.abs(p.x - q.x) / 3 + 18);
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.quadraticCurveTo((p.x + q.x) / 2, Math.min(p.y, q.y) - lift, q.x, q.y);
+    ctx.stroke();
+  };
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  if (target?.duplicate) {
+    const group2 = cv.map.duplicates.find((g) => g[0].id === target.id);
+    if (group2) {
+      for (const a of group2) if (a !== target) arc(target, a, cv.ink + "99");
+    }
+  }
+  if (cv.trail.length && activeVis && cv.trail.at(-1) !== activeVis) arc(cv.trail.at(-1), activeVis, cv.accent);
+  ctx.setLineDash([]);
+  if (cv.trail.length > 1) {
+    const trailRoofs = cv.trail.map(roof);
+    cv.path(cv.trail.map((a) => cv.project(a.x, a.y)), null, cv.edge, false);
+    ctx.save();
+    ctx.lineWidth = cv.playMode ? 1.1 + (cv.flowTier || 0) * 0.35 : 1;
+    if (cv.playMode && (cv.flowTier || 0) >= 2) {
+      ctx.shadowColor = cv.accent;
+      ctx.shadowBlur = 4 + cv.flowTier * 2;
+    }
+    cv.path(trailRoofs, null, cv.accent, false);
+    ctx.restore();
+    ctx.fillStyle = cv.accent;
+    for (const p of trailRoofs) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5, 0, 7);
+      ctx.fill();
+    }
+  }
+  let anim = false;
+  if (cv.goalCelebrate) {
+    const rawF = (time - cv.goalCelebrate.start) / 1400;
+    if (rawF >= 1 || !cv.trail.length) cv.goalCelebrate = null;
+    else {
+      anim = true;
+      const f = clamp(rawF, 0, 1);
+      const idx = f * (cv.trail.length - 1), lo = Math.floor(idx), hi = Math.min(cv.trail.length - 1, lo + 1);
+      const p0 = roof(cv.trail[lo]), p1 = roof(cv.trail[hi]), t0 = idx - lo;
+      const sx = p0.x + (p1.x - p0.x) * t0, sy = p0.y + (p1.y - p0.y) * t0;
+      ctx.save();
+      ctx.strokeStyle = cv.hot[0];
+      ctx.fillStyle = cv.hot[0];
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, 7);
+      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 12, 0, 7);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  if (cv.ghostPreview?.bridgeTargets?.length) {
+    const gp = cv.ghostPreview;
+    const gRoof = cv.project(gp.x, gp.y, gp.height || 11);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.25;
+    for (const a of gp.bridgeTargets) {
+      const q = roof(a), lift = Math.min(95, Math.abs(gRoof.x - q.x) / 3 + 18);
+      ctx.strokeStyle = cv.hot[0] + "99";
+      ctx.beginPath();
+      ctx.moveTo(gRoof.x, gRoof.y);
+      ctx.quadraticCurveTo((gRoof.x + q.x) / 2, Math.min(gRoof.y, q.y) - lift, q.x, q.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const bridgeLabels = [];
+  if (target?.links.length) {
+    const neighbors = collectBridgeNeighbors(target, cv.map, {
+      verifiedBridges: cv.verifiedBridges,
+      metricOf: cv.metricOf ? (a) => cv.metricOf(a) : null,
+      limit: 12
+    });
+    const targetRoof = roof(target), focus = cv.bridgeFocus;
+    for (let i = 0; i < neighbors.length; i++) {
+      const { card: a, sharedLinks, verified } = neighbors[i];
+      const isFocus = focus === a;
+      const q = roof(a), lift = Math.min(95, Math.abs(targetRoof.x - q.x) / 3 + 18);
+      const cx = (targetRoof.x + q.x) / 2, cy0 = Math.min(targetRoof.y, q.y) - lift;
+      const mx = (targetRoof.x + q.x) / 2, my = 0.25 * targetRoof.y + 0.5 * cy0 + 0.25 * q.y;
+      ctx.save();
+      if (focus && !isFocus) ctx.globalAlpha = 0.25;
+      if (isFocus || verified) {
+        ctx.setLineDash([]);
+        ctx.lineWidth = isFocus ? 2.4 : 1.7;
+        ctx.strokeStyle = cv.hot[0];
+        ctx.beginPath();
+        ctx.moveTo(targetRoof.x, targetRoof.y);
+        ctx.quadraticCurveTo(cx, cy0, q.x, q.y);
+        ctx.stroke();
+        ctx.fillStyle = cv.hot[0];
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 3.5);
+        ctx.lineTo(mx + 3.5, my);
+        ctx.lineTo(mx, my + 3.5);
+        ctx.lineTo(mx - 3.5, my);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = cv.accent + "77";
+        ctx.beginPath();
+        ctx.moveTo(targetRoof.x, targetRoof.y);
+        ctx.quadraticCurveTo(cx, cy0, q.x, q.y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = isFocus || verified ? cv.hot[0] : cv.accent;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, isFocus ? 4 : 2.2, 0, 7);
+      ctx.fill();
+      ctx.restore();
+      if ((isFocus || i < 2 && cv.zoom >= 0.9 && !cv.drag) && sharedLinks[0]) {
+        bridgeLabels.push({ x: mx, y: my - 11, text: `[[${sharedLinks[0]}]]`, hot: isFocus || verified });
+      }
+    }
+  }
+  drawMultiSelectArcs(cv, roof);
+  if (target?.depth > 0 && !cv.xray) {
+    const d = cv.foundationDepthAt ? cv.foundationDepthAt(target, time) : target.depth;
+    const top = cv.rect(target.x, target.y, target.size * 0.86, target.size * 0.86, 0);
+    const bot = cv.rect(target.x, target.y, target.size * 0.68, target.size * 0.68, -d);
+    ctx.save();
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 2]);
+    cv.path(bot, cv.root[1] + "aa", cv.accent);
+    for (let i = 0; i < 4; i++) cv.path([top[i], bot[i]], null, cv.accent, false);
+    cv.path(top, null, cv.accent);
+    ctx.restore();
+  }
+  if (drawPulses(cv, time)) anim = true;
+  ctx.font = "500 11px system-ui";
+  ctx.textAlign = "center";
+  const labels = [];
+  const label = (p, text, primary, stroke = null) => {
+    const w = (cv.measureLabel ? cv.measureLabel(text) : ctx.measureText(text).width) + 16;
+    const x = clamp(p.x, w / 2 + 3, cv.width - w / 2 - 3);
+    const y = clamp(p.y, 13, cv.height - 13);
+    if (p.x < 0 || p.x > cv.width || p.y > cv.height || p.y < 0) return null;
+    if (labels.some((l) => Math.abs(l.y - y) < 23 && Math.abs(l.x - x) < (l.w + w) / 2 + 5)) return null;
+    labels.push({ x, y, w });
+    ctx.fillStyle = primary ? cv.accent : cv.paper + "ed";
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 10, w, 20, 4);
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = primary ? cv.paper : cv.ink;
+    ctx.fillText(text, x, y + 4);
+    return { x: x - w / 2, y: y - 10, w, h: 20 };
+  };
+  const short = (s) => s.length > 16 ? s.slice(0, 15) + "…" : s;
+  const labelCard = (c) => {
+    const p = roof(c), x = p.x + (p.x < cv.width / 2 ? 48 : -48), y = p.y < 72 ? p.y + 49 : p.y - 49;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.bezierCurveTo(p.x, (p.y + y) / 2, x, (p.y + y) / 2, x, y);
+    ctx.strokeStyle = cv.accent;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, 7);
+    ctx.fillStyle = cv.accent;
+    ctx.fill();
+    const tag = c.draft ? ` · ${t("mapDraftCat")}` : (c.stage >= 1 && c.height > PILLAR_BASE_HEIGHT ? ` · ${stageLabel(c.stage)}` : "") + (c.tutorCount > 0 ? ` · ${t("mapAssetsTutored", { n: c.tutorCount })}` : "");
+    label({ x, y }, short(c.court) + tag, true);
+  };
+  if (cv.hovered && cv.hoverCardActive) {
+    const p = roof(cv.hovered);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, 7);
+    ctx.fillStyle = cv.accent;
+    ctx.fill();
+    const pin = selectedVis || activeVis;
+    if (pin && pin !== cv.hovered) labelCard(pin);
+  } else if (target) labelCard(target);
+  const labelDists = [...cv.map.districts].sort((a, b) => Number(b === cv.focusedDistrict || b === cv.hoveredDistrict) - Number(a === cv.focusedDistrict || a === cv.hoveredDistrict) || Number((b.active || 0) > 0) - Number((a.active || 0) > 0) || b.count - a.count);
+  for (const d of labelDists) {
+    const distHidden = cv.filteredDistricts ? !cv.filteredDistricts.has(d) : cv.filter && !d.cards.some((a) => cv.filter.has(a));
+    if (distHidden) continue;
+    const small = d.w * d.h * cv.scale ** 2 < 2900;
+    if (small && !(d.active > 0) && d !== cv.focusedDistrict && d !== cv.hoveredDistrict) continue;
+    const lm = d.landmark && (!cv.filter || cv.filter.has(d.landmark)) && !cv.metricOf?.(d.landmark)?.hidden ? d.landmark : null;
+    if (lm) {
+      const lmBase = cv.project(lm.x, lm.y, lm.height), lmTip = cv.project(lm.x, lm.y, lm.height + 15);
+      ctx.save();
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(lmBase.x, lmBase.y);
+      ctx.lineTo(lmTip.x, lmTip.y);
+      ctx.stroke();
+      ctx.fillStyle = cv.hot[0];
+      ctx.beginPath();
+      ctx.moveTo(lmTip.x, lmTip.y - 4);
+      ctx.lineTo(lmTip.x + 3.2, lmTip.y);
+      ctx.lineTo(lmTip.x, lmTip.y + 4);
+      ctx.lineTo(lmTip.x - 3.2, lmTip.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2;
+    const pinBase = cv.project(cx, cy, 0), pinTip = cv.project(cx, cy, 14);
+    const formal = d.count - (d.drafts || 0);
+    const zoneMark = cv.boundaryMode ? d.boundaryZone === "novice_cliff" ? " ⚑⚠" : d.boundaryZone === "cliff" ? " ⚠" : d.boundaryZone === "watchtower" ? ` 🗼×${d.watchtowers || 0}` : d.boundaryZone === "sovereign" ? d.sovereignPolicy === "redline" ? " 🛡⚑" : " 🛡" : "" : "";
+    const stat = (d.active ? `${d.active}/${formal}` : String(formal)) + (d.helpedHits ? ` ★${d.helpedHits}` : "") + (d.drafts ? ` +${d.drafts}` : "") + zoneMark;
+    const hotDist = d === cv.hoveredDistrict || d === cv.focusedDistrict;
+    const box = small ? null : label({ x: pinTip.x, y: pinTip.y - 12 }, "◇ " + short(d.name) + "  " + stat, hotDist && d === cv.focusedDistrict, hotDist ? cv.accent : null);
+    if (box) {
+      ctx.save();
+      ctx.strokeStyle = hotDist ? cv.accent : cv.edge;
+      ctx.lineWidth = hotDist ? 1.3 : 0.9;
+      ctx.beginPath();
+      ctx.moveTo(pinBase.x, pinBase.y);
+      ctx.lineTo(pinTip.x, pinTip.y);
+      ctx.stroke();
+      ctx.restore();
+      cv.districtHits.push({ d, ...box });
+    } else if (d.active > 0 && pinTip.x >= 0 && pinTip.x <= cv.width && pinTip.y >= 0 && pinTip.y <= cv.height) {
+      ctx.save();
+      ctx.fillStyle = cv.hot[0];
+      ctx.strokeStyle = cv.accent;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(pinTip.x, pinTip.y, 3.5, 0, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (!small && cv.zoom > 1.55 && !cv.drag) for (const r of d.courts) {
+      if (r.w * r.h * cv.scale ** 2 > 11e3 && r.name !== d.name) {
+        const hotCourt = r === cv.hoveredCourt || r === cv.focusedCourt;
+        const cbox = label(cv.project(r.x + r.w / 2, r.y + r.h / 2, 7), short(r.name), r === cv.focusedCourt, hotCourt ? cv.accent : null);
+        if (cbox) cv.courtHits.push({ d, r, ...cbox });
+      }
+    }
+  }
+  for (const bl of bridgeLabels) label({ x: bl.x, y: bl.y }, short(bl.text), false, bl.hot ? cv.hot[0] : cv.accent + "88");
+  drawMultiSelectBadges(cv, roof, label);
+  if (cv.hoveredEmpty) {
+    const pref = cv.hoveredEmpty.lit ? "🔦 " : "□ ";
+    label({ x: cv.hoveredEmpty.x, y: cv.hoveredEmpty.y - 18 }, pref + short(cv.hoveredEmpty.name) + " · " + t(cv.hoveredEmpty.lit ? "mapSpotlightActive" : "mapEmptySlot"), false, cv.accent);
+  }
+  for (const e of cv.emptyHits || []) {
+    if (e.lit && e !== cv.hoveredEmpty) label({ x: e.x, y: e.y - 16 }, "🔦 " + short(e.name), false, cv.accent);
+  }
+  const pv = cv.project(cv.pivot.x, cv.pivot.y);
+  ctx.strokeStyle = cv.accent;
+  ctx.beginPath();
+  ctx.ellipse(pv.x, pv.y, 10, 6, 0, 0, 7);
+  ctx.stroke();
+  if (cv.drag) {
+    cv.path([pv, { x: pv.x, y: pv.y - 75 }], null, cv.accent, false);
+    label({ x: pv.x, y: pv.y - 81 }, Math.round(cv.angle * 180 / Math.PI) + "°", true);
+  }
+  ctx.restore();
+  return anim;
+}
+function drawRuler(cv) {
+  const ctx = cv.ctx;
+  cv.rail = [];
+  cv.rulerHits = [];
+  if (cv.height < 220 || cv.width < 400) return;
+  ctx.save();
+  const inF = (c) => c && (!cv.filter || cv.filter.has(c)) && !cv.metricOf?.(c)?.hidden;
+  const activeVis = inF(cv.activeWalk) ? cv.activeWalk : null, selectedVis = inF(cv.selected) ? cv.selected : null;
+  const showPred = Boolean(cv.predictions && activeVis);
+  const hasDepth = cv.xray || (cv.map.tutoredCount != null ? cv.map.tutoredCount > 0 : cv.map.cards.some((c) => c.depth > 0));
+  const y = hasDepth ? Math.min(cv.height * 0.56, cv.height - 96) : cv.height / 2 + 78;
+  const k = 2.55, maxDown = hasDepth ? Math.min(88, Math.max(40, cv.height - y - 16)) : 0;
+  ctx.font = "10px system-ui";
+  ctx.textAlign = "right";
+  ctx.fillStyle = cv.paper + "cc";
+  ctx.beginPath();
+  ctx.roundRect(4, y - 196, showPred ? 132 : 50, 211 + maxDown, 6);
+  ctx.fill();
+  cv.path([{ x: 46, y: y + maxDown }, { x: 46, y: y - 181 }], null, cv.edge, false);
+  for (const [days, h0] of RULER_DAY_TICKS) {
+    const v = y - h0 * k;
+    const hotR = cv.hoveredRuler === days || cv.activeRulerDays === days;
+    cv.rulerHits.push({ days, x: 4, y: v - 9, w: 46, h: 18 });
+    if (hotR) {
+      ctx.fillStyle = cv.accent;
+      ctx.beginPath();
+      ctx.roundRect(6, v - 8, 30, 15, 4);
+      ctx.fill();
+    }
+    cv.path([{ x: hotR ? 36 : 38, y: v }, { x: hotR ? 52 : 49, y: v }], null, hotR ? cv.accent : cv.ink, false);
+    ctx.fillStyle = hotR ? cv.paper : cv.ink;
+    ctx.fillText(days + "d", 34, v + 3);
+  }
+  const active = cv.hovered || selectedVis || activeVis;
+  const activeM = active && cv.metricOf ? cv.metricOf(active) : active;
+  if (active && !active.draft && activeM.height > PILLAR_BASE_HEIGHT) {
+    const av = y - activeM.height * k;
+    ctx.fillStyle = cv.accent;
+    ctx.beginPath();
+    ctx.arc(46, av, 3.2, 0, 7);
+    ctx.fill();
+    if (!showPred && activeM.record?.s) {
+      const ds = activeM.record.s < 1 ? "<1d" : Math.round(activeM.record.s) + "d";
+      ctx.save();
+      ctx.textAlign = "left";
+      ctx.fillStyle = cv.accent;
+      ctx.fillText(ds, 53, av + 3);
+      ctx.restore();
+    }
+  }
+  if (hasDepth && maxDown > 24) {
+    const kDown = maxDown / 46;
+    for (const [n, d0] of RULER_DEPTH_TICKS) {
+      const v = y + d0 * kDown;
+      cv.path([{ x: 38, y: v }, { x: 49, y: v }], null, cv.accent, false);
+      ctx.fillStyle = cv.accent;
+      ctx.fillText("↓" + n, 34, v + 3);
+    }
+    if (active?.depth > 0) {
+      const v = y + active.depth * kDown;
+      ctx.fillStyle = cv.accent;
+      ctx.beginPath();
+      ctx.arc(46, v, 3.5, 0, 7);
+      ctx.fill();
+    }
+  }
+  if (!showPred) {
+    ctx.restore();
+    return;
+  }
+  ctx.textAlign = "center";
+  let last = y + 13;
+  if (cv._predRef !== cv.predictions) {
+    const norm = ([ease, val]) => [ease, typeof val === "number" ? { h: val, ivl: 0, label: String(ease) } : val];
+    cv._predRef = cv.predictions;
+    cv._predEntries = Object.entries(cv.predictions).map(norm).sort((a, b) => a[1].h - b[1].h);
+  }
+  const entries = cv._predEntries;
+  for (const [ease, pred] of entries) {
+    const v = y - pred.h * k;
+    last = Math.min(last - 22, Math.max(v, y - 182 + (entries.length - cv.rail.length - 1) * 22));
+    const px = 56, pw = 74, ph = 18;
+    cv.path([{ x: 46, y: v }, { x: px, y: last }], null, cv.accent, false);
+    cv.rail.push({ x: px, y: last - ph / 2, w: pw, h: ph, ease: +ease });
+    ctx.fillStyle = cv.hint === +ease ? cv.accent : cv.ink;
+    ctx.beginPath();
+    ctx.roundRect(px, last - ph / 2, pw, ph, 5);
+    ctx.fill();
+    const dayStr = pred.ivl > 0 ? ` · ${pred.ivl < 1 ? "<1d" : Math.round(pred.ivl) + "d"}` : "";
+    ctx.fillStyle = cv.paper;
+    ctx.fillText(`${ease} ${pred.label}${dayStr}`, px + pw / 2, last + 3.5);
+  }
+  ctx.restore();
+}
+
+// src/ui/pool-map-canvas.js
+var tilt = 33 * Math.PI / 180;
+var sin = Math.sin(tilt);
+var cos = Math.cos(tilt);
+var distance = 1120;
+var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+var CENTER_X = 0.51;
+var CENTER_Y = 0.435;
+var PoolMapCanvas = class {
+  constructor(host, onPick, onHover, onDistrict) {
+    this.el = host.createEl("canvas", { attr: { "aria-label": t("mapHelp"), tabindex: "0" } });
+    this.ctx = this.el.getContext("2d", { alpha: false });
+    this.win = host.ownerDocument.defaultView;
+    this.onPick = onPick;
+    this.onHover = onHover;
+    this.onDistrict = onDistrict;
+    this.pointers = /* @__PURE__ */ new Map();
+    this.hits = [];
+    this.districtHits = [];
+    this.courtHits = [];
+    this.emptyHits = [];
+    this.rail = [];
+    this.rulerHits = [];
+    this.trail = [];
+    this.pulses = [];
+    this._textW = /* @__PURE__ */ new Map();
+    this._cursor = "";
+    this._palDirty = true;
+    this._disposed = false;
+    this.uiTheme = "default";
+    this.playMode = true;
+    this.flowTier = 0;
+    this.xray = false;
+    this.alphaMode = false;
+    this.follow = false;
+    this.timeState = null;
+    this.ghostPreview = null;
+    this.shallowHighlight = false;
+    this.verifiedBridges = null;
+    this.spotlights = /* @__PURE__ */ new Set();
+    this.boundaryMode = false;
+    this.healthMode = false;
+    this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
+    this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = this.multiSelected = this.multiSelectedSet = null;
+    this._legendXray = this._legendShallow = this.hoverCardActive = this.bridgePreviewHover = this._selectDown = false;
+    this._camSig = "";
+    this._spaceHeld = false;
+    this._suppressCtx = false;
+    this.panDrag = false;
+    this._panBtn = 0;
+    this.reset();
+    this.bind();
+    this.resize = new this.win.ResizeObserver(() => this.invalidate());
+    this.resize.observe(host);
+  }
+  dispose() {
+    this._disposed = true;
+    this.resize?.disconnect();
+    this.win?.cancelAnimationFrame(this.frame);
+    this.frame = null;
+    if (this.win?.removeEventListener) {
+      this.win.removeEventListener("keydown", this._onKeyDown);
+      this.win.removeEventListener("keyup", this._onKeyUp);
+      this.win.removeEventListener("blur", this._onBlur);
+    }
+    if (this.el) {
+      this.el.removeEventListener?.("wheel", this._onWheel);
+      this.el.removeEventListener?.("contextmenu", this._onCtx);
+      this.el.onpointerdown = this.el.onpointermove = this.el.onpointerleave = null;
+      this.el.onpointerup = this.el.onpointercancel = this.el.onlostpointercapture = this.el.ondblclick = null;
+      this.el.width = 0;
+      this.el.height = 0;
+      this.el.remove();
+    }
+    this.pointers?.clear();
+    this._textW?.clear();
+    this.hits = [];
+    this.districtHits = [];
+    this.courtHits = [];
+    this.emptyHits = [];
+    this.rail = [];
+    this.rulerHits = [];
+    this.trail = [];
+    this.pulses = [];
+    this.map = this.sorted = this.order = this.filter = this.filteredDistricts = this.timeState = this.ghostPreview = null;
+    this.selected = this.hovered = this.activeWalk = this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
+    this.predictions = this.verifiedBridges = this.spotlights = this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = this.multiSelected = this.multiSelectedSet = null;
+    this.onPick = this.onHover = this.onDistrict = this.onCourt = this.onCameraChange = this.onFollowChange = this.onEmptyClick = this.onRulerHover = this.onRulerClick = this.onContextMenu = this._onWheel = null;
+  }
+  setTheme(theme) {
+    const next = normalizeTheme(theme);
+    if (this.uiTheme !== next) {
+      this.uiTheme = next;
+      this.refreshTheme();
+    }
+  }
+  refreshTheme() {
+    this._palDirty = true;
+    this._textW?.clear();
+    this.invalidate();
+  }
+  measureLabel(text) {
+    if (!this._textW) return this.ctx.measureText(text).width;
+    let w = this._textW.get(text);
+    if (w == null) {
+      if (this._textW.size >= 512) this._textW.clear();
+      w = this.ctx.measureText(text).width;
+      this._textW.set(text, w);
+    }
+    return w;
+  }
+  reset(animate = false) {
+    this.focusedDistrict = this.focusedCourt = null;
+    if (animate && !reducedMotion() && this.width && this.height && this.win?.performance) {
+      const delta = Math.atan2(Math.sin(-0.48 - this.angle), Math.cos(-0.48 - this.angle));
+      this.pivot = { x: 0, y: 0 };
+      this.cameraAnim = {
+        start: this.win.performance.now(),
+        dur: 340,
+        fullReset: true,
+        from: { zoom: this.zoom, panX: this.panX, panY: this.panY, tx: this.tx, ty: this.ty, angle: this.angle },
+        to: { zoom: 1, panX: 0, panY: 0, tx: 0, ty: 0, angle: this.angle + delta }
+      };
+      this.invalidate();
+      return;
+    }
+    this.cameraAnim = null;
+    this.angle = -0.48;
+    this.zoom = 1;
+    this.tx = this.ty = this.panX = this.panY = 0;
+    this.pivot = { x: 0, y: 0 };
+    this.invalidate();
+  }
+  animateAngle(targetAngle) {
+    const delta = Math.atan2(Math.sin(targetAngle - this.angle), Math.cos(targetAngle - this.angle));
+    if (Math.abs(delta) < 1e-4) return;
+    if (reducedMotion() || !this.win?.performance) {
+      this.rotate(delta);
+      return;
+    }
+    this.cameraAnim = {
+      start: this.win.performance.now(),
+      dur: 280,
+      pivotRotate: { x: this.pivot.x, y: this.pivot.y, a0: this.angle, tx0: this.tx, ty0: this.ty, delta }
+    };
+    this.invalidate();
+  }
+  saveCamera() {
+    return { angle: this.angle, zoom: this.zoom, tx: this.tx, ty: this.ty, panX: this.panX, panY: this.panY, pivot: { x: this.pivot.x, y: this.pivot.y } };
+  }
+  restoreCamera(cam) {
+    if (!cam) return;
+    this.cameraAnim = null;
+    Object.assign(this, { angle: cam.angle ?? -0.48, zoom: cam.zoom ?? 1, tx: cam.tx ?? 0, ty: cam.ty ?? 0, panX: cam.panX ?? 0, panY: cam.panY ?? 0, pivot: cam.pivot ? { x: cam.pivot.x, y: cam.pivot.y } : { x: 0, y: 0 } });
+    this.invalidate();
+  }
+  invalidate() {
+    if (!this._disposed && !this.frame) this.frame = this.win.requestAnimationFrame((time) => {
+      this.frame = null;
+      if (!this._disposed && this.map) this.draw(time);
+    });
+  }
+  addPulse(pulse) {
+    this.pulses.push({ ...pulse, start: pulse.start ?? this.win.performance.now() });
+    this.invalidate();
+  }
+  // Rotate in camera space around a ground point. Moving the pivot alone never moves the scene.
+  rotate(by) {
+    const { x, y } = this.pivot, a = this.angle, b = a + by;
+    this.tx += x * (Math.cos(a) - Math.cos(b)) - y * (Math.sin(a) - Math.sin(b));
+    this.ty += x * (Math.sin(a) - Math.sin(b)) + y * (Math.cos(a) - Math.cos(b));
+    this.angle = b;
+    this.invalidate();
+  }
+  updateCenter() {
+    this.cx = this.width * CENTER_X + this.panX;
+    this.cy = this.height * CENTER_Y + this.panY;
+  }
+  baseScale(w = this.width, h = this.height) {
+    return Math.min((w - Math.min(90, w * 0.1)) / (this.map.w * 1.29), h / (this.map.w * 0.83 + 60));
+  }
+  magnify(factor, x = this.width / 2, y = this.height / 2, { clearFocus = true } = {}) {
+    if (!this.width || !this.height) return;
+    this.cameraAnim = null;
+    if (clearFocus) this.focusedDistrict = this.focusedCourt = null;
+    this.updateCenter();
+    const z = clamp(this.zoom * factor, 0.45, 9);
+    this.panX += (x - this.cx) * (1 - z / this.zoom);
+    this.panY += (y - this.cy) * (1 - z / this.zoom);
+    this.zoom = z;
+    this.invalidate();
+  }
+  focus(c, movePivot = true) {
+    if (!c || !this.scale) return;
+    this.updateCenter();
+    const p = this.project(c.x, c.y, c.height);
+    if (!movePivot && p.x >= 28 && p.x <= this.width - 28 && p.y >= 28 && p.y <= this.height - 28) return;
+    this.animateTo(c.x, c.y, (c.height || 0) * 0.35, this.zoom, { movePivot });
+  }
+  animateTo(wx, wy, wz, targetZoom, { movePivot = true } = {}) {
+    if (movePivot) this.pivot = { x: wx, y: wy };
+    const width = this.el?.clientWidth || this.width, height = this.el?.clientHeight || this.height;
+    if (!width || !height) {
+      this.zoom = targetZoom;
+      this.invalidate();
+      return;
+    }
+    this.width = width;
+    this.height = height;
+    const targetScale = this.baseScale(width, height) * targetZoom;
+    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
+    const u = ca * wx - sa * wy + this.tx, v = sa * wx + ca * wy + this.ty;
+    const k = targetScale * distance / Math.max(120, distance - v * cos - wz * sin);
+    const targetPanX = width / 2 - width * CENTER_X - u * k;
+    const targetPanY = height / 2 - height * CENTER_Y - (v * sin - wz * cos) * k;
+    if (reducedMotion()) {
+      this.cameraAnim = null;
+      this.zoom = targetZoom;
+      this.panX = targetPanX;
+      this.panY = targetPanY;
+      this.invalidate();
+      return;
+    }
+    this.cameraAnim = {
+      start: this.win.performance.now(),
+      dur: 320,
+      from: { zoom: this.zoom, panX: this.panX, panY: this.panY },
+      to: { zoom: targetZoom, panX: targetPanX, panY: targetPanY }
+    };
+    this.invalidate();
+  }
+  focusDistrict(d, allowToggle = true) {
+    if (!d || !this.map) return;
+    const toggleBack = allowToggle && this.focusedDistrict === d && !this.focusedCourt;
+    this.focusedDistrict = toggleBack ? null : d;
+    this.focusedCourt = null;
+    const wx = toggleBack ? 0 : d.x + d.w / 2, wy = toggleBack ? 0 : d.y + d.h / 2;
+    const span = Math.max(d.w, d.h * 1.45);
+    const targetZoom = toggleBack ? 1 : clamp(this.map.w / Math.max(48, span) * 0.76, 1.35, 6.5);
+    this.animateTo(wx, wy, 0, targetZoom);
+  }
+  focusCourt(d, r, allowToggle = true) {
+    if (!r || !this.map) return;
+    if (allowToggle && this.focusedCourt === r) {
+      this.focusDistrict(d, false);
+      return;
+    }
+    this.focusedDistrict = d || null;
+    this.focusedCourt = r;
+    const span = Math.max(r.w, r.h * 1.45);
+    const targetZoom = clamp(this.map.w / Math.max(32, span) * 0.68, 2.2, 7.5);
+    this.animateTo(r.x + r.w / 2, r.y + r.h / 2, 0, targetZoom);
+  }
+  focusBounds(items) {
+    if (!items?.length || !this.map) {
+      this.reset(true);
+      return;
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const it of items) {
+      if (it.w != null) {
+        x0 = Math.min(x0, it.x);
+        y0 = Math.min(y0, it.y);
+        x1 = Math.max(x1, it.x + it.w);
+        y1 = Math.max(y1, it.y + it.h);
+      } else {
+        const s = (it.size || 12) * 1.5;
+        x0 = Math.min(x0, it.x - s);
+        y0 = Math.min(y0, it.y - s);
+        x1 = Math.max(x1, it.x + s);
+        y1 = Math.max(y1, it.y + s);
+      }
+    }
+    this.focusedDistrict = this.focusedCourt = null;
+    const span = Math.max(x1 - x0, (y1 - y0) * 1.45);
+    const targetZoom = clamp(this.map.w / Math.max(48, span) * 0.78, 1.15, 6.5);
+    this.animateTo((x0 + x1) / 2, (y0 + y1) / 2, 0, targetZoom);
+  }
+  focusCardClose(c) {
+    if (!c || !this.map) return;
+    const targetZoom = clamp(this.zoom >= 2.8 ? this.zoom : 3.4, 2.6, 6.5);
+    this.animateTo(c.x, c.y, (c.height || 0) * 0.35, targetZoom);
+  }
+  project(x, y, z = 0) {
+    const u = this.ca * x - this.sa * y + this.tx, v = this.sa * x + this.ca * y + this.ty;
+    const k = this.scale * distance / Math.max(120, distance - v * cos - z * sin);
+    return { x: this.cx + u * k, y: this.cy + (v * sin - z * cos) * k, k };
+  }
+  ground(x, y) {
+    const h = (y - this.cy) / this.scale;
+    const v = h * distance / Math.max(40, distance * sin + h * cos);
+    const u = (x - this.cx) * (distance - v * cos) / distance / this.scale - this.tx;
+    const { w, h: height } = this.map;
+    return {
+      x: clamp(this.ca * u + this.sa * (v - this.ty), -w / 2, w / 2),
+      y: clamp(this.ca * (v - this.ty) - this.sa * u, -height / 2, height / 2)
+    };
+  }
+  pick(x, y) {
+    let nearest, best = 7;
+    for (let i = this.hits.length - 1; i >= 0; i--) {
+      const { c, top, bottom, r } = this.hits[i];
+      const margin = r + best;
+      if (x < top.x - margin && x < bottom.x - margin) continue;
+      if (x > top.x + margin && x > bottom.x + margin) continue;
+      if (y < top.y - margin || y > bottom.y + margin) continue;
+      const s = clamp((y - top.y) / (bottom.y - top.y || 1), 0, 1);
+      const d = Math.hypot(x - top.x - s * (bottom.x - top.x), (y - top.y - s * (bottom.y - top.y)) / sin);
+      if (d <= r) return c;
+      if (d < best) {
+        nearest = c;
+        best = d;
+      }
+    }
+    return nearest;
+  }
+  bind() {
+    const el = this.el, pts = this.pointers;
+    const point = (e) => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const railAt = (p) => this.rail.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const rulerAt = (p) => (this.rulerHits || []).find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const distAt = (p) => this.districtHits.find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const courtAt = (p) => (this.courtHits || []).find((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    const emptyAt = (p) => this.emptyHits.find((b) => Math.hypot(p.x - b.x, p.y - b.y) <= b.r);
+    this._onWheel = (e) => {
+      e.preventDefault();
+      if (this.follow) {
+        this.follow = false;
+        this.onFollowChange?.(false);
+      }
+      const p = point(e);
+      this.magnify(Math.exp(-e.deltaY * (e.ctrlKey ? 8e-3 : 2e-3)), p.x, p.y);
+    };
+    this._onCtx = (e) => {
+      if (this._suppressCtx || this.panDrag && this._panBtn === 2) {
+        e.preventDefault();
+        this._suppressCtx = false;
+        return;
+      }
+      if (this.onContextMenu && this.scale) {
+        const p = point(e), dist = distAt(p), court = dist ? null : courtAt(p), card = dist || court ? null : this.pick(p.x, p.y);
+        this.onContextMenu(e, { dist: dist?.d || null, court: court?.r || null, courtDist: court?.d || null, card: card || null, ground: this.ground(p.x, p.y) });
+      }
+    };
+    this._onKeyDown = (e) => {
+      if (e.code !== "Space" || e.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+      this._spaceHeld = true;
+      if (!this.drag && this._cursor !== "grab") {
+        this._cursor = "grab";
+        el.style.cursor = "grab";
+      }
+    };
+    this._onKeyUp = (e) => {
+      if (e.code === "Space") {
+        this._spaceHeld = false;
+        if (!this.drag) {
+          this._cursor = "";
+          el.style.cursor = "grab";
+        }
+      }
+    };
+    this._onBlur = () => {
+      this._spaceHeld = false;
+      this.panDrag = false;
+    };
+    this.win?.addEventListener?.("keydown", this._onKeyDown);
+    this.win?.addEventListener?.("keyup", this._onKeyUp);
+    this.win?.addEventListener?.("blur", this._onBlur);
+    el.addEventListener("wheel", this._onWheel, { passive: false });
+    el.addEventListener("contextmenu", this._onCtx);
+    el.onpointerdown = (e) => {
+      if (!this.scale || ![0, 1, 2].includes(e.button)) return;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+      }
+      const p = point(e);
+      pts.set(e.pointerId, p);
+      this.origin = p;
+      this.drag = pts.size > 1;
+      this.panDrag = e.button === 1 || e.button === 2 || e.shiftKey || this._spaceHeld;
+      this._selectDown = e.button === 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && !!this.pick(p.x, p.y);
+      this._panBtn = e.button;
+      this.moveAxis = !this.panDrag && span(p, this.project(this.pivot.x, this.pivot.y)) < 10;
+    };
+    el.onpointermove = (e) => {
+      const p = point(e), last = pts.get(e.pointerId);
+      if (!last) {
+        if (e.pointerType === "touch" || pts.size) return;
+        const rail = railAt(p), ruler = rail ? null : rulerAt(p), dist = rail || ruler ? null : distAt(p);
+        const court = rail || ruler || dist ? null : courtAt(p);
+        const emptySlot = rail || ruler || dist || court ? null : emptyAt(p);
+        const c = rail || ruler || dist || court || emptySlot ? null : this.pick(p.x, p.y);
+        const nextCursor = this._spaceHeld ? "grab" : rail || ruler || dist || court || emptySlot || c ? "pointer" : "grab";
+        if (this._cursor !== nextCursor) {
+          this._cursor = nextCursor;
+          el.style.cursor = nextCursor;
+        }
+        const nextHint = rail?.ease ?? null, nextRuler = ruler?.days ?? null, nextDist = dist?.d ?? null, nextCourt = court?.r ?? null, nextEmpty = emptySlot ?? null, nextHover = c ?? null;
+        let dirty = false, hoverEvt = false;
+        if ((this.hint ?? null) !== nextHint) {
+          this.hint = nextHint;
+          dirty = true;
+        }
+        if ((this.hoveredRuler ?? null) !== nextRuler) {
+          this.hoveredRuler = nextRuler;
+          this.onRulerHover?.(nextRuler);
+          dirty = true;
+        }
+        if ((this.hoveredDistrict ?? null) !== nextDist) {
+          this.hoveredDistrict = nextDist;
+          dirty = hoverEvt = true;
+        }
+        if ((this.hoveredCourt ?? null) !== nextCourt) {
+          this.hoveredCourt = nextCourt;
+          dirty = hoverEvt = true;
+        }
+        if ((this.hoveredEmpty ?? null) !== nextEmpty) {
+          this.hoveredEmpty = nextEmpty;
+          dirty = true;
+        }
+        if ((this.hovered ?? null) !== nextHover) {
+          this.hovered = nextHover;
+          dirty = hoverEvt = true;
+        }
+        if (hoverEvt) this.onHover?.(this.hovered);
+        if (dirty) this.invalidate();
+        return;
+      }
+      if (!this.drag && span(this.origin, p) < (this._selectDown ? 7 : 4)) return;
+      this.drag = true;
+      this.cameraAnim = null;
+      if (this.follow) {
+        this.follow = false;
+        this.onFollowChange?.(false);
+      }
+      pts.set(e.pointerId, p);
+      if (pts.size === 2) {
+        const other = [...pts.values()].find((x) => x !== p);
+        const midX = (p.x + other.x) / 2, midY = (p.y + other.y) / 2;
+        this.focusedDistrict = this.focusedCourt = null;
+        this.panX += midX - (last.x + other.x) / 2;
+        this.panY += midY - (last.y + other.y) / 2;
+        this.magnify(span(other, p) / Math.max(1, span(other, last)), midX, midY);
+      } else if (this.moveAxis) this.pivot = this.ground(p.x, p.y);
+      else if (e.shiftKey || this.panDrag || this._spaceHeld) {
+        this.focusedDistrict = this.focusedCourt = null;
+        this.panX += p.x - last.x;
+        this.panY += p.y - last.y;
+        if (this._panBtn === 2) this._suppressCtx = true;
+        if (this._cursor !== "grabbing") {
+          this._cursor = "grabbing";
+          el.style.cursor = "grabbing";
+        }
+      } else this.rotate((p.x - last.x) * 9e-3);
+      this.invalidate();
+    };
+    el.onpointerleave = () => {
+      const hadHover = !!(this.hovered || this.hint || this.hoveredRuler != null || this.hoveredDistrict || this.hoveredCourt || this.hoveredEmpty);
+      const emitHover = !!(this.hovered || this.hoveredDistrict || this.hoveredCourt);
+      const emitRuler = this.hoveredRuler != null;
+      this.hovered = this.hint = this.hoveredRuler = this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = null;
+      if (emitRuler) this.onRulerHover?.(null);
+      if (emitHover) this.onHover?.(null);
+      if (hadHover) this.invalidate();
+    };
+    el.onpointerup = (e) => {
+      if (!pts.delete(e.pointerId)) return;
+      const p = point(e);
+      if (!this.drag && e.button === 0) {
+        const rail = railAt(p), ruler = rail ? null : rulerAt(p), dist = rail || ruler ? null : distAt(p);
+        const court = rail || ruler || dist ? null : courtAt(p);
+        const emptySlot = rail || ruler || dist || court ? null : emptyAt(p);
+        const c = rail || ruler || dist || court || emptySlot ? null : this.pick(p.x, p.y);
+        if (e.altKey) this.pivot = c ? { x: c.x, y: c.y } : this.ground(p.x, p.y);
+        else if (rail) this.hint = this.hint === rail.ease ? null : rail.ease;
+        else if (ruler) this.onRulerClick?.(ruler.days);
+        else if (dist) {
+          this.focusDistrict(dist.d, true);
+          this.onDistrict?.(this.focusedDistrict);
+        } else if (court) {
+          this.focusCourt(court.d, court.r, true);
+          this.onCourt?.(this.focusedDistrict, this.focusedCourt);
+        } else if (emptySlot) this.onEmptyClick?.(emptySlot.name);
+        else this.onPick?.(c || null, { shift: !!e.shiftKey, mod: !!(e.metaKey || e.ctrlKey) });
+      }
+      if (!pts.size) {
+        this.drag = false;
+        this.panDrag = false;
+        this._selectDown = false;
+      }
+      this.invalidate();
+    };
+    el.onpointercancel = el.onlostpointercapture = (e) => {
+      if (pts.delete(e.pointerId) && !pts.size) {
+        this.drag = false;
+        this.panDrag = false;
+        this._selectDown = false;
+        this.invalidate();
+      }
+    };
+    el.ondblclick = (e) => {
+      if (e.shiftKey || e.metaKey || e.ctrlKey) return;
+      const p = point(e), dist = distAt(p), court = dist ? null : courtAt(p), c = dist || court ? null : this.pick(p.x, p.y);
+      if (dist) {
+        this.focusDistrict(dist.d, false);
+        this.onDistrict?.(this.focusedDistrict);
+      } else if (court) {
+        this.focusCourt(court.d, court.r, false);
+        this.onCourt?.(this.focusedDistrict, this.focusedCourt);
+      } else if (c) {
+        this.focusCardClose(c);
+        this.onPick?.(c);
+      } else {
+        const g = this.ground(p.x, p.y);
+        this.animateTo(g.x, g.y, 0, clamp(this.zoom * 1.75, 1.35, 6.5));
+      }
+    };
+  }
+  path(points, fill, stroke, close = true) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+    if (close) ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+  rect(x, y, w, h, z) {
+    return corners.map(([i, j]) => this.project(x + i * w / 2, y + j * h / 2, z));
+  }
+  grid() {
+    drawGrid(this);
+  }
+  floor() {
+    drawFloor(this);
+  }
+  foundationDepthAt(c, time) {
+    if (!this.pulses.length) return c.depth || 0;
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i];
+      if (p.card === c && p.fromDepth != null) {
+        const f = clamp((time - p.start) / 650, 0, 1);
+        if (f < 1) return c.depth + (p.fromDepth - c.depth) * Math.cos(f * 8) * Math.exp(-5 * f);
+      }
+    }
+    return c.depth || 0;
+  }
+  metricOf(c) {
+    if (!c || !this.timeState?.cards) return c;
+    return this.timeState.cards.get(c.uid) || c;
+  }
+  pillarHeightAt(c, time) {
+    const m = this.metricOf(c);
+    if (this.timeState || !this.pulses.length) return m.solid;
+    for (let i = this.pulses.length - 1; i >= 0; i--) {
+      const p = this.pulses[i];
+      if (p.card === c && p.from != null) {
+        const f = clamp((time - p.start) / 650, 0, 1);
+        if (f < 1) return m.height + (p.from - m.height) * Math.cos(f * 8) * Math.exp(-5 * f);
+      }
+    }
+    return m.solid;
+  }
+  draw(time) {
+    const el = this.el, ctx = this.ctx, ratio = Math.min(this.win.devicePixelRatio || 1, 2);
+    const w = this.width = el.clientWidth, h = this.height = el.clientHeight;
+    if (!w || !h) return;
+    if (el.width !== Math.round(w * ratio) || el.height !== Math.round(h * ratio)) {
+      el.width = Math.round(w * ratio);
+      el.height = Math.round(h * ratio);
+    }
+    let camMoving = false;
+    if (this.cameraAnim) {
+      const { start, dur, from, to, pivotRotate, fullReset } = this.cameraAnim;
+      const t0 = clamp((time - start) / dur, 0, 1), ease = 1 - Math.pow(1 - t0, 3);
+      if (pivotRotate) {
+        const a = pivotRotate.a0 + pivotRotate.delta * ease;
+        this.angle = a;
+        this.tx = pivotRotate.tx0 + pivotRotate.x * (Math.cos(pivotRotate.a0) - Math.cos(a)) - pivotRotate.y * (Math.sin(pivotRotate.a0) - Math.sin(a));
+        this.ty = pivotRotate.ty0 + pivotRotate.x * (Math.sin(pivotRotate.a0) - Math.sin(a)) + pivotRotate.y * (Math.cos(pivotRotate.a0) - Math.cos(a));
+      } else {
+        this.zoom = from.zoom + (to.zoom - from.zoom) * ease;
+        this.panX = from.panX + (to.panX - from.panX) * ease;
+        this.panY = from.panY + (to.panY - from.panY) * ease;
+        if (fullReset) {
+          this.tx = from.tx + (to.tx - from.tx) * ease;
+          this.ty = from.ty + (to.ty - from.ty) * ease;
+          this.angle = from.angle + (to.angle - from.angle) * ease;
+        }
+      }
+      if (t0 >= 1) {
+        if (fullReset) {
+          this.angle = -0.48;
+          this.zoom = 1;
+          this.tx = this.ty = this.panX = this.panY = 0;
+        }
+        this.cameraAnim = null;
+      } else camMoving = true;
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+    if (this._palDirty || !this._pal) {
+      const pal = resolveMapPalette(this.uiTheme, !!el.closest?.(".theme-dark"));
+      if (this._pal !== pal) {
+        this._pal = pal;
+        this.bgGlow = this.bgNebula = null;
+        this.cyber = false;
+        Object.assign(this, pal);
+      }
+      this._palDirty = false;
+    }
+    ctx.fillStyle = this.paper;
+    ctx.fillRect(0, 0, w, h);
+    if (this.bgGlow && typeof ctx.createRadialGradient === "function") {
+      const r = Math.max(w, h) * 0.72, g = ctx.createRadialGradient(w * 0.52, h * 0.42, 0, w * 0.52, h * 0.42, r);
+      g.addColorStop(0, this.bgGlow[0]);
+      g.addColorStop(1, this.bgGlow[1]);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      if (this.bgNebula) {
+        const n = ctx.createRadialGradient(w * 0.16, h * 0.84, 0, w * 0.16, h * 0.84, r * 0.8);
+        n.addColorStop(0, this.bgNebula);
+        n.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = n;
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+    this.scale = this.baseScale(w, h) * this.zoom;
+    this.updateCenter();
+    this.ca = Math.cos(this.angle);
+    this.sa = Math.sin(this.angle);
+    if (this.sorted !== this.map || this.sortedAngle !== this.angle) {
+      if (this.sorted !== this.map || !this.order) {
+        this.sorted = this.map;
+        this.order = this.map.cards.slice();
+      }
+      this.sortedAngle = this.angle;
+      for (const c of this.order) c._z = c.x * this.sa + c.y * this.ca;
+      this.order.sort((a, b) => a._z - b._z);
+    }
+    this.hits.length = 0;
+    this.grid();
+    drawFoundations(this, time);
+    this.floor();
+    for (const c of this.order) drawPillar(this, c, time);
+    const ghostAnim = this.ghostPreview ? drawGhostPreview(this, time) : false;
+    const anim = drawOverlays(this, time) || ghostAnim;
+    drawRuler(this);
+    const camSig = `${this.angle.toFixed(4)}|${this.zoom.toFixed(3)}|${this.panX.toFixed(1)}|${this.panY.toFixed(1)}|${w}x${h}`;
+    if (camSig !== this._camSig) {
+      this._camSig = camSig;
+      this.onCameraChange?.();
+    }
+    if (anim || camMoving) this.invalidate();
+  }
+};
+
+// src/ui/pool-map-hud.js
+var import_obsidian16 = require("obsidian");
+
+// src/ui/pool-map-nav.js
+var import_obsidian15 = require("obsidian");
 
 // src/core/think-loop.js
 var EVAL_CUE_RE = /验收|红线|反例|必须检查|边界条件|什么时候会失效|什么情况下会出问题|\b(?:redline|check(?:list)?|verify|fails?\s+when|counterexample)\b/i;
@@ -14561,7 +15933,7 @@ function exportMapPng(view) {
     doc.body?.appendChild?.(a);
     a.click();
     a.remove?.();
-    new import_obsidian13.Notice(t("mapExportedPng"));
+    new import_obsidian15.Notice(t("mapExportedPng"));
     return true;
   } catch {
     return false;
@@ -14581,11 +15953,11 @@ function currentScopeLabel(view) {
 async function copyAiContextPack(view, scopeLabel, cards) {
   const res = buildAiContextPack(scopeLabel, cards, { langCode: lang() });
   if (!res.count) {
-    new import_obsidian13.Notice(t("mapPackEmpty"));
+    new import_obsidian15.Notice(t("mapPackEmpty"));
     return false;
   }
   await copyTutorPrompt(res.markdown);
-  new import_obsidian13.Notice(t("mapPackCopied", { n: res.count, topic: scopeLabel || t("mapTitle") }));
+  new import_obsidian15.Notice(t("mapPackCopied", { n: res.count, topic: scopeLabel || t("mapTitle") }));
   return true;
 }
 async function setDistrictSovereignPolicy(view, district, policy) {
@@ -14602,7 +15974,7 @@ async function setDistrictSovereignPolicy(view, district, policy) {
   view.mapHud?.syncHover?.();
   view.mapHud?.syncLocation?.();
   view.canvas?.invalidate?.();
-  new import_obsidian13.Notice(t("mapPolicySaved", { name: district.name }));
+  new import_obsidian15.Notice(t("mapPolicySaved", { name: district.name }));
 }
 function openCliffWatchtowerPopover(view, scene, district) {
   if (!scene || !district) return;
@@ -14614,7 +15986,7 @@ function openCliffWatchtowerPopover(view, scene, district) {
   const head = pop.createDiv("cw-map-bar");
   head.createEl("strong", { text: (isNoviceRed ? "⚑⚠ " : "⚠ ") + district.name });
   const closeBtn = head.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
-  (0, import_obsidian13.setIcon)(closeBtn, "x");
+  (0, import_obsidian15.setIcon)(closeBtn, "x");
   closeBtn.onclick = () => pop.remove();
   pop.createDiv({
     cls: "cw-hint",
@@ -14653,7 +16025,7 @@ ${todayIso}`);
         }, { coolIso: todayIso, style: "card", typeTag: "#ct/check", reasonLabel: t("mapCliffLabel") });
         const res = await saveInboxDraft(p, block, { dateIso: todayIso, key: draftKey });
         if (!res.ok) {
-          new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         commitWithUndo(p, {
@@ -14693,7 +16065,7 @@ ${todayIso}`);
         todayIso
       });
       if (!res.ok) {
-        new import_obsidian13.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       commitWithUndo(p, {
@@ -14730,7 +16102,7 @@ function attachMapBoundaryControls(view, scene, tools) {
     cls: "cw-map-btn cw-map-mode",
     attr: { "aria-label": t("mapBoundaryTip"), "aria-pressed": String(!!cv.boundaryMode) }
   });
-  (0, import_obsidian13.setIcon)(btn, "shield");
+  (0, import_obsidian15.setIcon)(btn, "shield");
   btn.createSpan({ text: t("mapBoundaryShort") });
   btn.hidden = !hasBoundaryData();
   const syncCliffBar = () => {
@@ -14785,12 +16157,16 @@ function openMapContextMenu(view, evt, hit = {}) {
   evt?.preventDefault?.();
   const p = view.plugin, cv = view.canvas;
   if (!cv) return null;
-  const menu = new import_obsidian13.Menu();
+  const menu = new import_obsidian15.Menu();
   if (hit.card) {
     const c = hit.card;
     if (!c.draft) {
       menu.addItem((i) => i.setTitle(t("mapWalkHere")).setIcon("play").onClick(() => p.walkFromMap?.({ item: c.it })));
       menu.addItem((i) => i.setTitle(t("tutorProbeMenu")).setIcon("crosshair").onClick(() => p.walkFromMap?.({ item: c.it, openProbe: true })));
+      if (view.selectCtrl) {
+        const inSel = view.selectCtrl.has(c);
+        menu.addItem((i) => i.setTitle(t(inSel ? "mapSelectCtxRemove" : "mapSelectCtxAdd")).setIcon(inSel ? "minus-circle" : "plus-circle").onClick(() => view.selectCtrl.toggle(c)));
+      }
     }
     menu.addItem((i) => i.setTitle(t("mapCtxFocus")).setIcon("zoom-in").onClick(() => {
       cv.focusCardClose?.(c);
@@ -15075,7 +16451,7 @@ function attachMapHud(view, scene, legendEl, hudStack) {
     cls: "cw-map-btn cw-map-legend-btn",
     attr: { "aria-label": t("mapLegendTip"), "aria-pressed": "false" }
   });
-  (0, import_obsidian14.setIcon)(legendBtn, "layout-grid");
+  (0, import_obsidian16.setIcon)(legendBtn, "layout-grid");
   legendBtn.createSpan({ text: t("mapLegendBtn") });
   const legendPop = hudStack.createDiv("cw-map-legend-pop");
   legendPop.hidden = true;
@@ -15088,7 +16464,7 @@ function attachMapHud(view, scene, legendEl, hudStack) {
   const needle = dialBtn.createSpan({ cls: "cw-compass-needle" });
   needle.createSpan({ cls: "cw-compass-n", text: "N" });
   const turnBtn = compass.createEl("button", { cls: "cw-map-btn cw-compass-turn", attr: { "aria-label": t("mapCompassTurn") } });
-  (0, import_obsidian14.setIcon)(turnBtn, "rotate-cw");
+  (0, import_obsidian16.setIcon)(turnBtn, "rotate-cw");
   dialBtn.onclick = () => cv.animateAngle?.(-0.48);
   turnBtn.onclick = () => cv.animateAngle?.((cv.angle ?? -0.48) + Math.PI / 2);
   let hoverAnchor = null;
@@ -15356,7 +16732,7 @@ function attachMapHud(view, scene, legendEl, hudStack) {
       const acts = crumbEl.createSpan({ cls: "cw-map-crumb-acts" });
       if (hasFormal) {
         const cb = acts.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapCtxCopyPack"), title: t("mapCtxCopyPack") } });
-        (0, import_obsidian14.setIcon)(cb, "clipboard-copy");
+        (0, import_obsidian16.setIcon)(cb, "clipboard-copy");
         cb.onclick = () => copyAiContextPack(view, packLabel, packCards);
       }
       if (d) {
@@ -15366,7 +16742,7 @@ function attachMapHud(view, scene, legendEl, hudStack) {
           cls: "cw-map-btn cw-map-crumb-redline",
           attr: { "aria-label": tip, title: tip, "aria-pressed": String(isRed) }
         });
-        (0, import_obsidian14.setIcon)(rb, "shield");
+        (0, import_obsidian16.setIcon)(rb, "shield");
         rb.onclick = () => setDistrictSovereignPolicy(view, d, isRed ? "" : "redline");
       }
     }
@@ -15451,7 +16827,7 @@ function attachMapHud(view, scene, legendEl, hudStack) {
 }
 
 // src/ui/pool-map-inspector.js
-var import_obsidian15 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 function summarizeMapPool(p, pool, helpedEntries) {
   p.scheduler.syncFirstSeen?.(pool);
   const local = p.scheduler.local, dates = /* @__PURE__ */ new Map(), weights = /* @__PURE__ */ new Map();
@@ -15506,14 +16882,14 @@ async function runImportAnki(view) {
   const p = view.plugin;
   if (view._importingAnki || p.mobile || !p.scheduler.isLocal()) return;
   view._importingAnki = true;
-  new import_obsidian15.Notice(t("mapImportingAnki"));
+  new import_obsidian17.Notice(t("mapImportingAnki"));
   try {
     const res = await p.scheduler.local.importFromAnki();
-    new import_obsidian15.Notice(t("mapImportedAnki", { n: res.imported || 0 }));
+    new import_obsidian17.Notice(t("mapImportedAnki", { n: res.imported || 0 }));
     for (const v of p.views()) v.recheck?.();
     if (view.contentEl?.isConnected) await view.loadMap(false, { keepCamera: true });
   } catch (e) {
-    new import_obsidian15.Notice(t("mapFail", { e: shortErr(e) }));
+    new import_obsidian17.Notice(t("mapFail", { e: shortErr(e) }));
   } finally {
     view._importingAnki = false;
   }
@@ -15522,7 +16898,7 @@ async function doUncard(view, c) {
   const p = view.plugin;
   const res = await p.poolService.uncard(c.it);
   if (!res.ok) {
-    new import_obsidian15.Notice(t(res.reason));
+    new import_obsidian17.Notice(t(res.reason));
     return;
   }
   commitWithUndo(p, {
@@ -15552,13 +16928,13 @@ async function doFixDupId(view, c) {
   const raw = inBlock ? c.it.text : splitLines(await view.app.vault.cachedRead(c.it.file))[targetLine] || "";
   const nextText = raw.replace(re, `$1^${newId}`);
   if (nextText === raw) {
-    new import_obsidian15.Notice(t("changed"));
+    new import_obsidian17.Notice(t("changed"));
     return;
   }
   markInternalWrite(p);
   const res = await swapExactBlock(view.app.vault, c.it.file, inBlock ? c.it.line : targetLine, raw, nextText);
   if (!res.ok) {
-    new import_obsidian15.Notice(t("changed"));
+    new import_obsidian17.Notice(t("changed"));
     return;
   }
   invalidateVaultCaches(p, { pool: true });
@@ -15589,7 +16965,7 @@ async function doQueueTutor(view, c) {
     todayIso: p.tracker.businessDay()
   });
   if (!res.ok) {
-    new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
+    new import_obsidian17.Notice(t(res.reason, { p: res.targetPath || "" }));
     return;
   }
   commitWithUndo(p, {
@@ -15610,7 +16986,7 @@ function renderDraftInspector(view, host, card, c) {
   if (d.type) meta.createSpan({ cls: "cw-type-badge", text: d.type });
   if (d.meta?.reason) meta.createSpan({ cls: "cw-muted-tag", text: d.meta.reason });
   const content = card.createDiv("cw-map-content");
-  view.inspectMd = view.addChild(new import_obsidian15.Component());
+  view.inspectMd = view.addChild(new import_obsidian17.Component());
   renderCardMarkdown(view, content, cardMd(d.text), d.file.path, view.inspectMd).addClass("cw-map-md");
   renderSrcLink(view, card, d);
   const refreshAll = async (ok, mapOpts = {}) => {
@@ -15626,7 +17002,7 @@ function renderDraftInspector(view, host, card, c) {
     try {
       const res = await promoteDraft(p, d, todayIso);
       if (!res.ok) {
-        new import_obsidian15.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian17.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       playSoundCue(p, "stamp");
@@ -15642,7 +17018,7 @@ function renderDraftInspector(view, host, card, c) {
     try {
       const res = await dismissDraft(p, d, todayIso);
       if (!res.ok) {
-        new import_obsidian15.Notice(t(res.reason));
+        new import_obsidian17.Notice(t(res.reason));
         return;
       }
       playSoundCue(p, "erase");
@@ -15718,15 +17094,15 @@ function renderMapInspector(view, host, c) {
       view.canvas?.animateTo?.(nxt.x, nxt.y, (nxt.height || 0) * 0.35, Math.max(view.canvas.zoom || 1, 2.2));
     };
     const pb = sibNav.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapSibPrev") } });
-    (0, import_obsidian15.setIcon)(pb, "chevron-left");
+    (0, import_obsidian17.setIcon)(pb, "chevron-left");
     pb.onclick = () => stepSib(-1);
     sibNav.createSpan({ cls: "cw-map-sib-pos", text: `${sibIdx + 1}/${siblings.length}` });
     const nb = sibNav.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapSibNext") } });
-    (0, import_obsidian15.setIcon)(nb, "chevron-right");
+    (0, import_obsidian17.setIcon)(nb, "chevron-right");
     nb.onclick = () => stepSib(1);
   }
   const closeBtn = bar.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
-  (0, import_obsidian15.setIcon)(closeBtn, "x");
+  (0, import_obsidian17.setIcon)(closeBtn, "x");
   closeBtn.onclick = () => view.inspect(null);
   const card = host.createDiv("cw-map-card cw-harvest-item is-selected");
   if (c.draft) {
@@ -15760,7 +17136,7 @@ function renderMapInspector(view, host, c) {
   const front = mapFace(it, {}, false), back = mapFace(it, {}, true), hasBack = front !== back;
   const text = hasBack && view.inspectFull ? back : front;
   const content = card.createDiv("cw-map-content");
-  view.inspectMd = view.addChild(new import_obsidian15.Component());
+  view.inspectMd = view.addChild(new import_obsidian17.Component());
   renderCardMarkdown(view, content, text, it.file.path, view.inspectMd).addClass("cw-map-md");
   renderRetentionSparkline(card, c, m, simOff);
   const neighbors = collectBridgeNeighbors(c, view.map, {
@@ -15923,7 +17299,7 @@ function renderMapGuide(host, onClose) {
   const bar = host.createDiv("cw-map-bar");
   bar.createEl("strong", { text: t("mapGuideTitle") });
   const closeBtn = bar.createEl("button", { cls: "cw-map-btn", attr: { "aria-label": t("mapClose") } });
-  (0, import_obsidian15.setIcon)(closeBtn, "x");
+  (0, import_obsidian17.setIcon)(closeBtn, "x");
   closeBtn.onclick = () => onClose?.();
   const list = host.createDiv("cw-map-guide-list");
   const sections = [
@@ -15951,19 +17327,19 @@ function renderMapGuide(host, onClose) {
 var MAP_VIEW = "card-walk-map";
 function button(parent, icon, key, action, cls = "cw-map-btn") {
   const b = parent.createEl("button", { cls, attr: { "aria-label": t(key) } });
-  if (icon) (0, import_obsidian16.setIcon)(b, icon);
+  if (icon) (0, import_obsidian18.setIcon)(b, icon);
   else b.setText(t(key));
   b.onclick = action;
   return b;
 }
 function modeButton(parent, icon, tipKey, labelKey, onToggle) {
   const b = parent.createEl("button", { cls: "cw-map-btn cw-map-mode", attr: { "aria-label": t(tipKey) } });
-  (0, import_obsidian16.setIcon)(b, icon);
+  (0, import_obsidian18.setIcon)(b, icon);
   b.createSpan({ text: t(labelKey) });
   b.onclick = () => b.setAttribute("aria-pressed", String(!!onToggle()));
   return b;
 }
-var PoolMapView = class extends import_obsidian16.ItemView {
+var PoolMapView = class extends import_obsidian18.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -16007,11 +17383,12 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     clearTimeout(this._searchTimer);
     this._searchTimer = null;
     this.timeCtrl?.dispose();
+    this.selectCtrl?.dispose();
     this.mapHud?.dispose();
     this.mapNav?.dispose();
     this.canvas?.dispose();
     if (this.inspectMd) this.removeChild(this.inspectMd);
-    this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+    this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.selectCtrl = this.multiSelected = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
     this.createdFilter = "";
     this.contentEl.empty();
   }
@@ -16023,7 +17400,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     const hadMap = keepCamera && !!this.map, cam = keepCamera ? this.canvas?.saveCamera() : null;
     const xray = keepCamera ? !!this.canvas?.xray : false, alphaMode = keepCamera ? !!this.canvas?.alphaMode : false;
     const follow = keepCamera ? !!this.canvas?.follow : false, boundaryMode = keepCamera ? !!this.canvas?.boundaryMode : false, healthMode = keepCamera ? !!this.canvas?.healthMode : false;
-    const prevUid = keepCamera ? this.inspected?.uid : null;
+    const prevUid = keepCamera ? this.inspected?.uid : null, prevMulti = keepCamera ? (this.multiSelected || []).map((c) => c.uid) : null;
     const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "", created: this.createdFilter || "" } : null;
     const p = this.plugin, el = this.contentEl, seq = ++this.seq;
     let status = null;
@@ -16063,11 +17440,11 @@ var PoolMapView = class extends import_obsidian16.ItemView {
       }
       this.map = map;
       status?.remove();
-      this.build(cam, prevUid, xray, alphaMode, follow, solidifyText, boundaryMode, prevFilters, healthMode);
+      this.build(cam, prevUid, xray, alphaMode, follow, solidifyText, boundaryMode, prevFilters, healthMode, prevMulti);
     } catch (e) {
       if (!el.isConnected || seq !== this.seq) return;
       if (hadMap) {
-        new import_obsidian16.Notice(t("mapFail", { e: shortErr(e) }));
+        new import_obsidian18.Notice(t("mapFail", { e: shortErr(e) }));
         return;
       }
       this.cleanup(false);
@@ -16075,7 +17452,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
       button(msg, null, "retry", () => this.loadMap(true));
     }
   }
-  build(cam = null, prevUid = null, xray = false, alphaMode = false, follow = false, solidifyText = "", boundaryMode = false, prevFilters = null, healthMode = false) {
+  build(cam = null, prevUid = null, xray = false, alphaMode = false, follow = false, solidifyText = "", boundaryMode = false, prevFilters = null, healthMode = false, prevMulti = null) {
     const el = this.contentEl, p = this.plugin;
     this.legendFilter = null;
     this.byUid = /* @__PURE__ */ new Map();
@@ -16087,7 +17464,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     }
     this.map.byUid = this.byUid;
     const head = el.createDiv("cw-map-head");
-    (0, import_obsidian16.setIcon)(head.createSpan(), "map");
+    (0, import_obsidian18.setIcon)(head.createSpan(), "map");
     head.createEl("strong", { text: t("mapTitle") });
     head.createSpan({ text: t("mapCount", { n: this.map.cards.length - this.map.draftCount }) });
     this.hud = head.createEl("button", { cls: "cw-map-hud", attr: { "aria-label": t("open") } });
@@ -16135,7 +17512,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
       this.mapHud?.syncLegend();
     });
     const body = el.createDiv("cw-map-body"), scene = this.sceneEl = body.createDiv("cw-map-scene");
-    const cv = this.canvas = new PoolMapCanvas(scene, (c) => this.inspect(c), () => this.mapHud?.syncHover(), (d) => this.onDistrictFocus(d));
+    const cv = this.canvas = new PoolMapCanvas(scene, (c, mod) => this.selectCtrl ? this.selectCtrl.onPick(c, mod) : this.inspect(c), () => this.mapHud?.syncHover(), (d) => this.onDistrictFocus(d));
     cv.map = this.map;
     cv.playMode = p.isPlayMode();
     cv.xray = xray;
@@ -16182,7 +17559,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.healthBtn.setAttribute("aria-pressed", String(cv.healthMode));
     this.xrayBtn = modeButton(lenses, "layers", "mapXray", "mapXrayShort", () => {
       cv.xray = !cv.xray;
-      if (cv.xray && !this.map.tutoredCount) new import_obsidian16.Notice(t("mapXrayEmpty"));
+      if (cv.xray && !this.map.tutoredCount) new import_obsidian18.Notice(t("mapXrayEmpty"));
       cv.invalidate();
       return cv.xray;
     });
@@ -16211,6 +17588,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
     this.inspectorEl.hidden = true;
     this.guideEl = scene.createDiv("cw-map-guide");
     this.guideEl.hidden = true;
+    this.selectCtrl = attachMapSelection(this, scene);
     this.updateStats();
     if (prevFilters) {
       if (this.search) this.search.value = prevFilters.q;
@@ -16229,7 +17607,8 @@ var PoolMapView = class extends import_obsidian16.ItemView {
         cv.focus(hit, false);
       }
     }
-    if (prevUid && this.byUid.has(prevUid)) this.inspect(this.byUid.get(prevUid));
+    if (prevMulti?.length) this.selectCtrl?.restore(prevMulti);
+    else if (prevUid && this.byUid.has(prevUid)) this.inspect(this.byUid.get(prevUid));
     this.updateHud();
   }
   applyTheme() {
@@ -16259,6 +17638,7 @@ var PoolMapView = class extends import_obsidian16.ItemView {
   }
   inspect(c) {
     closeMapPopovers(this.sceneEl);
+    if (c && this.multiSelected?.length) this.selectCtrl?.clear(false);
     if (c && this.guideEl && !this.guideEl.hidden) this.toggleGuide(false);
     this.inspected = c || null;
     this.inspectFull = false;
@@ -16543,10 +17923,10 @@ var PoolMapView = class extends import_obsidian16.ItemView {
 };
 
 // src/ui/view.js
-var import_obsidian27 = require("obsidian");
+var import_obsidian29 = require("obsidian");
 
 // src/ui/focus.js
-var import_obsidian17 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 var FocusController = class {
   constructor(view) {
     this.view = view;
@@ -16600,7 +17980,7 @@ var FocusController = class {
     const sel = v.selected?.isConnected && v.selected.matches(LIVE_SEL) ? v.selected : null;
     const c = sel || v.contentEl.querySelector(LIVE_SEL);
     if (!c) {
-      new import_obsidian17.Notice(t("noFocus"));
+      new import_obsidian19.Notice(t("noFocus"));
       return;
     }
     if (this.focused && c.hasClass("is-focus")) return;
@@ -16870,7 +18250,7 @@ var GamepadController = class {
 };
 
 // src/ui/sync-panel.js
-var import_obsidian18 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 function renderSync(view) {
   const el = view.syncEl;
   if (!el?.isConnected) return;
@@ -16928,7 +18308,7 @@ function renderSyncDetail(view, box) {
   const step = (st, label, done, warn) => st.createSpan({ cls: "cw-stage" + (done ? " is-done" : "") + (warn ? " is-bad" : ""), text: label });
   for (const x of list.slice(0, 30)) {
     const row = box.createDiv({ cls: "cw-ans" }), stage = x.state;
-    row.createSpan({ cls: "cw-ans-at", text: (0, import_obsidian18.moment)(x.at).format("HH:mm") });
+    row.createSpan({ cls: "cw-ans-at", text: (0, import_obsidian20.moment)(x.at).format("HH:mm") });
     row.createSpan({ cls: `cw-ans-ease is-${x.ease}`, text: t("ease" + x.ease) });
     row.createSpan({ cls: "cw-ans-dev", text: p.sync.devName(x.dev) });
     const st = row.createSpan({ cls: "cw-stages" });
@@ -16946,15 +18326,15 @@ function renderSyncDetail(view, box) {
 }
 
 // src/ui/harvest-view.js
-var import_obsidian22 = require("obsidian");
+var import_obsidian24 = require("obsidian");
 
 // src/ui/inbox-tools.js
-var import_obsidian19 = require("obsidian");
+var import_obsidian21 = require("obsidian");
 async function queueWalkCard(view, it, reason) {
   const p = view.plugin;
   const res = await queueTutorItem(p, { text: it.text, src: itemSrcRef(it), reason, todayIso: p.tracker.businessDay() });
   if (!res.ok) {
-    new import_obsidian19.Notice(t(res.reason, { p: res.targetPath || "" }));
+    new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
     return false;
   }
   commitWithUndo(p, { field: "inboxActed", scope: "walk", msg: t("queuedTutorMsg"), undo: res.undo });
@@ -17023,7 +18403,7 @@ function renderLeechBar(view, cardEl, st, onUncard) {
         commitWithUndo(p, { field: "pruned", scope: "walk", msg: t("suspendedOne"), undo: res.undo });
         st.done?.();
       } catch (e) {
-        new import_obsidian19.Notice(t("notRecorded", { e: e.message || e }));
+        new import_obsidian21.Notice(t("notRecorded", { e: e.message || e }));
       }
     };
   }
@@ -17072,7 +18452,7 @@ function toggleWalkCardEdit(view, cardEl, st) {
       const prevText = st.it.text;
       const res = await replaceCardBlock(p, st.it, ta.value);
       if (!res.ok) {
-        new import_obsidian19.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       closeEd();
@@ -17102,16 +18482,16 @@ function addToMergeBasket(view, it) {
   const basket = view._mergeCards || (view._mergeCards = []);
   const uid = itemUid(it);
   if (basket.some((x) => itemUid(x) === uid)) {
-    new import_obsidian19.Notice(t("mergeBasketDup"));
+    new import_obsidian21.Notice(t("mergeBasketDup"));
     return;
   }
   if (basket.length >= MERGE_BASKET_MAX) {
-    new import_obsidian19.Notice(t("mergeBasketFull"));
+    new import_obsidian21.Notice(t("mergeBasketFull"));
     return;
   }
   basket.push(it);
   view._mergeMode = true;
-  new import_obsidian19.Notice(t("mergeAddedMsg"));
+  new import_obsidian21.Notice(t("mergeAddedMsg"));
 }
 function renderInboxQuickAdd(view, sec, todayIso) {
   const p = view.plugin, wrap = sec.createDiv({ cls: "cw-inbox-add" });
@@ -17159,7 +18539,7 @@ ${raw}`);
     try {
       const res = await saveInboxDraft(p, draft, { dateIso: today, key });
       if (!res.ok) {
-        new import_obsidian19.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       beforeInp.value = "";
@@ -17248,7 +18628,7 @@ function renderPasteExtractBox(view, box, todayIso) {
     aiBtn.onclick = async () => {
       const raw = ta.value.trim();
       if (!raw) {
-        new import_obsidian19.Notice(t("pasteEmpty"));
+        new import_obsidian21.Notice(t("pasteEmpty"));
         return;
       }
       aiBtn.disabled = true;
@@ -17256,13 +18636,13 @@ function renderPasteExtractBox(view, box, todayIso) {
       try {
         const cards = await extractDeepDeltaWithLlm(p, raw, { langCode: lc, coolIso });
         if (!cards.length) {
-          new import_obsidian19.Notice(t("pasteNoHits"));
+          new import_obsidian21.Notice(t("pasteNoHits"));
           return;
         }
         view._pasteAiCards = cards;
         view.render();
       } catch (e) {
-        new import_obsidian19.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian21.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -17276,7 +18656,7 @@ function renderPasteExtractBox(view, box, todayIso) {
   locBtn.onclick = async () => {
     const raw = ta.value.trim();
     if (!raw) {
-      new import_obsidian19.Notice(t("pasteEmpty"));
+      new import_obsidian21.Notice(t("pasteEmpty"));
       return;
     }
     const cands = extractPastedChatCandidates(raw, {
@@ -17287,7 +18667,7 @@ function renderPasteExtractBox(view, box, todayIso) {
       customRules: getCustomRuleSet(p.settings)
     });
     if (!cands.length) {
-      new import_obsidian19.Notice(t("pasteNoHits"));
+      new import_obsidian21.Notice(t("pasteNoHits"));
       return;
     }
     const existingCards = allCards(await p.poolService.walk());
@@ -17297,13 +18677,13 @@ function renderPasteExtractBox(view, box, todayIso) {
     const merged = [...ranked.candidates.filter((c) => !seen.has(c.key)), ...cur];
     view.harvestState = { ...view.harvestState || { startDate: todayIso, endDate: todayIso, days: 1, usedAgentDeck: false, usedBtwFeed: false, stats: {} }, candidates: merged };
     view.harvestOpen = true;
-    new import_obsidian19.Notice(t("pasteFound", { n: ranked.candidates.length }));
+    new import_obsidian21.Notice(t("pasteFound", { n: ranked.candidates.length }));
     view.render();
   };
   acts.createEl("button", { text: t("pasteCopyPromptBtn"), cls: "cw-btn-quiet" }).onclick = () => {
     const raw = ta.value.trim();
     if (!raw) {
-      new import_obsidian19.Notice(t("pasteEmpty"));
+      new import_obsidian21.Notice(t("pasteEmpty"));
       return;
     }
     copyTutorPrompt(buildDeepDeltaPrompt(redactText(raw, 12e3), { langCode: lc, coolIso, inboxFolder }));
@@ -17344,7 +18724,7 @@ ${area.value}`);
         }
       }
       if (!undos.length) {
-        if (lastErr) new import_obsidian19.Notice(t(lastErr, { p: lastPath }));
+        if (lastErr) new import_obsidian21.Notice(t(lastErr, { p: lastPath }));
         return;
       }
       playTriageFx(view, rect, "draft");
@@ -17401,7 +18781,7 @@ function renderMergePanel(view, sec, drafts, todayIso) {
       try {
         ta.value = view._mergePreview = await consolidateWithLlm(p, selBlocks, { langCode: lc, coolIso });
       } catch (e) {
-        new import_obsidian19.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian21.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -17447,7 +18827,7 @@ function renderMergePanel(view, sec, drafts, todayIso) {
 ${ta.value}`);
       const res = direct ? await promoteBlockDirect(p, ta.value, { key, todayIso }) : await saveInboxDraft(p, ta.value, { dateIso: todayIso, key });
       if (!res.ok) {
-        new import_obsidian19.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       undos.push(res.undo);
@@ -17507,10 +18887,10 @@ ${ta.value}`);
 }
 
 // src/ui/tutor-chat.js
-var import_obsidian21 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 
 // src/ui/redteam-tutor.js
-var import_obsidian20 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 function cardShortTitle(it) {
   const first = splitLines(it?.text)[0].replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/<!--[\s\S]*?-->/g, "").replace(/#[\w/-]+/g, "").replace(/\^[\w-]+/g, "").trim();
   return first.length > 36 ? first.slice(0, 35) + "…" : first || it?.file?.basename || "Card";
@@ -17581,7 +18961,7 @@ function renderRedTeamSettlement(view, container, anchorEl, cards, sess, onRefre
       dueB.onclick = async () => {
         const res = await p.scheduler.nudgeNoteDue(it);
         if (!res.ok) {
-          new import_obsidian20.Notice(t("nudgeAlreadyDue"));
+          new import_obsidian22.Notice(t("nudgeAlreadyDue"));
           return;
         }
         undoNotice(t("nudgedDueMsg"), async () => res.undo());
@@ -17740,7 +19120,7 @@ async function openRedTeamAudit(view, anchorEl, cards, { btn = null, initialMode
   const renderBody = () => {
     if (!body.isConnected) return;
     disposeOwner();
-    renderOwner = (view.renderOwner || view).addChild?.(new import_obsidian20.Component()) || view;
+    renderOwner = (view.renderOwner || view).addChild?.(new import_obsidian22.Component()) || view;
     body.empty();
     const msgsEl = body.createDiv({ cls: "cw-tutor-msgs" });
     for (const m of sess.messages) {
@@ -17749,7 +19129,7 @@ async function openRedTeamAudit(view, anchorEl, cards, { btn = null, initialMode
       if (m.role === "assistant") {
         const mdEl = bubble.createDiv({ cls: "cw-md markdown-rendered" });
         bindInternalLinks(view.app, mdEl, cards[0].file?.path || "");
-        import_obsidian20.MarkdownRenderer.render(view.app, m.content, mdEl, cards[0].file?.path || "", renderOwner);
+        import_obsidian22.MarkdownRenderer.render(view.app, m.content, mdEl, cards[0].file?.path || "", renderOwner);
       } else {
         bubble.setText(m.content);
       }
@@ -17804,7 +19184,7 @@ async function openRedTeamAudit(view, anchorEl, cards, { btn = null, initialMode
       }
     } catch (e) {
       sess.error = e?.message || String(e);
-      if (drawer.isConnected) new import_obsidian20.Notice(t("tutorErr", { e: sess.error }));
+      if (drawer.isConnected) new import_obsidian22.Notice(t("tutorErr", { e: sess.error }));
     } finally {
       sess.busy = false;
       if (drawer.isConnected) renderBody();
@@ -17906,7 +19286,7 @@ function openTutorQueueChat(view, rowEl, item) {
   toggleInlineTutor(view, rowEl, st, item.meta?.reason || t("tutorLabel"));
 }
 function openWildLapseTutor(view, rowEl, cand, matchedItem) {
-  if (!matchedItem) new import_obsidian21.Notice(t("lapseCardMissing"));
+  if (!matchedItem) new import_obsidian23.Notice(t("lapseCardMissing"));
   const it = matchedItem || { file: { path: cand.src || "Card Inbox" }, line: 0, text: cand.existingCardText || cand.text, kind: "card", type: t("tutorLabel"), ctx: [] };
   const st = rowEl._lapseTutorSt || (rowEl._lapseTutorSt = {
     it,
@@ -18055,7 +19435,7 @@ ${baseMd}`);
         try {
           const res = await saveInboxDraft(p, ta.value, { dateIso: today, key: draftKey });
           if (!res.ok) {
-            new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
+            new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
             return;
           }
           box.remove();
@@ -18074,7 +19454,7 @@ ${baseMd}`);
         try {
           const res = await promoteBlockDirect(p, ta.value, { key: draftKey, src, todayIso: today });
           if (!res.ok) {
-            new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
+            new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
             return;
           }
           box.remove();
@@ -18093,7 +19473,7 @@ ${baseMd}`);
           const prevText = st.it.text;
           const res = await replaceCardBlock(p, st.it, ta.value);
           if (!res.ok) {
-            new import_obsidian21.Notice(t(res.reason, { p: res.targetPath || "" }));
+            new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
             return;
           }
           st.onReplace?.(res.text);
@@ -18150,7 +19530,7 @@ ${baseMd}`);
       };
       return;
     }
-    st._msgsOwner = (view.renderOwner || view).addChild?.(new import_obsidian21.Component()) || view;
+    st._msgsOwner = (view.renderOwner || view).addChild?.(new import_obsidian23.Component()) || view;
     const switchMode = (nextMode) => {
       if (sess.busy) return;
       st.probeBreak = nextMode === "probe";
@@ -18208,7 +19588,7 @@ ${baseMd}`);
       const bubble = msgsEl.createDiv({ cls: `cw-tutor-msg cw-md markdown-rendered is-${m.role}` });
       if (m.role === "assistant") {
         bindInternalLinks(view.app, bubble, st.it.file.path);
-        import_obsidian21.MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, st._msgsOwner || view);
+        import_obsidian23.MarkdownRenderer.render(view.app, m.content, bubble, st.it.file.path, st._msgsOwner || view);
         if (hasInbox || !st.isTutorQueue) {
           const detected = extractCardFromReply(m.content);
           const saveBtn = bubble.createEl("button", {
@@ -18245,7 +19625,7 @@ ${baseMd}`);
           const cardBlock = extractCardFromReply(distilled) || distilled.trim();
           openSaveEditor(contentBox, distilled, cardBlock);
         } catch (e) {
-          new import_obsidian21.Notice(t("tutorErr", { e: e?.message || e }));
+          new import_obsidian23.Notice(t("tutorErr", { e: e?.message || e }));
         } finally {
           if (distBtn.isConnected) {
             distBtn.disabled = false;
@@ -18286,7 +19666,7 @@ ${baseMd}`);
       tryResolveLeech(view, cardEl, st, drawer.getBoundingClientRect());
     } catch (e) {
       sess.error = e?.message || String(e);
-      new import_obsidian21.Notice(t("tutorErr", { e: sess.error }));
+      new import_obsidian23.Notice(t("tutorErr", { e: sess.error }));
     } finally {
       sess.busy = false;
       if (drawer.isConnected) renderBody();
@@ -18348,7 +19728,7 @@ function renderInboxSetupCard(view, sec) {
     view.showInboxSetup = false;
     p.local.walkMode = "inbox";
     p.saveLocal();
-    new import_obsidian22.Notice(t("inboxSetupDone"));
+    new import_obsidian24.Notice(t("inboxSetupDone"));
     await runHarvestNow(view, view.harvestDays || 1);
   };
 }
@@ -18367,7 +19747,7 @@ async function runHarvestNow(view, days = view.harvestDays || 1) {
       p._deltaPulse = { at: Date.now(), day: p.tracker.businessDay(), result: res, count: res.candidates.length, highCount };
     }
   } catch (e) {
-    if (seq === view._harvestSeq) new import_obsidian22.Notice(t("notRecorded", { e: e?.message || e }));
+    if (seq === view._harvestSeq) new import_obsidian24.Notice(t("notRecorded", { e: e?.message || e }));
   } finally {
     if (seq === view._harvestSeq) {
       view.harvestBusy = false;
@@ -18422,7 +19802,7 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
       return;
     }
     pendingResetStyle = nextStyle;
-    new import_obsidian22.Notice(t("harvestConfirmReset"));
+    new import_obsidian24.Notice(t("harvestConfirmReset"));
   };
   const refreshControls = () => {
     top.empty();
@@ -18450,7 +19830,7 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
         ta.value = await generateDraftWithLlm(p, cand, { langCode: lang(), coolIso, reasonLabel });
         pendingResetStyle = "";
       } catch (e) {
-        new import_obsidian22.Notice(t("tutorErr", { e: e?.message || e }));
+        new import_obsidian24.Notice(t("tutorErr", { e: e?.message || e }));
       } finally {
         if (aiBtn.isConnected) {
           aiBtn.disabled = false;
@@ -18471,7 +19851,7 @@ function renderDraftEditor(view, row, cand, todayIso, onSaved) {
     try {
       const res = await fn();
       if (!res.ok) {
-        new import_obsidian22.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian24.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       playTriageFx(view, rect, fxKind);
@@ -18583,7 +19963,7 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       const draft = buildTemplateDraft(cand, { coolIso: todayIso, style: "card", typeTag: cand.suggestedType, reasonLabel });
       const res = await fn(draft);
       if (!res.ok) {
-        new import_obsidian22.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian24.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       const idx = dropCand();
@@ -18612,12 +19992,12 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       nb.onclick = async () => {
         const hit = await findHit();
         if (!hit) {
-          new import_obsidian22.Notice(t("lapseCardMissing"));
+          new import_obsidian24.Notice(t("lapseCardMissing"));
           return;
         }
         const res = await p.scheduler.nudgeNoteDue(hit);
         if (!res.ok) {
-          new import_obsidian22.Notice(t("nudgeAlreadyDue"));
+          new import_obsidian24.Notice(t("nudgeAlreadyDue"));
           return;
         }
         undoNotice(t("nudgedDueMsg"), async () => {
@@ -18651,7 +20031,7 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
       const cSend = cand.hasCard && cand.existingCardRef ? { ...cand, src: cand.existingCardRef } : cand;
       const res = await saveTutorCandidate(p, cSend, todayIso, rLabel);
       if (!res.ok) {
-        new import_obsidian22.Notice(t(res.reason));
+        new import_obsidian24.Notice(t(res.reason));
         return;
       }
       const idx = dropCand();
@@ -18679,7 +20059,7 @@ function renderCandidateRow(view, wrap, cand, todayIso) {
     try {
       const res = await dismissCandidate(p, cand, todayIso);
       if (!res.ok) {
-        new import_obsidian22.Notice(t(res.reason));
+        new import_obsidian24.Notice(t(res.reason));
         return;
       }
       const idx = dropCand();
@@ -18891,10 +20271,10 @@ function renderHarvestPanel(view, sec, todayIso) {
         }
         const out = await delegate({ file: anchor.file, line: anchor.line, newSession: true, promptSuffix: batchPrompt, explicitVault: true });
         if (out === false) throw new Error("dispatch cancelled");
-        new import_obsidian22.Notice(t("tutorDispatched"));
+        new import_obsidian24.Notice(t("tutorDispatched"));
       } catch (e) {
         await copyTutorPrompt(batchPrompt);
-        new import_obsidian22.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
+        new import_obsidian24.Notice(t("tutorDispatchFallback", { e: e?.message || e }));
       } finally {
         if (delBtn.isConnected) delBtn.disabled = false;
       }
@@ -18905,7 +20285,7 @@ function renderHarvestPanel(view, sec, todayIso) {
 }
 
 // src/ui/triage-view.js
-var import_obsidian23 = require("obsidian");
+var import_obsidian25 = require("obsidian");
 function renderTriageUndoBtn(view, nav) {
   const b = nav.createEl("button", {
     cls: "cw-btn-quiet cw-triage-undo-btn",
@@ -18975,7 +20355,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bProm.getBoundingClientRect();
     const res = await promoteDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
+      new import_obsidian25.Notice(t(res.reason, { p: res.targetPath || "" }));
       return;
     }
     playTriageFx(view, rect, "promote");
@@ -18987,7 +20367,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bDis.getBoundingClientRect();
     const res = await dismissDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian23.Notice(t(res.reason));
+      new import_obsidian25.Notice(t(res.reason));
       return;
     }
     playTriageFx(view, rect, "dismiss");
@@ -18999,7 +20379,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
     const rect = bTut.getBoundingClientRect();
     const res = await moveDraftToTutor(p, d);
     if (!res.ok) {
-      new import_obsidian23.Notice(t(res.reason));
+      new import_obsidian25.Notice(t(res.reason));
       return;
     }
     playTriageFx(view, rect, "draft");
@@ -19010,7 +20390,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
   bDef.onclick = withBusy(bDef, async () => {
     const res = await deferDraft(p, d, todayIso);
     if (!res.ok) {
-      new import_obsidian23.Notice(t(res.reason));
+      new import_obsidian25.Notice(t(res.reason));
       return;
     }
     wrapUndo(res, t("deferredTo", { d: res.cool }));
@@ -19038,7 +20418,7 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
       try {
         const res = await editDraft(p, d, ta.value);
         if (!res.ok) {
-          new import_obsidian23.Notice(t(res.reason));
+          new import_obsidian25.Notice(t(res.reason));
           return;
         }
         if (res.unchanged) {
@@ -19057,14 +20437,14 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
       try {
         const edRes = await editDraft(p, d, ta.value);
         if (!edRes.ok) {
-          new import_obsidian23.Notice(t(edRes.reason));
+          new import_obsidian25.Notice(t(edRes.reason));
           return;
         }
         const updated = { ...d, text: edRes.text, end: d.line + splitLines(edRes.text).length - 1 };
         const promRes = await promoteDraft(p, updated, todayIso);
         if (!promRes.ok) {
           if (!edRes.unchanged) await edRes.undo();
-          new import_obsidian23.Notice(t(promRes.reason, { p: promRes.targetPath || "" }));
+          new import_obsidian25.Notice(t(promRes.reason, { p: promRes.targetPath || "" }));
           return;
         }
         playTriageFx(view, rect, "promote");
@@ -19087,11 +20467,11 @@ function renderInboxCard(view, box, d, todayIso, opts = {}) {
   card.addEventListener("contextmenu", (evt) => {
     evt.preventDefault();
     evt.stopPropagation();
-    const menu = new import_obsidian23.Menu();
+    const menu = new import_obsidian25.Menu();
     menu.addItem((i) => i.setTitle(t("keepPlain")).setIcon("eraser").onClick(async () => {
       const res = await keepPlainDraft(p, d);
       if (!res.ok) {
-        new import_obsidian23.Notice(t(res.reason));
+        new import_obsidian25.Notice(t(res.reason));
         return;
       }
       wrapUndo(res, t("keptPlainMsg"));
@@ -19208,11 +20588,11 @@ function renderTutorTab(view, sec, pool, todayIso) {
       if (!res.ok) {
         if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
           p._pendingTutorSummary = res.summary;
-          new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian25.Notice(t(res.reason, { p: res.targetPath || "" }));
           view.render();
           return;
         }
-        new import_obsidian23.Notice(t(res.reason, { p: res.targetPath || "" }));
+        new import_obsidian25.Notice(t(res.reason, { p: res.targetPath || "" }));
         return;
       }
       p._pendingTutorSummary = res.summary;
@@ -19269,7 +20649,7 @@ function renderTutorTab(view, sec, pool, todayIso) {
       const rect = bDone.getBoundingClientRect();
       const res = await toggleTutorDone(p, it);
       if (!res.ok) {
-        new import_obsidian23.Notice(t(res.reason));
+        new import_obsidian25.Notice(t(res.reason));
         return;
       }
       playTriageFx(view, rect, "promote");
@@ -19327,7 +20707,7 @@ function renderWalkTabs(view, title, { mode, subj, hasLang, inboxOn, pool, today
 function showWalkCardMenu(view, evt, it, st, onUncard, cardEl, opts = {}) {
   evt.preventDefault();
   evt.stopPropagation();
-  const p = view.plugin, menu = new import_obsidian23.Menu(), hasInbox = !!getInboxDir(p);
+  const p = view.plugin, menu = new import_obsidian25.Menu(), hasInbox = !!getInboxDir(p);
   if (typeof onUncard === "function") {
     menu.addItem((i) => i.setTitle(it.kind === "card" ? t("uncardCard") : t("uncardCloze")).setIcon("eraser").onClick(onUncard));
   }
@@ -19369,7 +20749,7 @@ function showWalkCardMenu(view, evt, it, st, onUncard, cardEl, opts = {}) {
 }
 
 // src/ui/walk-session.js
-var import_obsidian24 = require("obsidian");
+var import_obsidian26 = require("obsidian");
 function scopeLabelForPreset(preset) {
   if (preset === "today") return t("auditScopeToday");
   if (preset === "week") return t("auditScopeWeek");
@@ -19586,7 +20966,7 @@ function renderAuditPassActions(view, row, statusEl, st, cardEl) {
       try {
         const res = await p.scheduler.nudgeNoteDue(st.it);
         if (!res?.ok) {
-          new import_obsidian24.Notice(t("nudgeAlreadyDue"));
+          new import_obsidian26.Notice(t("nudgeAlreadyDue"));
           return;
         }
         commitWithUndo(p, {
@@ -19630,7 +21010,7 @@ function applyWalkSessionScope(view, container, { order, pool, notes, todayBiz }
 }
 
 // src/ui/view-header.js
-var import_obsidian25 = require("obsidian");
+var import_obsidian27 = require("obsidian");
 function syncThemeButton(view) {
   const btn = view?.themeBtn;
   if (!btn) return;
@@ -19644,7 +21024,7 @@ function syncSoundButton(view) {
   if (!btn) return;
   const on = isSoundEnabled(view.plugin?.settings);
   const vol = normalizeVolume(view.plugin?.settings?.fxVolume);
-  (0, import_obsidian25.setIcon)(btn, on ? "volume-2" : "volume-x");
+  (0, import_obsidian27.setIcon)(btn, on ? "volume-2" : "volume-x");
   btn.toggleClass("is-muted", !on);
   btn.setAttr("aria-pressed", String(!on));
   btn.setAttr("aria-label", on ? t("soundTipOn", { v: vol }) : t("soundTipOff"));
@@ -19676,7 +21056,7 @@ function renderViewHeader(view, topEl, today) {
   const btns = head.createSpan({ cls: "cw-head-btns" });
   view.backEls = [];
   const map = btns.createEl("button", { cls: "cw-open-map", attr: { "aria-label": t("mapOpen") } });
-  (0, import_obsidian25.setIcon)(map, "map");
+  (0, import_obsidian27.setIcon)(map, "map");
   map.onclick = () => p.openMap();
   view.backBtn = btns.createEl("button", { text: "↶", attr: { "aria-label": t("backTip") } });
   view.backBtn.onclick = () => view.activeMode === "inbox" || view.activeMode === "tutor" ? triggerLastUndo("triage") : view.back();
@@ -19702,7 +21082,7 @@ function renderViewHeader(view, topEl, today) {
   });
   syncSoundButton(view);
   view.themeBtn = btns.createEl("button", { cls: "cw-theme-btn" });
-  (0, import_obsidian25.setIcon)(view.themeBtn, "palette");
+  (0, import_obsidian27.setIcon)(view.themeBtn, "palette");
   view.themeBtn.onclick = () => p.toggleUiTheme?.({ notice: false });
   syncThemeButton(view);
   view.playBtn = p.settings.gamifyEnabled ? btns.createEl("button", { text: "✦", cls: "cw-play-btn" }) : null;
@@ -19714,7 +21094,7 @@ function renderViewHeader(view, topEl, today) {
     cls: "cw-guide-btn" + (view.guideOpen ? " is-active" : ""),
     attr: { "aria-label": t("walkGuideTip"), "aria-pressed": String(!!view.guideOpen) }
   });
-  (0, import_obsidian25.setIcon)(view.guideBtn, "help-circle");
+  (0, import_obsidian27.setIcon)(view.guideBtn, "help-circle");
   view.guideBtn.onclick = () => toggleWalkGuide(view);
   view.guideHost = topEl.createDiv({ cls: "cw-walk-guide-host" });
   view.guideHost.hidden = !view.guideOpen;
@@ -19722,7 +21102,7 @@ function renderViewHeader(view, topEl, today) {
 }
 
 // src/ui/walk-card.js
-var import_obsidian26 = require("obsidian");
+var import_obsidian28 = require("obsidian");
 
 // src/ui/interlude.js
 var IMG_EXTS = /* @__PURE__ */ new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp"]);
@@ -20049,7 +21429,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       const L = splitLines(await view.app.vault.cachedRead(it.file)), items = view.app.metadataCache.getFileCache(it.file)?.listItems || [], end = listEnds(items).get(x.line);
       if (disposed || seq !== st.paintSeq || !body.isConnected) return;
       if (end == null || L.slice(it.line, it.end + 1).join("\n") !== it.text) {
-        new import_obsidian26.Notice(t("ctxStale"));
+        new import_obsidian28.Notice(t("ctxStale"));
         st.level = null;
         crumbs();
       } else out = ctxMd(L, x.line, end, it, !st.revealed && it.kind === "card" ? lines[0] + (lines.length > 1 ? "\n	- …" : "") : m);
@@ -20057,9 +21437,9 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     if (disposed || seq !== st.paintSeq || !body.isConnected) return;
     hasPainted = true;
     disposePaintOwner();
-    paintOwner = (view.renderOwner || view).addChild?.(new import_obsidian26.Component()) || view;
+    paintOwner = (view.renderOwner || view).addChild?.(new import_obsidian28.Component()) || view;
     body.empty();
-    await import_obsidian26.MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
+    await import_obsidian28.MarkdownRenderer.render(view.app, out, body, it.file.path, paintOwner);
     if (disposed || seq !== st.paintSeq || out === m) return;
     const tw = (body.ownerDocument || document).createTreeWalker(body, NodeFilter.SHOW_TEXT);
     let n;
@@ -20077,7 +21457,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       const tx = plain(x.text), a = bc.createSpan({ cls: "cw-crumb", text: tx.length > 40 ? tx.slice(0, 39) + "…" : tx, attr: { "aria-label": (tx.length > 40 ? tx + "\n" : "") + t("crumbTip") } });
       a.onclick = (evt) => {
         evt.stopPropagation();
-        if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
+        if (import_obsidian28.Keymap.isModEvent(evt)) openAt(view.app, it.file, x.line, evt);
         else {
           st.level = i;
           p.recordDayPlay((dp) => recordDayCount(dp, "ctxExpanded", 1));
@@ -20139,7 +21519,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
     makeMoreBtn(fBtns, null, { onHelped: refreshHelped, helpedBadge });
     c.addEventListener("mousedown", () => view.select(c));
     c.onclick = (evt) => {
-      if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
+      if (import_obsidian28.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
     };
     c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, null, c, { onHelped: refreshHelped, helpedBadge }));
     return c;
@@ -20147,7 +21527,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   const retireCard = async (mode = "uncard") => {
     const res = await p.poolService.uncard(it);
     if (!res.ok) {
-      new import_obsidian26.Notice(t(res.reason));
+      new import_obsidian28.Notice(t(res.reason));
       return;
     }
     const ret = mode === "obsolete" ? await logRetiredCard(p, it, { tag: "obsolete" }) : null;
@@ -20213,7 +21593,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
       setTimeout(() => st.done?.(), 650);
     } catch (e) {
       row.querySelectorAll("button").forEach((x) => x.disabled = false);
-      new import_obsidian26.Notice(t("notRecorded", { e: e.message || e }));
+      new import_obsidian28.Notice(t("notRecorded", { e: e.message || e }));
     }
   };
   const syncScenarioBtn = () => {
@@ -20351,7 +21731,7 @@ function renderWalkCard(view, parent, it, depth, opts = {}) {
   attachFocusSwipe(view, c, st);
   c.addEventListener("mousedown", () => view.select(c));
   c.onclick = (evt) => {
-    if (import_obsidian26.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
+    if (import_obsidian28.Keymap.isModEvent(evt)) openAt(view.app, it.file, it.line, evt);
   };
   c.addEventListener("contextmenu", (evt) => showWalkCardMenu(view, evt, it, st, doUncard2, c, { onRetireObsolete: doRetireObsolete, onHelped: refreshHelped, helpedBadge }));
   return c;
@@ -20474,14 +21854,14 @@ function answerButtons(view, row, el, st, cardEl) {
           cardEl.setCssStyles({ transform: "", opacity: "", transition: "" });
         }
         row.querySelectorAll("button").forEach((x) => x.disabled = false);
-        new import_obsidian26.Notice(t("notRecorded", { e: e.message || e }));
+        new import_obsidian28.Notice(t("notRecorded", { e: e.message || e }));
       }
     };
   }
 }
 
 // src/ui/view.js
-var CardView = class _CardView extends import_obsidian27.ItemView {
+var CardView = class _CardView extends import_obsidian29.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -20516,7 +21896,7 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
   }
   resetRenderOwner() {
     if (this.renderOwner) this.removeChild?.(this.renderOwner);
-    this.renderOwner = this.addChild?.(new import_obsidian27.Component()) || null;
+    this.renderOwner = this.addChild?.(new import_obsidian29.Component()) || null;
   }
   async onClose() {
     this.focus.dispose();
@@ -20533,7 +21913,7 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
     const doc = this.contentEl.ownerDocument || document;
     this.registerDomEvent(doc, "keydown", (evt) => this.onKey(evt));
     this.registerDomEvent(doc, "keydown", (evt) => this.focus.onEscape(evt, _CardView), true);
-    this.scope = new import_obsidian27.Scope(this.app.scope);
+    this.scope = new import_obsidian29.Scope(this.app.scope);
     registerUndoHotkey(this);
     this.register(() => this.focus.dispose());
     this.register(() => {
@@ -20855,7 +22235,7 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
     const subj = mode.startsWith("s:") ? mode.slice(2) : null;
     const range = WALK_RANGES.some((r) => r[0] === p.local.walkRange) ? p.local.walkRange : "all";
     const days = WALK_RANGES.find((r) => r[0] === range)[2];
-    const since = days ? (0, import_obsidian27.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
+    const since = days ? (0, import_obsidian29.moment)(today, "YYYY-MM-DD").subtract(days - 1, "days").valueOf() : -Infinity;
     const pool = await p.poolService.walk();
     if (stale()) return;
     p.scheduler.syncFirstSeen?.(pool);
@@ -21036,7 +22416,7 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
     if (!c?.isConnected) {
       const h = this.history || [];
       if (depth > h.length || !box?.isConnected) {
-        new import_obsidian27.Notice(t("noPrev"));
+        new import_obsidian29.Notice(t("noPrev"));
         return;
       }
       c = this.walkCard(box, h[h.length - depth], depth);
@@ -21082,15 +22462,15 @@ var CardView = class _CardView extends import_obsidian27.ItemView {
 };
 
 // src/ui/settings.js
-var import_obsidian29 = require("obsidian");
+var import_obsidian31 = require("obsidian");
 
 // src/ui/settings-sections.js
-var import_obsidian28 = require("obsidian");
+var import_obsidian30 = require("obsidian");
 function renderCoreSection(ctx) {
   const { p, s, group: group2, text, num, tog, area, save, redisplay, fillSubjBoostRef } = ctx;
   const isAnki = s.schedulerMode === "anki";
   const gCore = group2("core", t("sGrpCore"), true);
-  new import_obsidian28.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
+  new import_obsidian30.Setting(gCore).setName(t("sSchedMode")).setDesc(t("sSchedModeD")).addDropdown((dd) => {
     dd.addOption("local", t("sSchedLocal")).addOption("anki", t("sSchedAnki")).setValue(isAnki ? "anki" : "local").onChange(async (v) => {
       await p.setSchedulerMode(v);
       redisplay();
@@ -21098,7 +22478,7 @@ function renderCoreSection(ctx) {
   });
   num(gCore, t("sGoal"), "", "reviewGoal");
   num(gCore, t("sCount"), "", "reviewCount");
-  new import_obsidian28.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
+  new import_obsidian30.Setting(gCore).setName(t("sSimpleRating")).setDesc(t("sSimpleRatingD")).addToggle((x) => x.setValue(!!s.simpleRating).onChange(async (v) => {
     s.simpleRating = v;
     await save();
     p.notify("settings", { renderViews: true });
@@ -21110,19 +22490,19 @@ function renderCoreSection(ctx) {
   const subjDesc = getSemanticEmbedder(p) ? `${t("sSubjectsD")} ${t("sSubjectsSemanticD")}` : t("sSubjectsD");
   const subjArea = area(gCore, t("sSubjects"), subjDesc, "subjects", 6);
   subjArea.inputEl.addEventListener("blur", () => fillSubjBoostRef.fn());
-  new import_obsidian28.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
+  new import_obsidian30.Setting(gCore).setName(t("sSuggest")).setDesc(t("sSuggestD")).addButton((b) => b.setButtonText(t("sSuggestB")).onClick(async () => {
     b.setDisabled(true);
     try {
       const lines = await p.subjects.suggest();
       if (!lines.length) {
-        new import_obsidian28.Notice(t("suggestNone"));
+        new import_obsidian30.Notice(t("suggestNone"));
         return;
       }
       s.subjects = [String(s.subjects || "").trim(), ...lines].filter(Boolean).join("\n");
       subjArea.setValue(s.subjects);
       await save();
       fillSubjBoostRef.fn();
-      new import_obsidian28.Notice(t("suggestAdded", { n: lines.length }));
+      new import_obsidian30.Notice(t("suggestAdded", { n: lines.length }));
     } finally {
       b.setDisabled(false);
     }
@@ -21131,7 +22511,7 @@ function renderCoreSection(ctx) {
 function renderAudioPlaySection(ctx) {
   const { p, s, group: group2, text, num, tog, save, saveSoon, redisplay } = ctx;
   const gPlay = group2("play", t("sGrpPlay"), true);
-  new import_obsidian28.Setting(gPlay).setName(t("sSound")).setDesc(t("sSoundD")).addToggle((x) => {
+  new import_obsidian30.Setting(gPlay).setName(t("sSound")).setDesc(t("sSoundD")).addToggle((x) => {
     x.setValue(s.fxSound !== false).onChange(async (v) => {
       if (p.setSoundEnabled) await p.setSoundEnabled(v);
       else {
@@ -21143,7 +22523,7 @@ function renderAudioPlaySection(ctx) {
     });
   });
   if (s.fxSound !== false) {
-    const volSetting = new import_obsidian28.Setting(gPlay).setName(`${t("sVol")} (${normalizeVolume(s.fxVolume)}%)`).setDesc(t("sVolD"));
+    const volSetting = new import_obsidian30.Setting(gPlay).setName(`${t("sVol")} (${normalizeVolume(s.fxVolume)}%)`).setDesc(t("sVolD"));
     volSetting.addSlider((sl) => sl.setLimits(0, 100, 5).setValue(normalizeVolume(s.fxVolume)).setDynamicTooltip().onChange((v) => {
       const next = setVolumeState(s, v);
       s.fxVolume = next.fxVolume;
@@ -21157,7 +22537,7 @@ function renderAudioPlaySection(ctx) {
       if (s.gamifyEnabled && s.fxAnim) FX.burst(b.buttonEl.getBoundingClientRect(), true, false, "good");
     }));
     if (s.gamifyEnabled) {
-      new import_obsidian28.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
+      new import_obsidian30.Setting(gPlay).setName(t("sFxPack")).setDesc(t("sFxPackD")).addDropdown((dd) => {
         for (const pk of FX_PACKS) dd.addOption(pk, fxPackLabel(pk));
         dd.setValue(normalizeFxPack(s.fxPack)).onChange(async (v) => {
           s.fxPack = normalizeFxPack(v);
@@ -21168,7 +22548,7 @@ function renderAudioPlaySection(ctx) {
     }
   }
   tog(gPlay, t("sAnim"), t("sAnimD"), "fxAnim");
-  new import_obsidian28.Setting(gPlay).setName(t("sUiTheme")).setDesc(t("sUiThemeD")).addDropdown((dd) => {
+  new import_obsidian30.Setting(gPlay).setName(t("sUiTheme")).setDesc(t("sUiThemeD")).addDropdown((dd) => {
     for (const th of UI_THEMES) dd.addOption(th, t(th === "cyber" ? "themeCyber" : "themeDefault"));
     dd.setValue(normalizeTheme(s.uiTheme)).onChange(async (v) => {
       if (p.setUiTheme) await p.setUiTheme(v);
@@ -21179,14 +22559,14 @@ function renderAudioPlaySection(ctx) {
       }
     });
   });
-  new import_obsidian28.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
+  new import_obsidian30.Setting(gPlay).setName(t("sGamify")).setDesc(t("sGamifyD")).addToggle((x) => x.setValue(!!s.gamifyEnabled).onChange(async (v) => {
     s.gamifyEnabled = v;
     await save();
     p.notify("settings", { renderViews: true });
     redisplay();
   }));
   if (s.gamifyEnabled) {
-    new import_obsidian28.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
+    new import_obsidian30.Setting(gPlay).setName(t("sRestPass")).setDesc(t("sRestPassD")).addToggle((x) => x.setValue(!!s.gamifyRestPass).onChange(async (v) => {
       s.gamifyRestPass = v;
       await save();
       p.notify("goal");
@@ -21194,7 +22574,7 @@ function renderAudioPlaySection(ctx) {
     text(gPlay, t("sInterludeFolder"), t("sInterludeFolderD"), "interludeFolder");
     num(gPlay, t("sInterludeEvery"), t("sInterludeEveryD"), "interludeEvery", 1);
   }
-  new import_obsidian28.Setting(gPlay).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
+  new import_obsidian30.Setting(gPlay).setName(t("sSwipe")).setDesc(t("sSwipeD")).addDropdown((dd) => {
     for (const m of SWIPE_MODES) dd.addOption(m, swipeModeLabel(m));
     dd.setValue(normalizeSwipeMode(s.swipeGesture)).onChange(async (v) => {
       s.swipeGesture = normalizeSwipeMode(v);
@@ -21202,7 +22582,7 @@ function renderAudioPlaySection(ctx) {
       p.views().forEach((vw) => vw.contentEl.toggleClass("cw-swipe-on", isSwipeEnabled(s.swipeGesture, p.mobile)));
     });
   });
-  new import_obsidian28.Setting(gPlay).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
+  new import_obsidian30.Setting(gPlay).setName(t("sGamepad")).setDesc(t("sGamepadD")).addToggle((x) => x.setValue(!!s.gamepadEnabled).onChange(async (v) => {
     s.gamepadEnabled = v;
     await save();
     p.views().forEach((vw) => vw.gamepad?.sync());
@@ -21212,14 +22592,14 @@ function renderDeltaSection(ctx) {
   const { p, s, group: group2, text, num, area, saveSoon, flushSave, redisplay } = ctx;
   const gDelta = group2("delta", t("sGrpDelta"), !!getInboxDir(p));
   if (!getInboxDir(p) || !String(s.cardTypes || "").trim()) {
-    new import_obsidian28.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
+    new import_obsidian30.Setting(gDelta).setName(t("sCogPreset")).setDesc(t("sCogPresetD")).addButton((b) => b.setButtonText(t("sCogPresetBtn")).setCta().onClick(async () => {
       await enableDefaultInbox(p, lang());
       p.notify("settings", { renderViews: true, reloadMap: true });
-      new import_obsidian28.Notice(t("inboxSetupDone"));
+      new import_obsidian30.Notice(t("inboxSetupDone"));
       redisplay();
     }));
   }
-  new import_obsidian28.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
+  new import_obsidian30.Setting(gDelta).setName(t("sInbox")).setDesc(t("sInboxD")).addText((x) => {
     x.setValue(String(s.inboxFolder ?? "")).onChange((v) => {
       s.inboxFolder = v;
       saveSoon({ pool: true, pulse: true });
@@ -21244,9 +22624,9 @@ function renderDeltaSection(ctx) {
     typeBox.empty();
     const rules = parseCardTypes(s.cardTypes);
     if (!rules.length) return;
-    new import_obsidian28.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
+    new import_obsidian30.Setting(typeBox).setName(t("sTypeBoost")).setDesc(t("sTypeBoostD"));
     for (const r of rules) {
-      new import_obsidian28.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange((v) => {
+      new import_obsidian30.Setting(typeBox).setName(`${r.name} (${r.tag})`).addText((x) => x.setValue(String(s.typeBoost?.[r.name] ?? 1)).onChange((v) => {
         const n = parseFloat(v);
         if (n >= 0.1) {
           (s.typeBoost || (s.typeBoost = {}))[r.name] = n;
@@ -21260,12 +22640,12 @@ function renderDeltaSection(ctx) {
   const trigArea = area(gDelta, t("sDeltaTriggers"), t("sDeltaTriggersD"), "deltaCustomTriggers", 3);
   trigArea.inputEl.addEventListener("blur", () => {
     const { invalid } = parseCustomRules(trigArea.getValue(), { allowTag: true });
-    if (invalid.length) new import_obsidian28.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+    if (invalid.length) new import_obsidian30.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
   });
   const igArea = area(gDelta, t("sDeltaIgnore"), t("sDeltaIgnoreD"), "deltaCustomIgnore", 3);
   igArea.inputEl.addEventListener("blur", () => {
     const { invalid } = parseCustomRules(igArea.getValue(), { allowTag: false });
-    if (invalid.length) new import_obsidian28.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
+    if (invalid.length) new import_obsidian30.Notice(t("sDeltaRuleBad", { r: invalid[0] }));
   });
   text(gDelta, t("sPromoteTarget"), t("sPromoteTargetD"), "inboxPromoteTarget");
   text(gDelta, t("sInsertBefore"), t("sInsertBeforeD"), "inboxInsertBefore");
@@ -21276,7 +22656,7 @@ function renderTutorSection(ctx) {
   const gTutor = group2("tutor", t("sGrpTutor"));
   const hasDeck = !!getTutorDelegator(p);
   if (hasDeck) {
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorEngineD")).addDropdown((dd) => {
       for (const eng of TUTOR_ENGINES) dd.addOption(eng, tutorEngineLabel(eng));
       dd.setValue(normalizeTutorEngine(s.tutorEngine)).onChange(async (v) => {
         s.tutorEngine = normalizeTutorEngine(v);
@@ -21286,11 +22666,11 @@ function renderTutorSection(ctx) {
       });
     });
   } else {
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorEngine")).setDesc(t("sTutorNoDeckD"));
   }
   if (!hasDeck || normalizeTutorEngine(s.tutorEngine) !== "agent-deck") {
     const prov = normalizeTutorProvider(s.tutorProvider);
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorProvider")).addDropdown((dd) => {
       for (const pr of TUTOR_PROVIDERS) dd.addOption(pr, tutorProviderLabel(pr));
       dd.setValue(prov).onChange(async (v) => {
         s.tutorProvider = normalizeTutorProvider(v);
@@ -21298,32 +22678,32 @@ function renderTutorSection(ctx) {
         redisplay();
       });
     });
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorBaseUrl")).setDesc(t("sTutorBaseUrlD")).addText((x) => {
       x.setPlaceholder(TUTOR_DEFAULTS[prov].url).setValue(String(s.tutorBaseUrl || "")).onChange((v) => {
         s.tutorBaseUrl = v;
         saveSoon();
       });
     });
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorModel")).setDesc(t("sTutorModelD")).addText((x) => {
       x.setPlaceholder(TUTOR_DEFAULTS[prov].model).setValue(String(s.tutorModel || "")).onChange((v) => {
         s.tutorModel = v;
         saveSoon();
       });
     });
-    new import_obsidian28.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
+    new import_obsidian30.Setting(gTutor).setName(t("sTutorApiKey")).setDesc(t("sTutorApiKeyD")).addText((x) => {
       x.inputEl.type = "password";
       x.setValue(String(s.tutorApiKey || "")).onChange((v) => {
         s.tutorApiKey = v;
         saveSoon();
       });
     });
-    const tutorTestSet = new import_obsidian28.Setting(gTutor).setName(t("sTutorTest"));
+    const tutorTestSet = new import_obsidian30.Setting(gTutor).setName(t("sTutorTest"));
     if (prov === "openai") {
       tutorTestSet.addButton((b) => b.setButtonText(t("sTutorOllamaBtn")).onClick(async () => {
         s.tutorBaseUrl = "http://127.0.0.1:11434/v1";
         if (!String(s.tutorModel || "").trim()) s.tutorModel = "qwen2.5:7b";
         await save();
-        new import_obsidian28.Notice(t("sTutorOllamaSet"));
+        new import_obsidian30.Notice(t("sTutorOllamaSet"));
         redisplay();
       }));
     }
@@ -21349,7 +22729,7 @@ function renderAdvancedSection(ctx) {
   const { p, s, containerEl, group: group2, text, num, tog, area, save, saveSoon, flushSave, fillSubjBoostRef } = ctx;
   const isAnki = s.schedulerMode === "anki";
   const gAdv = group2("adv", t("sGrpAdv"));
-  new import_obsidian28.Setting(gAdv).setName(t("sWeight")).setHeading();
+  new import_obsidian30.Setting(gAdv).setName(t("sWeight")).setHeading();
   num(gAdv, t("sRecent"), t("sRecentD"), "recentBoost", 1, true);
   num(gAdv, t("sDue"), t("sDueD"), "dueBoost", 1, true);
   area(gAdv, t("sBoost"), t("sBoostD"), "boostLinks", 3);
@@ -21360,9 +22740,9 @@ function renderAdvancedSection(ctx) {
     const subs = p.subjects.list();
     if (!subs.length) return;
     const paused = new Set(Array.isArray(s.pausedSubjects) ? s.pausedSubjects : []);
-    new import_obsidian28.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
+    new import_obsidian30.Setting(subjBox).setName(t("sSubjB")).setDesc(t("sSubjBD"));
     for (const name of [...subs.map((x) => x.name), t("other")]) {
-      new import_obsidian28.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange((v) => {
+      new import_obsidian30.Setting(subjBox).setName(name).addText((x) => x.setValue(String(s.subjectBoost?.[name] ?? 1)).onChange((v) => {
         const n = parseFloat(v);
         if (n >= 1) {
           (s.subjectBoost || (s.subjectBoost = {}))[name] = n;
@@ -21377,14 +22757,14 @@ function renderAdvancedSection(ctx) {
     }
   };
   fillSubjBoostRef.fn();
-  new import_obsidian28.Setting(gAdv).setName(t("sLang")).setHeading();
+  new import_obsidian30.Setting(gAdv).setName(t("sLang")).setHeading();
   text(gAdv, t("sLangP"), t("sLangPD"), "langPattern");
   text(gAdv, t("sLangE"), t("sLangED"), "langExcept");
   tog(gAdv, t("sLangG"), t("sLangGD"), "langGuess");
   text(gAdv, t("sKnow"), t("sKnowD"), "knowledgeFolders");
   if (!isAnki) {
-    new import_obsidian28.Setting(gAdv).setName(t("sSched")).setHeading();
-    new import_obsidian28.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange((v) => {
+    new import_obsidian30.Setting(gAdv).setName(t("sSched")).setHeading();
+    new import_obsidian30.Setting(gAdv).setName(t("sFsrsRet")).setDesc(t("sFsrsRetD")).addText((x) => x.setValue(String(s.fsrsRetention ?? 0.9)).onChange((v) => {
       const n = parseFloat(v);
       if (n >= 0.7 && n <= 0.97) {
         s.fsrsRetention = n;
@@ -21399,18 +22779,18 @@ function renderAdvancedSection(ctx) {
     text(gAdv, t("sFsrsEasyDays"), t("sFsrsEasyDaysD"), "fsrsEasyDays");
     const wArea = area(gAdv, t("sFsrsWeights"), t("sFsrsWeightsD"), "fsrsWeights", 3);
     wArea.inputEl.addEventListener("blur", () => {
-      if (!isValidWeightsInput(wArea.getValue())) new import_obsidian28.Notice(t("sFsrsWeightsBad"));
+      if (!isValidWeightsInput(wArea.getValue())) new import_obsidian30.Notice(t("sFsrsWeightsBad"));
     });
     const swArea = area(gAdv, t("sFsrsSubjWeights"), t("sFsrsSubjWeightsD"), "fsrsSubjectWeights", 3);
     swArea.inputEl.addEventListener("blur", () => {
-      if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian28.Notice(t("sFsrsSubjWeightsBad"));
+      if (!isValidSubjectWeightsInput(swArea.getValue())) new import_obsidian30.Notice(t("sFsrsSubjWeightsBad"));
     });
-    new import_obsidian28.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
+    new import_obsidian30.Setting(gAdv).setName(t("sExportRevlog")).setDesc(t("sExportRevlogD")).addButton((b) => b.setButtonText(t("sExportRevlogB")).onClick(async () => {
       b.setDisabled(true);
       try {
         const res = await p.scheduler.local.exportRevlogCsv();
         if (!res.count) {
-          new import_obsidian28.Notice(t("exportRevlogEmpty"));
+          new import_obsidian30.Notice(t("exportRevlogEmpty"));
           return;
         }
         if (!p.mobile && typeof URL?.createObjectURL === "function") {
@@ -21420,36 +22800,36 @@ function renderAdvancedSection(ctx) {
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1e3);
         }
-        new import_obsidian28.Notice(t("exportRevlogOk", res));
+        new import_obsidian30.Notice(t("exportRevlogOk", res));
       } catch (e) {
-        new import_obsidian28.Notice(t("exportRevlogFail", { e: e?.message || e }));
+        new import_obsidian30.Notice(t("exportRevlogFail", { e: e?.message || e }));
       } finally {
         b.setDisabled(false);
       }
     }));
     if (!p.mobile) {
-      new import_obsidian28.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
+      new import_obsidian30.Setting(gAdv).setName(t("sImportAnki")).setDesc(t("sImportAnkiD")).addButton((b) => b.setButtonText(t("sImportAnkiB")).onClick(async () => {
         b.setDisabled(true);
         try {
           const res = await p.scheduler.local.importFromAnki();
-          new import_obsidian28.Notice(t("importAnkiOk", res));
+          new import_obsidian30.Notice(t("importAnkiOk", res));
           p.notify("settings", { renderViews: true, reloadMap: true });
         } catch (e) {
-          new import_obsidian28.Notice(t("importAnkiFail", { e: e?.message || e }));
+          new import_obsidian30.Notice(t("importAnkiFail", { e: e?.message || e }));
         } finally {
           b.setDisabled(false);
         }
       }));
     }
   } else {
-    new import_obsidian28.Setting(gAdv).setName(t("sAnki")).setHeading();
+    new import_obsidian30.Setting(gAdv).setName(t("sAnki")).setHeading();
     tog(gAdv, t("sAnkiR"), t("sAnkiRD"), "ankiReview");
     text(gAdv, t("sAnkiUrl"), "", "ankiUrl");
     tog(gAdv, t("sDurChk"), t("sDurChkD"), "durationCheck");
     tog(gAdv, t("sAutoSync"), t("sAutoSyncD"), "ankiAutoSync");
-    new import_obsidian28.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
+    new import_obsidian30.Setting(gAdv).setName(t("sSync")).setDesc(t("sSyncD")).setHeading();
     text(gAdv, t("sRelayUrl"), t("sRelayUrlD"), "relayUrl");
-    new import_obsidian28.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
+    new import_obsidian30.Setting(gAdv).setName(t("sRelayTok")).setDesc(t("sRelayTokD")).addText((x) => {
       x.inputEl.type = "password";
       x.setValue(String(s.relayToken || "")).onChange((v) => {
         s.relayToken = v;
@@ -21457,11 +22837,11 @@ function renderAdvancedSection(ctx) {
       });
       x.inputEl.addEventListener("blur", flushSave);
     });
-    new import_obsidian28.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
+    new import_obsidian30.Setting(gAdv).setName(t("sDevName")).setDesc(t("sDevNameD")).addText((x) => x.setValue(p.local.name).onChange((v) => {
       p.local.name = v.trim() || p.local.name;
       saveSoon({ data: false, local: true });
     }));
-    const testBtn = new import_obsidian28.Setting(gAdv).setName(t("sTest"));
+    const testBtn = new import_obsidian30.Setting(gAdv).setName(t("sTest"));
     testBtn.addButton((b) => b.setButtonText(t("sTest")).onClick(async () => {
       const t0 = Date.now();
       try {
@@ -21481,7 +22861,7 @@ function renderAdvancedSection(ctx) {
 // src/ui/settings.js
 var POOL_DIRTY_KEYS = /* @__PURE__ */ new Set(["journalFolder", "excludeFolders", "privateLinks", "langPattern", "langExcept", "langGuess", "knowledgeFolders"]);
 var RELAY_KEYS2 = /* @__PURE__ */ new Set(["relayUrl", "relayToken"]);
-var CWSettings = class extends import_obsidian29.PluginSettingTab {
+var CWSettings = class extends import_obsidian31.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -21558,14 +22938,14 @@ var CWSettings = class extends import_obsidian29.PluginSettingTab {
       });
       return det.createDiv({ cls: "cw-set-body" });
     };
-    const text = (host, name, desc, key) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
+    const text = (host, name, desc, key) => new import_obsidian31.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
       x.setValue(String(s[key] ?? "")).onChange((v) => {
         s[key] = v;
         saveSoon({ pool: POOL_DIRTY_KEYS.has(key), relay: RELAY_KEYS2.has(key) });
       });
       if (POOL_DIRTY_KEYS.has(key) || RELAY_KEYS2.has(key)) x.inputEl.addEventListener("blur", flushSave);
     });
-    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
+    const num = (host, name, desc, key, min = 1, float = false) => new import_obsidian31.Setting(host).setName(name).setDesc(desc || "").addText((x) => {
       x.setValue(String(s[key])).onChange((v) => {
         const n = float ? parseFloat(v) : parseInt(v, 10);
         if (Number.isFinite(n) && n >= min) {
@@ -21577,14 +22957,14 @@ var CWSettings = class extends import_obsidian29.PluginSettingTab {
         x.setValue(String(s[key]));
       });
     });
-    const tog = (host, name, desc, key) => new import_obsidian29.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
+    const tog = (host, name, desc, key) => new import_obsidian31.Setting(host).setName(name).setDesc(desc || "").addToggle((x) => x.setValue(!!s[key]).onChange(async (v) => {
       s[key] = v;
       if (POOL_DIRTY_KEYS.has(key)) p.notify("settings", { pool: true });
       await save();
     }));
     const area = (host, name, desc, key, rows) => {
       let ta;
-      new import_obsidian29.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
+      new import_obsidian31.Setting(host).setName(name).setDesc(desc).addTextArea((x) => {
         ta = x;
         x.setValue(String(s[key] ?? "")).onChange((v) => {
           s[key] = v;
@@ -21620,10 +23000,10 @@ var CWSettings = class extends import_obsidian29.PluginSettingTab {
 };
 
 // src/main.js
-var CardWalk = class extends import_obsidian30.Plugin {
+var CardWalk = class extends import_obsidian32.Plugin {
   async onload() {
-    this.mobile = !!import_obsidian30.Platform?.isMobile;
-    initI18n(() => obsidian.getLanguage?.() || import_obsidian30.moment.locale() || "en");
+    this.mobile = !!import_obsidian32.Platform?.isMobile;
+    initI18n(() => obsidian.getLanguage?.() || import_obsidian32.moment.locale() || "en");
     const rawData = await this.loadData();
     const hadAnkiSeconds = !!rawData && Object.prototype.hasOwnProperty.call(rawData, "ankiSeconds");
     this.settings = Object.assign({}, DEFAULTS, rawData);
@@ -21661,7 +23041,7 @@ var CardWalk = class extends import_obsidian30.Plugin {
       callback: async () => {
         if (this.scheduler.isLocal()) {
           await this.scheduler.flush({ force: true });
-          new import_obsidian30.Notice(t("localSaved"));
+          new import_obsidian32.Notice(t("localSaved"));
         } else this.sync.poll(true);
       }
     });
@@ -21670,7 +23050,7 @@ var CardWalk = class extends import_obsidian30.Plugin {
       name: t("togglePlayMode"),
       callback: () => {
         if (!this.settings.gamifyEnabled) {
-          new import_obsidian30.Notice(t("playModeDisabled"));
+          new import_obsidian32.Notice(t("playModeDisabled"));
           return;
         }
         this.setPlayMode(!this.isPlayMode());
@@ -21711,7 +23091,7 @@ var CardWalk = class extends import_obsidian30.Plugin {
     const captureEditor = (editor, ctx) => {
       const raw = (editor.getSelection() || "").trim() || editor.getLine(editor.getCursor().line).trim();
       if (!raw) {
-        new import_obsidian30.Notice(t("cmdEmptyLine"));
+        new import_obsidian32.Notice(t("cmdEmptyLine"));
         return null;
       }
       const file = ctx?.file || this.app.workspace.getActiveFile();
@@ -21734,10 +23114,10 @@ var CardWalk = class extends import_obsidian30.Plugin {
             onUndo: () => this.views().forEach((vw) => vw.render())
           });
         } else if ((res.reason === "dupTarget" || res.reason === "harvestDupKey") && res.summary) {
-          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian32.Notice(t(res.reason, { p: res.targetPath || "" }));
           this._pendingTutorSummary = res.summary;
         } else {
-          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian32.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         this.local.walkMode = "tutor";
@@ -21758,7 +23138,7 @@ ${cap.raw}`);
         const draft = buildManualInboxDraft(cap.raw, { src: cap.src, todayIso: today, key, reasonLabel: t("manualCapture"), settings: this.settings, langCode: lang() });
         const res = await saveInboxDraft(this, draft, { dateIso: today, key });
         if (!res.ok) {
-          new import_obsidian30.Notice(t(res.reason, { p: res.targetPath || "" }));
+          new import_obsidian32.Notice(t(res.reason, { p: res.targetPath || "" }));
           return;
         }
         commitWithUndo(this, {
@@ -21804,7 +23184,7 @@ ${cap.raw}`);
   async ensureInboxReady() {
     if (getInboxDir(this)) return;
     await enableDefaultInbox(this, lang());
-    new import_obsidian30.Notice(t("inboxSetupDone"));
+    new import_obsidian32.Notice(t("inboxSetupDone"));
   }
   onunload() {
     this._unloaded = true;
@@ -21923,7 +23303,7 @@ ${cap.raw}`);
       }, 250);
     }
     playSoundCue(this, "goal", { delayMs: 250 });
-    new import_obsidian30.Notice(t("goalDone", { goal }));
+    new import_obsidian32.Notice(t("goalDone", { goal }));
   }
   isPlayMode() {
     return resolvePlayMode(this.settings.gamifyEnabled, this.local.playMode);
@@ -21950,7 +23330,7 @@ ${cap.raw}`);
     if (!next.fxSound) stopPendingSounds();
     await this.saveSettings();
     this.notify("sound");
-    if (notice) new import_obsidian30.Notice(next.fxSound ? t("soundOnNotice", { v: next.fxVolume }) : t("soundOffNotice"));
+    if (notice) new import_obsidian32.Notice(next.fxSound ? t("soundOnNotice", { v: next.fxVolume }) : t("soundOffNotice"));
   }
   setSoundEnabled(on, { notice = false } = {}) {
     const nextOn = !!on, cur = normalizeVolume(this.settings.fxVolume);
@@ -21968,7 +23348,7 @@ ${cap.raw}`);
     FX.setTheme(next);
     await this.saveSettings();
     this.notify("theme");
-    if (notice) new import_obsidian30.Notice(t("themeChanged", { name: t(next === "cyber" ? "themeCyber" : "themeDefault") }));
+    if (notice) new import_obsidian32.Notice(t("themeChanged", { name: t(next === "cyber" ? "themeCyber" : "themeDefault") }));
   }
   toggleUiTheme(opts = {}) {
     return this.setUiTheme(nextTheme(this.settings.uiTheme), opts);
@@ -22000,7 +23380,7 @@ ${cap.raw}`);
     const m = this.mobile;
     const l = Object.assign({ goalHist: {}, walkMode: "main", walkRange: "all", walkStyle: "standard", lastAutoOpen: "", mine: [], playMode: null }, this.lsGet("local") || {});
     if (!l.dev) l.dev = (m ? "m-" : "d-") + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    if (!l.name) l.name = m ? import_obsidian30.Platform.isIosApp ? import_obsidian30.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian30.Platform.isMacOS ? "Mac" : import_obsidian30.Platform.isWin ? "Windows" : "Linux";
+    if (!l.name) l.name = m ? import_obsidian32.Platform.isIosApp ? import_obsidian32.Platform.isTablet ? "iPad" : "iPhone" : "Android" : import_obsidian32.Platform.isMacOS ? "Mac" : import_obsidian32.Platform.isWin ? "Windows" : "Linux";
     this.lsSet("local", l);
     return l;
   }

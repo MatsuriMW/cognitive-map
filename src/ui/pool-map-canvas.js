@@ -22,8 +22,8 @@ export class PoolMapCanvas {
         this.playMode = true; this.flowTier = 0; this.xray = false; this.alphaMode = false; this.follow = false;
         this.timeState = null; this.ghostPreview = null; this.shallowHighlight = false; this.verifiedBridges = null; this.spotlights = new Set(); this.boundaryMode = false; this.healthMode = false;
         this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
-        this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = null;
-        this._legendXray = this._legendShallow = this.hoverCardActive = false;
+        this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = this.multiSelected = this.multiSelectedSet = null;
+        this._legendXray = this._legendShallow = this.hoverCardActive = this.bridgePreviewHover = this._selectDown = false;
         this._camSig = "";
         this._spaceHeld = false; this._suppressCtx = false; this.panDrag = false; this._panBtn = 0;
         this.reset(); this.bind();
@@ -54,7 +54,7 @@ export class PoolMapCanvas {
         this.hits = []; this.districtHits = []; this.courtHits = []; this.emptyHits = []; this.rail = []; this.rulerHits = []; this.trail = []; this.pulses = [];
         this.map = this.sorted = this.order = this.filter = this.filteredDistricts = this.timeState = this.ghostPreview = null;
         this.selected = this.hovered = this.activeWalk = this.hoveredDistrict = this.hoveredCourt = this.hoveredEmpty = this.focusedDistrict = this.focusedCourt = this.cameraAnim = null;
-        this.predictions = this.verifiedBridges = this.spotlights = this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = null;
+        this.predictions = this.verifiedBridges = this.spotlights = this.legendHighlight = this.bridgeFocus = this.hoveredRuler = this.activeRulerDays = this.multiSelected = this.multiSelectedSet = null;
         this.onPick = this.onHover = this.onDistrict = this.onCourt = this.onCameraChange = this.onFollowChange = this.onEmptyClick = this.onRulerHover = this.onRulerClick = this.onContextMenu = this._onWheel = null;
     }
 
@@ -306,6 +306,7 @@ export class PoolMapCanvas {
             this.origin = p;
             this.drag = pts.size > 1;
             this.panDrag = e.button === 1 || e.button === 2 || e.shiftKey || this._spaceHeld;
+            this._selectDown = e.button === 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && !!this.pick(p.x, p.y);
             this._panBtn = e.button;
             this.moveAxis = !this.panDrag && span(p, this.project(this.pivot.x, this.pivot.y)) < 10;
         };
@@ -331,7 +332,7 @@ export class PoolMapCanvas {
                 if (dirty) this.invalidate();
                 return;
             }
-            if (!this.drag && span(this.origin, p) < 4) return;
+            if (!this.drag && span(this.origin, p) < (this._selectDown ? 7 : 4)) return;
             this.drag = true;
             this.cameraAnim = null;
             if (this.follow) { this.follow = false; this.onFollowChange?.(false); }
@@ -376,15 +377,16 @@ export class PoolMapCanvas {
                 else if (dist) { this.focusDistrict(dist.d, true); this.onDistrict?.(this.focusedDistrict); }
                 else if (court) { this.focusCourt(court.d, court.r, true); this.onCourt?.(this.focusedDistrict, this.focusedCourt); }
                 else if (emptySlot) this.onEmptyClick?.(emptySlot.name);
-                else this.onPick?.(c || null);
+                else this.onPick?.(c || null, { shift: !!e.shiftKey, mod: !!(e.metaKey || e.ctrlKey) });
             }
-            if (!pts.size) { this.drag = false; this.panDrag = false; }
+            if (!pts.size) { this.drag = false; this.panDrag = false; this._selectDown = false; }
             this.invalidate();
         };
         el.onpointercancel = el.onlostpointercapture = e => {
-            if (pts.delete(e.pointerId) && !pts.size) { this.drag = false; this.panDrag = false; this.invalidate(); }
+            if (pts.delete(e.pointerId) && !pts.size) { this.drag = false; this.panDrag = false; this._selectDown = false; this.invalidate(); }
         };
         el.ondblclick = e => {
+            if (e.shiftKey || e.metaKey || e.ctrlKey) return;
             const p = point(e), dist = distAt(p), court = dist ? null : courtAt(p), c = dist || court ? null : this.pick(p.x, p.y);
             if (dist) { this.focusDistrict(dist.d, false); this.onDistrict?.(this.focusedDistrict); }
             else if (court) { this.focusCourt(court.d, court.r, false); this.onCourt?.(this.focusedDistrict, this.focusedCourt); }

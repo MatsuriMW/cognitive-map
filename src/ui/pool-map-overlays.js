@@ -2,6 +2,7 @@ import { clamp } from "../core/fsrs.js";
 import { PILLAR_BASE_HEIGHT, pillarHeight, tutorFoundationDepth } from "../core/pool-audit.js";
 import { stageLabel } from "./gamify-ui.js";
 import { t } from "../i18n/i18n.js";
+import { drawMultiSelectArcs, drawMultiSelectBadges } from "./pool-map-selection-bar.js";
 import { collectBridgeNeighbors, drawStarMark } from "./pool-map-shapes.js";
 
 const RULER_DAY_TICKS = [0, 1, 7, 30, 180].map((d) => [d, d ? pillarHeight({ s: d, reps: 1 }) : 0]);
@@ -254,6 +255,7 @@ export function drawOverlays(cv, time) {
             }
         }
     }
+    drawMultiSelectArcs(cv, roof);
     if (target?.depth > 0 && !cv.xray) {
         const d = cv.foundationDepthAt ? cv.foundationDepthAt(target, time) : target.depth;
         const top = cv.rect(target.x, target.y, target.size * 0.86, target.size * 0.86, 0);
@@ -358,6 +360,7 @@ export function drawOverlays(cv, time) {
         }
     }
     for (const bl of bridgeLabels) label({ x: bl.x, y: bl.y }, short(bl.text), false, bl.hot ? cv.hot[0] : cv.accent + "88");
+    drawMultiSelectBadges(cv, roof, label);
     if (cv.hoveredEmpty) {
         const pref = cv.hoveredEmpty.lit ? "🔦 " : "□ ";
         label({ x: cv.hoveredEmpty.x, y: cv.hoveredEmpty.y - 18 }, pref + short(cv.hoveredEmpty.name) + " · " + t(cv.hoveredEmpty.lit ? "mapSpotlightActive" : "mapEmptySlot"), false, cv.accent);

@@ -1,8 +1,8 @@
 import { moment } from "obsidian";
 import { POOL_TTL_MS, RECENT_HALF_LIFE_MS } from "../core/constants.js";
 import { CARD_TAG_DETECT_RE, CLOZE_DETECT_RE, LIST_PREFIX_RE, cardText, extractClozeBlanks, isForeignText, listEnds, plain, stripBlockId, stripCardMarks } from "../core/card-text.js";
-import { detectCardType, isTutorQueueLine, parseCardTypes, parseCwMeta, stripCognitiveMarks } from "../core/card-meta.js";
-import { getInboxDir } from "../core/item-ref.js";
+import { detectCardType, isTutorQueueLine, parseCardTypes, parseCwMeta } from "../core/card-meta.js";
+import { extractWikiLinks, getInboxDir } from "../core/item-ref.js";
 import { buildPrivateRe, posNum, sleep, split, splitLines, trimSlashes, withTrailingSlash } from "../core/utils.js";
 import { markInternalWrite, restoreExact, swapExactBlock } from "./vault-edit.js";
 
@@ -175,7 +175,9 @@ export class CardPool {
                 const text = L.slice(b.s, b.e + 1).join("\n");
                 if (plain(text).length < 6 || (priv && priv.test(text))) return;
                 const ch = chain(b.s);
-                const rawLinks = collectBlockLinks(b.s, b.e, ch);
+                const fcLinks = collectBlockLinks(b.s, b.e, ch);
+                const textLinks = extractWikiLinks(text, { basename: true, stripMarks: true, excludeCode: true });
+                const rawLinks = [...fcLinks, ...textLinks];
                 const links = [...new Set(rawLinks.map((x) => x.split("/").pop().toLowerCase()))];
                 const ct = detectCardType(L, ch, typeRules);
                 targetBucket(kind).push({
@@ -215,7 +217,7 @@ export class CardPool {
                     const rootEnd = Math.max(baseEnd, ...cards.map((g) => g.end));
                     const rootText = L.slice(rootLine, rootEnd + 1).join("\n");
                     const blankCount = cards.reduce((sum, g) => sum + (g.kind === "cloze" ? extractClozeBlanks(g.text).length : 0), 0);
-                    const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || /\[\[[^\]]+\]\]/.test(stripCognitiveMarks(rootText));
+                    const hasLink = collectBlockLinks(rootLine, rootEnd, chain(rootLine)).length > 0 || extractWikiLinks(rootText, { stripMarks: true, excludeCode: true }).length > 0;
                     const type = cards.find((g) => g.type)?.type || detectCardType(L, [rootLine], typeRules)?.name || null;
                     out.inbox.push({
                         file: f, line: rootLine, end: rootEnd, text: rootText,

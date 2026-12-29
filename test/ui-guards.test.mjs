@@ -14,6 +14,7 @@ import { t } from "../src/i18n/i18n.js";
 import { renderMapInspector } from "../src/ui/pool-map-inspector.js";
 import { attachMapHud, buildLegendItems, formatHoverPeek, formatTerritoryPeek } from "../src/ui/pool-map-hud.js";
 import { attachMapBoundaryControls, attachMapNav, copyAiContextPack, currentScopeLabel, openCliffWatchtowerPopover, openMapContextMenu, setDistrictSovereignPolicy } from "../src/ui/pool-map-nav.js";
+import { attachMapSelection } from "../src/ui/pool-map-selection-bar.js";
 import { openRedTeamAudit } from "../src/ui/redteam-tutor.js";
 import { PoolMapView } from "../src/ui/pool-map-view.js";
 import { attachMapMatchNav, attachMapTimeControls, bindMapKeys } from "../src/ui/pool-map-time-ui.js";
@@ -55,6 +56,10 @@ function makeFakeEl(tag = "div") {
         isConnected: true,
         attrs: {},
         style: {},
+        scrollTop: 0,
+        selectionStart: 0,
+        selectionEnd: 0,
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         createDiv(opts) { return this.createEl("div", opts); },
         createSpan(opts) { return this.createEl("span", opts); },
         createSvg(svgTag, opts) { return this.createEl(svgTag, opts); },
@@ -1615,6 +1620,219 @@ test("Triage undo supports wildHitIgnore restore, scope isolation, undo button s
         await Promise.all([p1, p2]);
         assert.deepEqual(order, ["start-b", "end-b", "start-a"]);
         unsub();
+    } finally {
+        clearLastUndo();
+        globalThis.createFragment = prevCreateFragment;
+    }
+});
+
+test("attachMapSelection floating bar, Actions #1/#2/#3, journal guard, undo, and Esc/Z/Enter key layering", async () => {
+    const prevCreateFragment = globalThis.createFragment;
+    globalThis.createFragment = (fn) => { const f = makeFakeEl("fragment"); fn(f); return f; };
+    clearLastUndo();
+    try {
+        const files = new Map([
+            ["Notes/Redis.md", { file: { path: "Notes/Redis.md", basename: "Redis", stat: { ctime: 1 } }, content: "- [[Redis]] caches hot data #card\n  - In-memory KV\n" }],
+            ["Notes/Kafka.md", { file: { path: "Notes/Kafka.md", basename: "Kafka", stat: { ctime: 1 } }, content: "- [[Kafka]] streams events #card\n  - Append log\n" }],
+            ["Daily/2026-12-28.md", { file: { path: "Daily/2026-12-28.md", basename: "2026-12-28", stat: { ctime: 1 } }, content: "- Journal A note #card\n  - A\n" }],
+            ["Daily/2026-12-29.md", { file: { path: "Daily/2026-12-29.md", basename: "2026-12-29", stat: { ctime: 1 } }, content: "- Journal B note #card\n  - B\n" }],
+        ]);
+        const folders = new Set(["Notes", "Daily", "Card Inbox"]);
+        const walkCalls = [];
+        let loadCalls = 0;
+        const plugin = {
+            settings: { ...DEFAULTS, schedulerMode: "local", inboxFolder: "Card Inbox", fxSound: false, fxAnim: false },
+            tracker: { businessDay: () => "2026-12-29", businessMoment: () => ({ valueOf: () => Date.UTC(2026, 11, 29) }) },
+            poolService: { cache: {} },
+            local: {},
+            recordDayPlay() {},
+            notify() {},
+            emitMap() {},
+            walkFromMap(intent) { walkCalls.push(intent); },
+            app: {
+                vault: {
+                    getAbstractFileByPath: (p) => files.get(p)?.file || (folders.has(p) ? { path: p } : null),
+                    createFolder: async (p) => { folders.add(p); },
+                    create: async (p, content) => {
+                        const entry = { file: { path: p, basename: p.split("/").pop().replace(/\.md$/, ""), stat: { ctime: 1 } }, content };
+                        files.set(p, entry);
+                        return entry.file;
+                    },
+                    cachedRead: async (f) => files.get(f.path).content,
+                    process: async (f, fn) => { files.get(f.path).content = fn(files.get(f.path).content); },
+                    trash: async (f) => { files.delete(f.path); },
+                },
+            },
+        };
+        const local = new LocalScheduler(plugin);
+        local.loaded = true;
+        local.scheduleSave = () => {};
+        plugin.scheduler = { local, isLocal: () => true, noteKey: (it) => local.noteKey(it) };
+
+        const mk = (path, district, court, links, journal = false) => {
+            const entry = files.get(path);
+            const text = entry.content.trimEnd();
+            const it = { kind: "card", file: entry.file, line: 0, end: 1, text, links };
+            return { uid: `${path}#0`, it, journal, district, court, links, noteKey: local.noteKey(it), draft: null };
+        };
+        const c1 = mk("Notes/Redis.md", "Cache", "Redis", ["redis"], false);
+        const c2 = mk("Notes/Kafka.md", "Stream", "Kafka", ["kafka"], false);
+        const c3 = mk("Daily/2026-12-28.md", "Daily", "J1", [], true);
+        const c4 = mk("Daily/2026-12-29.md", "Daily", "J2", [], true);
+        const map = {
+            cards: [c1, c2, c3, c4],
+            byUid: new Map([[c1.uid, c1], [c2.uid, c2], [c3.uid, c3], [c4.uid, c4]]),
+            linkIndex: new Map([["redis", [c1]], ["kafka", [c2]]]),
+            linkNames: new Map([["redis", "Redis"], ["kafka", "Kafka"]]),
+        };
+
+        let keyHandler = null;
+        class FakeMapView {}
+        const scene = makeFakeEl("div");
+        const contentEl = makeFakeEl("div");
+        contentEl.ownerDocument = {};
+        const view = Object.assign(new FakeMapView(), {
+            plugin,
+            app: { workspace: { getActiveViewOfType: () => view } },
+            map,
+            byUid: map.byUid,
+            sceneEl: scene,
+            contentEl,
+            inspected: null,
+            canvas: { invalidate() {}, addPulse() {}, metricOf: (c) => c, win: { performance: { now: () => 0 } } },
+            inspect(c) { this.inspected = c; },
+            async loadMap() { loadCalls++; },
+            registerDomEvent(_doc, type, fn) { if (type === "keydown") keyHandler = fn; },
+        });
+        view.selectCtrl = attachMapSelection(view, scene);
+        bindMapKeys(view);
+
+        // 1 pillar -> hint state, no walk button; clear button stays on outer non-wrapping rail
+        view.selectCtrl.onPick(c1, { shift: true, mod: false });
+        assert.equal(view.selectCtrl.el.hidden, false);
+        assert.deepEqual(view.selectCtrl.el.children.map((ch) => ch.className), ["cw-map-sel-main", "cw-map-btn cw-map-sel-clear"]);
+        assert.ok(scene.querySelector(".cw-map-sel-main").querySelector(".cw-map-sel-hint"));
+        assert.equal(scene.querySelector(".cw-map-sel-walk"), null);
+
+        // Shift+click on empty ground must NOT clear selection
+        view.selectCtrl.onPick(null, { shift: true, mod: false });
+        assert.equal(view.multiSelected.length, 1);
+
+        // 2 pillars -> full bar, swap works, Action #1 launches audit_all walk without item
+        view.selectCtrl.onPick(c2, { shift: false, mod: true });
+        assert.equal(view.multiSelected.length, 2);
+        assert.deepEqual(view.selectCtrl.el.children.map((ch) => ch.className), ["cw-map-sel-main", "cw-map-btn cw-map-sel-clear"]);
+        const swapBtn = scene.querySelector(".cw-map-sel-swap");
+        assert.ok(swapBtn);
+        swapBtn.click();
+        assert.deepEqual(view.multiSelected.map((c) => c.uid), [c2.uid, c1.uid]);
+        swapBtn.click(); // back to [c1, c2]
+
+        // Enter launches ordered walk when >= 2 selected
+        keyHandler({ key: "Enter", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, target: contentEl, preventDefault() {} });
+        assert.equal(walkCalls.length, 1);
+        assert.equal(walkCalls[0].item, undefined);
+        assert.equal(walkCalls[0].scope.mode, "audit_all");
+        assert.deepEqual(walkCalls[0].scope.orderedKeys, [c1.uid, c2.uid]);
+
+        // 3 pillars -> 2-pillar-only actions disabled, Walk & Contrast Tutor stay enabled; clear button never orphans
+        view.selectCtrl.toggle(c3);
+        assert.equal(view.multiSelected.length, 3);
+        const selMain3 = view.selectCtrl.el.children[0];
+        const selClear3 = view.selectCtrl.el.children[1];
+        assert.equal(view.selectCtrl.el.children.length, 2);
+        assert.equal(selMain3.className, "cw-map-sel-main");
+        assert.equal(selClear3.className, "cw-map-btn cw-map-sel-clear");
+        assert.ok(selMain3.querySelector(".cw-map-sel-chips") && selMain3.querySelector(".cw-map-sel-acts"));
+        assert.equal(scene.querySelector(".cw-map-sel-contrast").disabled, true);
+        assert.equal(scene.querySelector(".cw-map-sel-bridge").disabled, true);
+        assert.equal(scene.querySelector(".cw-map-sel-tutor").disabled, false);
+        scene.querySelector(".cw-map-sel-tutor").click();
+        assert.equal(walkCalls.length, 2);
+        assert.equal(walkCalls[1].redTeamItems.length, 3);
+        assert.equal(walkCalls[1].redTeamMode, "transfer");
+
+        // Back to 2 pillars -> Action #2 Contrast draft popover resets scroll/caret to top after focus & saves to Inbox
+        view.selectCtrl.toggle(c3);
+        const origCreateEl = scene.createEl.bind(scene);
+        scene.createEl = function(tag, opts) {
+            const el = origCreateEl(tag, opts);
+            const origChildCreate = el.createEl.bind(el);
+            el.createEl = function(childTag, childOpts) {
+                const child = origChildCreate(childTag, childOpts);
+                if (childTag === "textarea") {
+                    child.focus = function() {
+                        // Simulate Chromium scrolling to end of textarea on focus
+                        this.scrollTop = 120;
+                        this.selectionStart = this.selectionEnd = String(this.value || "").length;
+                    };
+                }
+                return child;
+            };
+            return el;
+        };
+        try {
+            scene.querySelector(".cw-map-sel-contrast").click();
+        } finally {
+            scene.createEl = origCreateEl;
+        }
+        const pop2 = scene.querySelector(".cw-map-select-pop");
+        assert.ok(pop2, "Action #2 contrast draft popover opens");
+        const draftTa = pop2.querySelector(".cw-map-draft-ta");
+        assert.equal(draftTa.scrollTop, 0, "contrast draft preview textarea must start scrolled to line 1");
+        assert.equal(draftTa.selectionStart, 0, "contrast draft preview caret must start at offset 0");
+        assert.equal(draftTa.selectionEnd, 0, "contrast draft preview selection must stay collapsed at offset 0");
+        const saveBtn = pop2.findByText(t("mapContrastSaveBtn"));
+        await saveBtn.onclick();
+        assert.ok(files.has("Card Inbox/2026-12-29.md"), "contrast draft written to Card Inbox");
+        assert.ok(files.get("Card Inbox/2026-12-29.md").content.includes("#ct/contrast #card"));
+
+        // Press Z in map view triggers real undo
+        keyHandler({ key: "z", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, target: contentEl, preventDefault() {} });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(files.has("Card Inbox/2026-12-29.md"), false, "Z key undoes saved contrast draft");
+
+        // Action #3 Skybridge on non-journal pair previews diff, writes [[Redis]] into Kafka.md, and undoes cleanly
+        scene.querySelector(".cw-map-sel-bridge").click();
+        const pop3 = scene.querySelector(".cw-map-select-pop");
+        assert.ok(pop3 && pop3.querySelector(".cw-map-diff-after"));
+        const applyBtn = pop3.findByText(t("mapBridgeApplyBtn"));
+        assert.equal(applyBtn.disabled, false);
+        await applyBtn.onclick();
+        assert.ok(files.get("Notes/Kafka.md").content.includes("[[Redis]]"));
+        assert.ok(loadCalls >= 2);
+        assert.equal(await triggerLastUndo(), true);
+        assert.equal(files.get("Notes/Kafka.md").content.includes("[[Redis]]"), false);
+
+        // Action #3 on double-journal pair locks Apply until confirmed AND shows zero-edit alternatives
+        view.selectCtrl.clear();
+        view.selectCtrl.toggle(c3);
+        view.selectCtrl.toggle(c4);
+        scene.querySelector(".cw-map-sel-bridge").click();
+        const jPop = scene.querySelector(".cw-map-select-pop");
+        assert.ok(jPop.findByText(t("mapBridgeAltContrast")), "double-journal shows Inbox contrast alternative");
+        assert.ok(jPop.findByText(t("mapBridgeAltVerify")), "double-journal shows local verified bridge alternative");
+        const jInput = jPop.querySelector(".cw-map-bridge-input");
+        jInput.value = "SharedIdea";
+        jInput.oninput();
+        const jApply = jPop.findByText(t("mapBridgeApplyBtn"));
+        assert.equal(jApply.disabled, true, "Apply stays disabled until journal confirm checkbox checked");
+        const jChk = jPop.querySelector(".cw-map-bridge-confirm").querySelector("input");
+        jChk.checked = true;
+        jChk.onchange();
+        assert.equal(jApply.disabled, false, "Apply enables after explicit journal confirmation");
+
+        // Esc closes popover first, second Esc clears multi-selection
+        let escPrevented = 0;
+        const fireEsc = () => keyHandler({ key: "Escape", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, target: contentEl, preventDefault() { escPrevented++; } });
+        fireEsc();
+        assert.equal(scene.querySelector(".cw-map-slot-pop"), null, "first Esc closes popover");
+        assert.equal(view.multiSelected.length, 2, "selection survives first Esc");
+        fireEsc();
+        assert.equal(view.multiSelected.length, 0, "second Esc clears multi-selection");
+        assert.equal(escPrevented, 2);
+
+        view.selectCtrl.dispose();
     } finally {
         clearLastUndo();
         globalThis.createFragment = prevCreateFragment;

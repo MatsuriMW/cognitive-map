@@ -4,6 +4,7 @@ import { adoptDiskState, captureAnswerSnap, mergeFsrsState, migrateFsrsNoteKey, 
 import { buildGhostMap, stepGhostMap } from "../core/gamify.js";
 import { cardText, clozeNumbers, isReversedCard, rankedBlockIds } from "../core/card-text.js";
 import { lang, t } from "../i18n/i18n.js";
+import { migrateTutorDepthStorage } from "./alpha-log.js";
 import { allCards } from "./pool.js";
 import { fnv, rng, trimSlash } from "../core/utils.js";
 
@@ -151,9 +152,12 @@ export class LocalScheduler {
     }
 
     migrateNoteKey(oldKey, newKey) {
-        if (!migrateFsrsNoteKey(this.state, oldKey, newKey)) return false;
+        if (!oldKey || !newKey || oldKey === newKey) return false;
+        if (this.state.tutor && Object.prototype.hasOwnProperty.call(this.state.tutor, oldKey)) this._tutorOverridden.add(oldKey);
+        const fsrsMoved = migrateFsrsNoteKey(this.state, oldKey, newKey), lsMoved = migrateTutorDepthStorage(this.plugin, oldKey, newKey);
+        if (!fsrsMoved && !lsMoved) return false;
         this._keyCache = new WeakMap(); this._subCache = new WeakMap(); this._ghostMap = null;
-        this.markDirty(); return true;
+        if (fsrsMoved) this.markDirty(); return true;
     }
 
     subCardsOf(it) {

@@ -13,6 +13,7 @@ import { PoolMapCanvas } from "./pool-map-canvas.js";
 import { applyMapTheme, attachMapHud } from "./pool-map-hud.js";
 import { renderMapGuide, renderMapInspector, runImportAnki, summarizeMapPool } from "./pool-map-inspector.js";
 import { attachMapNav, attachMapBoundaryControls, openCliffWatchtowerPopover, seedMapTrail } from "./pool-map-nav.js";
+import { attachMapSelection } from "./pool-map-selection-bar.js";
 import { attachMapCreatedFilters, attachMapMatchNav, attachMapTimeControls, bindMapKeys, buildMapCreatedTests, buildMapFilterTests, buildMapWalkIntent, closeMapPopovers, openEmptySlotPopover, renderDraftPreviewBanner, renderEmptySlotBar } from "./pool-map-time-ui.js";
 import { activeSpotlights, annotateMapTopology, classifyBoundaryZones, detectCrystallizeCourts, detectSilentMastery, resolveDraftPlacement, updateCardTopology } from "../core/pool-topology.js";
 import { applySovereignPolicies } from "../core/think-loop.js";
@@ -66,9 +67,9 @@ export class PoolMapView extends ItemView {
     cleanup(bumpSeq = true) {
         if (bumpSeq) this.seq++;
         clearTimeout(this._searchTimer); this._searchTimer = null;
-        this.timeCtrl?.dispose(); this.mapHud?.dispose(); this.mapNav?.dispose(); this.canvas?.dispose();
+        this.timeCtrl?.dispose(); this.selectCtrl?.dispose(); this.mapHud?.dispose(); this.mapNav?.dispose(); this.canvas?.dispose();
         if (this.inspectMd) this.removeChild(this.inspectMd);
-        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
+        this.canvas = this.map = this.inspected = this.inspectMd = this.guideEl = this.guideBtn = this.themeBtn = this.assetsEl = this.byUid = this.byNoteKey = this.timeCtrl = this.selectCtrl = this.multiSelected = this.createdCtrl = this.createdTests = this.mapHud = this.mapNav = this.matchNav = this.helpedEntries = this.sceneEl = this.hudStackEl = this.matches = this.notes = this.tests = this.legendFilter = this._syncBoundaryBar = this._ensureBoundaryMode = this.alphaBtn = this.xrayBtn = this.followBtn = this.healthBtn = this.inspectorEl = this.stats = this.empty = this.search = this.area = this.type = this.hud = this.position = this.walkBtn = this.clearBtn = null;
         this.createdFilter = "";
         this.contentEl.empty();
     }
@@ -82,7 +83,7 @@ export class PoolMapView extends ItemView {
         const hadMap = keepCamera && !!this.map, cam = keepCamera ? this.canvas?.saveCamera() : null;
         const xray = keepCamera ? !!this.canvas?.xray : false, alphaMode = keepCamera ? !!this.canvas?.alphaMode : false;
         const follow = keepCamera ? !!this.canvas?.follow : false, boundaryMode = keepCamera ? !!this.canvas?.boundaryMode : false, healthMode = keepCamera ? !!this.canvas?.healthMode : false;
-        const prevUid = keepCamera ? this.inspected?.uid : null;
+        const prevUid = keepCamera ? this.inspected?.uid : null, prevMulti = keepCamera ? (this.multiSelected || []).map(c => c.uid) : null;
         const prevFilters = hadMap ? { q: this.search?.value || "", area: this.area?.value || "", type: this.type?.value || "", created: this.createdFilter || "" } : null;
         const p = this.plugin, el = this.contentEl, seq = ++this.seq;
         let status = null;
@@ -110,7 +111,7 @@ export class PoolMapView extends ItemView {
                 return;
             }
             this.map = map; status?.remove();
-            this.build(cam, prevUid, xray, alphaMode, follow, solidifyText, boundaryMode, prevFilters, healthMode);
+            this.build(cam, prevUid, xray, alphaMode, follow, solidifyText, boundaryMode, prevFilters, healthMode, prevMulti);
         } catch (e) {
             if (!el.isConnected || seq !== this.seq) return;
             if (hadMap) { new Notice(t("mapFail", { e: shortErr(e) })); return; }
@@ -120,7 +121,7 @@ export class PoolMapView extends ItemView {
         }
     }
 
-    build(cam = null, prevUid = null, xray = false, alphaMode = false, follow = false, solidifyText = "", boundaryMode = false, prevFilters = null, healthMode = false) {
+    build(cam = null, prevUid = null, xray = false, alphaMode = false, follow = false, solidifyText = "", boundaryMode = false, prevFilters = null, healthMode = false, prevMulti = null) {
         const el = this.contentEl, p = this.plugin;
         this.legendFilter = null;
         this.byUid = new Map(); this.byNoteKey = new Map();
@@ -171,7 +172,7 @@ export class PoolMapView extends ItemView {
         });
 
         const body = el.createDiv("cw-map-body"), scene = this.sceneEl = body.createDiv("cw-map-scene");
-        const cv = this.canvas = new PoolMapCanvas(scene, c => this.inspect(c), () => this.mapHud?.syncHover(), d => this.onDistrictFocus(d));
+        const cv = this.canvas = new PoolMapCanvas(scene, (c, mod) => (this.selectCtrl ? this.selectCtrl.onPick(c, mod) : this.inspect(c)), () => this.mapHud?.syncHover(), d => this.onDistrictFocus(d));
         cv.map = this.map; cv.playMode = p.isPlayMode(); cv.xray = xray; cv.alphaMode = alphaMode;
         cv.follow = follow; cv.boundaryMode = boundaryMode; cv.healthMode = healthMode;
         cv.verifiedBridges = new Set(p.scheduler.local?.state?.bridges || []);
@@ -232,6 +233,7 @@ export class PoolMapView extends ItemView {
         this.guideBtn.setAttribute("aria-pressed", "false");
         this.inspectorEl = scene.createDiv("cw-map-inspector"); this.inspectorEl.hidden = true;
         this.guideEl = scene.createDiv("cw-map-guide"); this.guideEl.hidden = true;
+        this.selectCtrl = attachMapSelection(this, scene);
 
         this.updateStats();
         if (prevFilters) {
@@ -252,7 +254,8 @@ export class PoolMapView extends ItemView {
                 cv.focus(hit, false);
             }
         }
-        if (prevUid && this.byUid.has(prevUid)) this.inspect(this.byUid.get(prevUid));
+        if (prevMulti?.length) this.selectCtrl?.restore(prevMulti);
+        else if (prevUid && this.byUid.has(prevUid)) this.inspect(this.byUid.get(prevUid));
         this.updateHud();
     }
 
@@ -279,6 +282,7 @@ export class PoolMapView extends ItemView {
 
     inspect(c) {
         closeMapPopovers(this.sceneEl);
+        if (c && this.multiSelected?.length) this.selectCtrl?.clear(false);
         if (c && this.guideEl && !this.guideEl.hidden) this.toggleGuide(false);
         this.inspected = c || null;
         this.inspectFull = false;

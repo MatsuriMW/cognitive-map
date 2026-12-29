@@ -687,3 +687,114 @@ test("PoolMapView.walkCurrentScope routes pure created presets and narrowed audi
     assert.ok(scoped.scope.label.includes("Tech"));
     assert.ok(scoped.scope.label.includes("cache"));
 });
+
+test("PoolMapCanvas separates Shift+click (<7px) multi-select from Shift+drag (>=7px) camera pan and suppresses Shift/Mod dblclick", () => {
+    const picks = [];
+    const el = {
+        style: {},
+        addEventListener() {},
+        removeEventListener() {},
+        setPointerCapture() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+        getContext: () => ({}),
+        remove() {},
+    };
+    const host = {
+        createEl: () => el,
+        ownerDocument: {
+            defaultView: {
+                ResizeObserver: class { observe() {} disconnect() {} },
+                requestAnimationFrame: () => 1,
+                cancelAnimationFrame() {},
+                addEventListener() {},
+                removeEventListener() {},
+                performance: { now: () => 0 },
+            },
+        },
+    };
+    const cv = new PoolMapCanvas(host, (c, mod) => picks.push({ c, mod }), null, null);
+    const cardA = { uid: "A#0", x: 10, y: 10, height: 20 };
+    cv.map = { w: 400, h: 300, cards: [cardA], districts: [], empty: [] };
+    cv.scale = 1.5;
+    cv.width = 800;
+    cv.height = 600;
+    cv.ca = 1;
+    cv.sa = 0;
+    cv.updateCenter();
+    cv.hits = [{ c: cardA, top: { x: 200, y: 180 }, bottom: { x: 200, y: 220 }, r: 16 }];
+
+    const ev = (x, y, extra = {}) => ({ pointerId: 1, button: 0, clientX: x, clientY: y, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, ...extra });
+
+    // 1. Shift+click with 5px trackpad jitter (< 7px) must pick cardA with shift:true and NOT pan
+    el.onpointerdown(ev(200, 200, { shiftKey: true }));
+    el.onpointermove(ev(205, 200, { shiftKey: true }));
+    el.onpointerup(ev(205, 200, { shiftKey: true }));
+    assert.equal(cv.panX, 0);
+    assert.equal(cv.panY, 0);
+    assert.equal(picks.length, 1);
+    assert.equal(picks[0].c, cardA);
+    assert.deepEqual(picks[0].mod, { shift: true, mod: false });
+
+    // 2. Shift+drag >= 7px starting on pillar must pan camera and NOT call onPick
+    el.onpointerdown(ev(200, 200, { shiftKey: true }));
+    el.onpointermove(ev(218, 212, { shiftKey: true }));
+    el.onpointerup(ev(218, 212, { shiftKey: true }));
+    assert.notEqual(cv.panX, 0, "Shift+drag must still pan camera");
+    assert.notEqual(cv.panY, 0);
+    assert.equal(picks.length, 1, "Shift+drag must not trigger onPick");
+
+    // 3. Cmd/Ctrl+click triggers mod:true pick
+    el.onpointerdown(ev(200, 200, { metaKey: true }));
+    el.onpointerup(ev(202, 200, { metaKey: true }));
+    assert.equal(picks.length, 2);
+    assert.deepEqual(picks[1].mod, { shift: false, mod: true });
+
+    // 4. Shift+click on empty ground passes c=null with shift:true
+    el.onpointerdown(ev(50, 50, { shiftKey: true }));
+    el.onpointerup(ev(50, 50, { shiftKey: true }));
+    assert.equal(picks.length, 3);
+    assert.equal(picks[2].c, null);
+    assert.deepEqual(picks[2].mod, { shift: true, mod: false });
+
+    // 5. Shift+dblclick and Mod+dblclick early-return without focusing or picking
+    let focusedClose = 0;
+    cv.focusCardClose = () => { focusedClose++; };
+    el.ondblclick(ev(200, 200, { shiftKey: true }));
+    el.ondblclick(ev(200, 200, { metaKey: true }));
+    assert.equal(focusedClose, 0);
+    assert.equal(picks.length, 3);
+    cv.dispose();
+});
+
+test("drawPillar and drawOverlays keep ctx save/restore balanced when multiSelected cards have bridged and preview arcs", () => {
+    let saveDepth = 0;
+    const ctxStub = {
+        save() { saveDepth++; }, restore() { saveDepth--; }, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+        quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, ellipse() {}, roundRect() {},
+        fill() {}, stroke() {}, setLineDash() {}, measureText: () => ({ width: 24 }), fillText() {},
+    };
+    const c1 = { uid: "A#0", noteKey: "k:a", district: "D1", court: "Redis", x: -40, y: 0, size: 10, height: 24, solid: 24, stage: 2, recall: 1, category: "active_fsrs", links: ["cache"], record: { s: 20 } };
+    const c2 = { uid: "B#0", noteKey: "k:b", district: "D2", court: "Kafka", x: 40, y: 10, size: 10, height: 18, solid: 18, stage: 1, recall: 1, category: "active_fsrs", links: ["cache"], record: { s: 10 } };
+    const c3 = { uid: "C#0", noteKey: "k:c", district: "D3", court: "SQL", x: 0, y: -35, size: 10, height: 12, solid: 12, stage: 1, recall: 1, category: "active_fsrs", links: ["index"], record: { s: 5 } };
+    const map = {
+        w: 200, h: 140, districts: [], cards: [c1, c2, c3], empty: [],
+        linkIndex: new Map([["cache", [c1, c2]], ["index", [c3]]]),
+        linkNames: new Map([["cache", "Cache"], ["index", "Index"]]),
+    };
+    const cv = Object.assign(Object.create(PoolMapCanvas.prototype), {
+        ctx: ctxStub, width: 900, height: 600, scale: 1.5, cx: 450, cy: 300, ca: 1, sa: 0,
+        tx: 0, ty: 0, zoom: 1.2, angle: 0, pivot: { x: 0, y: 0 }, map,
+        trail: [], pulses: [], rail: [], rulerHits: [], districtHits: [], courtHits: [], hits: [], emptyHits: [],
+        multiSelected: [c1, c2, c3], multiSelectedSet: new Set([c1, c2, c3]),
+        verifiedBridges: new Set(["k:a|k:b"]), bridgePreviewHover: true,
+        paper: "#fff", ink: "#000", edge: "#888", accent: "#06c", hot: ["#f90"], root: ["#123", "#234", "#345"],
+        monument: ["#eee"], blue: ["#51aef4", "#216ab4", "#103765"], fresh: ["#e4f4ff", "#7ba6c7", "#436e93"],
+        rock: ["#738599", "#45566c", "#253344"], legacy: ["#aabacb", "#76899f", "#4e6074"],
+        slab: "#d0dbe6", litSlab: "#dde8f5", cbd: "#d2e9ff", base: "#ecf1f8", shadow: "#0b172a44",
+    });
+    assert.doesNotThrow(() => {
+        for (const c of [c1, c2, c3]) drawPillar(cv, c, 1000);
+        drawOverlays(cv, 1000);
+    });
+    assert.equal(saveDepth, 0);
+});
