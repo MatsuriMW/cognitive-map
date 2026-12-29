@@ -12,6 +12,8 @@ pre-commit:
       run: npx eslint {staged_files}
     diff-whitespace:
       run: git diff --cached --check
+    staged-size:
+      run: node scripts/check-staged-files.mjs
     secrets:
       run: gitleaks protect --staged --no-banner
 
