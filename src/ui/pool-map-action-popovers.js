@@ -106,7 +106,12 @@ export function openContrastDraftPopover(view, scene, cardA, cardB) {
         cls: "cw-map-draft-ta",
         attr: { rows: "5", "aria-label": t("mapContrastTitle") },
     });
+    const scrollDraftTop = () => {
+        ta.setSelectionRange?.(0, 0);
+        ta.scrollTop = 0;
+    };
     ta.value = built.text;
+    scrollDraftTop();
 
     const acts = pop.createDiv("cw-actions cw-map-actions");
     const saveDraft = async () => {
@@ -160,6 +165,7 @@ export function openContrastDraftPopover(view, scene, cardA, cardB) {
                 });
                 if (ta.isConnected && res?.text) {
                     ta.value = res.text;
+                    scrollDraftTop();
                     draftKey = res.key || draftKey;
                 }
             } catch (e) {
@@ -177,7 +183,8 @@ export function openContrastDraftPopover(view, scene, cardA, cardB) {
     tutorBtn.onclick = () => { close(); launchContrastTutor(view, [cardA, cardB]); };
 
     bindDraftKeys(ta, { onSubmit: saveDraft, onCancel: close });
-    ta.focus?.();
+    ta.focus?.({ preventScroll: true });
+    scrollDraftTop();
     return pop;
 }
 

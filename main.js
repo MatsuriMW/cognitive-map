@@ -12806,7 +12806,12 @@ function openContrastDraftPopover(view, scene, cardA, cardB) {
     cls: "cw-map-draft-ta",
     attr: { rows: "5", "aria-label": t("mapContrastTitle") }
   });
+  const scrollDraftTop = () => {
+    ta.setSelectionRange?.(0, 0);
+    ta.scrollTop = 0;
+  };
   ta.value = built.text;
+  scrollDraftTop();
   const acts = pop.createDiv("cw-actions cw-map-actions");
   const saveDraft = async () => {
     if (!getInboxDir(p)) {
@@ -12857,6 +12862,7 @@ function openContrastDraftPopover(view, scene, cardA, cardB) {
         });
         if (ta.isConnected && res?.text) {
           ta.value = res.text;
+          scrollDraftTop();
           draftKey = res.key || draftKey;
         }
       } catch (e) {
@@ -12875,7 +12881,8 @@ function openContrastDraftPopover(view, scene, cardA, cardB) {
     launchContrastTutor(view, [cardA, cardB]);
   };
   bindDraftKeys(ta, { onSubmit: saveDraft, onCancel: close });
-  ta.focus?.();
+  ta.focus?.({ preventScroll: true });
+  scrollDraftTop();
   return pop;
 }
 function openSkybridgePopover(view, scene, cardA, cardB, { onOpenContrast } = {}) {
@@ -13943,7 +13950,8 @@ function attachMapSelection(view, scene) {
       return;
     }
     bar.hidden = false;
-    const chips = bar.createDiv("cw-map-sel-chips");
+    const main = bar.createDiv("cw-map-sel-main");
+    const chips = main.createDiv("cw-map-sel-chips");
     list.forEach((c, idx) => {
       const name = c.court || c.district || c.it?.file?.basename || `#${idx + 1}`;
       const chip = chips.createEl("button", {
@@ -13967,9 +13975,9 @@ function attachMapSelection(view, scene) {
       swapBtn.onclick = () => setSelection(swapMultiSelectionOrder(view.multiSelected, 0, 1));
     }
     if (list.length === 1) {
-      bar.createSpan({ cls: "cw-map-sel-hint", text: t("mapSelectNeedMore") });
+      main.createSpan({ cls: "cw-map-sel-hint", text: t("mapSelectNeedMore") });
     } else {
-      const acts = bar.createDiv("cw-map-sel-acts");
+      const acts = main.createDiv("cw-map-sel-acts");
       const walkBtn = acts.createEl("button", {
         cls: "cw-map-btn mod-cta cw-map-sel-walk",
         text: t("mapSelectWalkBtn", { n: list.length })

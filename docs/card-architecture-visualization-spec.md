@@ -1,9 +1,9 @@
 # Cognitive Map 卡片库 2.5D 认知地图架构与可视化规范
 
-> **状态**：**2.5D 认知地图建筑沙盘及双向飞轮（Stage 1–3）已全量落地**（56 个 `src/*.js` 模块，通过架构门禁、198 项自动化单测与 Obsidian 实机测试）；第 5 节「跨页稳健主键 `u:#blockId` 自动迁移」为后续规划；四维力学透视、时间推杆、候诊落位预演、街坊结晶与哨塔架构详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)。
+> **状态**：**2.5D 认知地图建筑沙盘、双向飞轮（Stage 1–3）及 v2 Programmable Ink 多选直接操纵已全量落地**（76 个 `src/**/*.js` 模块，通过路径推导架构门禁、297+ 项自动化单测与 Obsidian 实机验证）；第 5 节「跨页稳健主键 `u:#blockId` 自动迁移」为后续规划；四维力学透视、时间推杆、候诊落位预演、街坊结晶与哨塔架构详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)。
 >
-> **适用范围**：卡片池 2.5D 全景认知地图（Pool Panorama Map）、`[[wikilink]]` 概念本体聚类与跨笔记稳健排程主键升级  
-> **架构约束**：严格遵守 [CLAUDE.md](../CLAUDE.md) 四层单向依赖 DAG（`L0 → L1 → L2 → L3`）、单文件 `<= 520` 行硬上限、零 Node/Electron API（兼容 Obsidian Desktop 与 iOS/Android 移动端）、无 `innerHTML` 与 `.obsidian` 硬编码，以及 `STR.zh` / `STR.en` 双语键 100% 对称且零冗余。
+> **适用范围**：卡片池 2.5D 全景认知地图（Pool Panorama Map）、`[[wikilink]]` 概念本体聚类、v2 Programmable Ink 多选编织与跨笔记稳健排程主键升级
+> **架构约束**：严格遵守 [AGENTS.md](../AGENTS.md) 路径推导四层单向依赖 DAG（`core`/`i18n` L0 → `host` L1 → `ui` L2 → `main.js` L3）、单文件 `<= 520` 行硬上限、零 Node/Electron API（兼容 Obsidian Desktop 与 iOS/Android 移动端）、无 `innerHTML` 与 `.obsidian` 硬编码，以及 `STR.zh` / `STR.en` 双语键 100% 对称且零冗余。
 
 ---
 
@@ -89,11 +89,32 @@
 - **区域导航与「跟随」特写**：点击 `◇` 街区名牌飞入 1:200 近景并同步顶部筛选与「在侧栏漫步此范围」；下拉栏内置 **「仅看已归类学科（`__subjects__`）」** 一键略过散落荒地并框选学科边界；工具栏 **「跟随（`follow`）」** 会在侧栏切卡或 Tutor 深挖时自动推进至 `zoom ≈ 3.4` 特写（`animateTo` 实时读取容器宽高），手动拖拽/滚轮时自动暂停跟随。
 - **底部栏模式与 `?` 折叠指南**：右下角工具栏抬高至 `bottom: 34px` 避让 Obsidian 浮动状态栏，提供带文字的 **「活力 / 透视 / 跟随」** 开关，末尾 **`?` 指南按钮**打开 `renderMapGuide` 折叠抽屉（`<details>` / `<summary>`，默认仅展开「建筑体块含义」与「基本用法」，其余「调度算法」「演化成记忆宫殿」「参考思想」折叠收起，底部直达 [GitHub Wiki](https://github.com/MatsuriMW/cognitive-map/wiki)）。
 
+### 3.5 v2 Programmable Ink：2–4 柱多选直接操纵与双向编织
+- **输入消歧与有序多选（`pool-map-selection-state.js` / `pool-map-canvas.js` / `pool-map-nav.js`）**：
+  - `Shift + 拖动`（左键拖移距离 `>= 7px`）继续平移画布，不误触多选；`Shift + 轻点` / `⌘(Ctrl) + 点击`（位移 `< 7px`）以及柱体右键菜单「加入 / 移出多选对比」将正式卡片加入有序集合（上限 `4` 柱，禁止纳入待审草稿）；若当前已单选检查某根柱子，首次 `Shift/⌘+点击` 第二根柱子会自动把原检查柱升级为 ① 号并形成 `[①, ②]`。
+  - `Shift/⌘ + 双击` 早退不触发飞入特写；`Shift + 点击` 空白地面不清空已选集合；时间推杆或重载地图后经 `reconcileMultiSelection` 自动过滤已隐藏/失效柱。
+- **Canvas 空间编码（编号光环与跨区预览弧，`pool-map-shapes.js` / `pool-map-selection-bar.js`）**：
+  - 选中柱底座绘双层强调光环（外圈 `hot[0]` + 内圈 `accent`），柱顶绘 `①–④` 圆形序号徽标；
+  - 相邻选中柱间绘二次贝塞尔弧：已跨街坊共享合法 `[[双链]]`（`< megaLimit`）时呈实线 `hot[0]` 弧 + `✓ [[概念]]` 标签（本地已验证飞桥附加菱形徽章）；尚未连通时呈虚线预览弧，悬停「搭天桥」或打开天桥浮层时点亮为实色预览弧（`bridgePreviewHover`）。
+- **`.cw-map-select-bar` 浮动动作栏与 4 项动作（`pool-map-selection-bar.js` / `pool-map-action-popovers.js`）**：
+  - 外壳采用非换行布局（`width: fit-content; flex-wrap: nowrap;`），左侧 `.cw-map-sel-main` 容纳有序芯片（单项可点 `×` 移除，2 柱时附带 `⇄` 互换 ①/② 顺序）与动作簇，右侧清空按钮 `×` 固定 `flex-shrink: 0` 尾列，确保宽屏单行、窄屏双行且不出现孤立 `×` 换行。
+  - **按序漫步（2–4 柱，`Enter` 快捷触发）**：构造 `audit_all` 作用域（`bypassGoal: true`、`bypassFilters: true`、`orderedKeys`，不传 `item`），在侧栏按选定顺序审阅；未到期卡走只读「✓ 过了」，不写 `revlog`、不计 `goalDone`、不扰动 FSRS。
+  - **对比草稿（仅 2 柱）**：生成 `#ct/contrast` 离线对比草稿（`#ct/contrast` 严格位于 `#card` 前，带对称去重 `key`，支持可选 BYOK AI 润色），预览文本框聚焦后保持 `scrollTop = 0` 与首行光标；仅写入 `Card Inbox`，不改源笔记，转正后自动呈现双子塔几何。
+  - **对比追问（2–4 柱）**：以 `redTeamMode: "transfer"` 将选中柱打包推入侧栏跨卡迁移追问。
+  - **搭天桥（仅 2 柱，`pool-skybridge-planner.js` / `pool-skybridge-vault-writer.js`）**：
+    - 候选与交集检测对齐 `collectBridgeNeighbors` 的 `< megaLimit` 阈值，拦截非法双链语法、巨型容器概念词与同街坊无跨区弧对；
+    - **单/双日记保护**：单边日记默认锁定仅改非日记卡、不触碰日记原文；涉及或双边均为日记原文时给出警示并优先提供「改在 Card Inbox 建对比草稿」「仅本地记为已验证飞桥」零改笔记替代方案，改写日记须勾选确认并核对行级 Before/After Diff 预览；
+    - **无损插入与全字段迁移**：`insertWikiLinkInCardBlock` 从右向左剥离尾部元数据，完整保留 `==...==` / `{{c1::}}` / `{1:}` / 注释 / `^block-id` / CRLF；`applySkybridgeLinkEdits` 同文件降序单次 `vault.process`、双文件失败自动 `restoreExact` 回滚、同步迁移 `cards` / `seen` / `revlog`（保持 `normalizeRevlog` 排序去重）/ `tutor`（含 `lsGet("tutor-depth")`）/ `bridges`，提供 10s/`Z` 完整逆撤销；
+    - **代码/注释剔除的双链即时解析（`src/core/item-ref.js` / `src/host/pool.js`）**：`extractWikiLinks(..., { excludeCode: true })` 通过 `stripCodeAndComments` 剔除围栏代码块（```` ``` ```` / `~~~`）、行内代码、Obsidian 注释（`%%...%%`）与 HTML 注释；`CardPool.walk()` 将 `metadataCache` 与剔除代码/注释后的正文双链取并集，建桥后无需等待缓存滞后即可立现天桥且免受伪双链污染。
+- **两级 `Esc` 退出栈与快捷键（`pool-map-time-ui.js`）**：
+  - `Esc` 按精确层级逐层退场：**浮层 Popover（对比草稿 / 天桥 / 空地 / 哨塔）→ 多选集合 → 图例 → `?` 指南 → 单卡体检面板 → 时间推杆 → 顶部筛选 → 重置相机**；打开动作浮层时按第 1 次 `Esc` 仅关浮层并保留选中柱，按第 2 次 `Esc` 才清空多选。
+  - 地图内按 `Enter` 在 `>= 2` 柱多选时发起按序漫步，按 `Z` 触发真实撤销栈。
+
 ---
 
-## 4. 双语交互词条约定（`src/i18n.js`）
+## 4. 双语交互词条约定（`src/i18n/`）
 
-所有地图、体检分类、修缮动作、标尺标签与 `?` 指南文案均维护于 `L0` 层 `src/i18n.js` 的 `STR.zh` 与 `STR.en`（当前通过 `test/arch.test.mjs` 强制校验双语键集合全等且零未使用键，涉及键名前缀包括 `mapTitle` / `mapOpen` / `mapCount` / `mapHelp` / `mapCurated` / `mapAlphaShort` / `mapXrayShort` / `mapFollow*` / `mapEmptySlot` / `mapGuide*` / `mapDraft*` / `mapImportAnki` / `mapFixDup` / `mapAssignSubj` 等）。
+所有地图、体检分类、修缮动作、标尺标签、多选编织与 `?` 指南文案均维护于 `L0` 层 `src/i18n/i18n-zh.js` 与 `src/i18n/i18n-en.js`（由 `test/arch.test.mjs` 强制校验双语键集合全等且零未使用键，涉及键名前缀包括 `mapTitle` / `mapOpen` / `mapCount` / `mapHelp` / `mapCurated` / `mapAlphaShort` / `mapXrayShort` / `mapFollow*` / `mapEmptySlot` / `mapGuide*` / `mapDraft*` / `mapImportAnki` / `mapFixDup` / `mapAssignSubj` / `mapSelect*` / `mapContrast*` / `mapBridge*` 等）。
 
 ---
 
@@ -108,32 +129,40 @@
 
 ## 6. 已落地模块分解与四层架构合规清单
 
-全库共 **56 个 `src/*.js` 模块**（合计 **15,084 行**），认知地图核心与关键联动文件如下，全部单文件 `<= 520` 行：
+全库共 **76 个 `src/**/*.js` 模块**（路径推导分层：`src/core/` & `src/i18n/` L0、`src/host/` L1、`src/ui/` L2、`src/main.js` L3），认知地图核心与 v2 Programmable Ink 联动文件如下，全部单文件 `<= 520` 行：
 
-| 模块文件 | 层级 | 当前行数 | 职责与实现要点 |
-| :--- | :--- | :--- | :--- |
-| `src/pool-audit.js` | **L0** | `280` | `pillarHeight`（纯 $S$）、`tutorFoundationDepth`、`aggregateSubRecords`（中位 $S$ / 最弱 $R$ / 最大 $D$）、9 类体检判定、固定 `subjectOrder` 空间恒常 Squarified Treemap、纯修缮辅助函数 |
-| `src/pool-topology.js` | **L0** | `449` | 力学诊断（高塔浅基 / 深基矮楼 / 跨区枢纽）、`spatial` 巡游、候诊落位预演、街坊结晶探测、盲审选包、拓扑画像反哺与边界三分区（详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)） |
-| `src/pool-map-time.js` | **L0** | `200` | 第四维未来风化推演与基于 `revlog` 的历史编年史重放、诚实基线边界与 Alpha CBD 历史回放 |
-| `src/ai-boundary.js` | **L1** | `349` | 近 30 天 AI 委托活跃度扫描（10 分钟缓存）、Wild Hit 正信号探测与日记困惑主题归集 |
-| `src/pool-map-shapes.js` | **L2** | `211` | 地下 `-Z` 棱柱桩基 + 浅基虚线框、`Inbox` 虚线施工架/幽灵预演、`#ct/check` 验收哨塔檐口、枢纽同心环、短期玻璃 vs 长期钢混、`burned` 纪念碑、`#ct/contrast` 双子塔、`#ct/correction` 退台、3D 阶梯基座 + 斜撑与风化虚框 |
-| `src/pool-map-canvas.js` | **L2** | `445` | 33° 透视相机、统一平滑飞行 `animateTo`（`focusDistrict` / `focusBounds` / `focusCardClose`）、拖拽暂停跟随、`metricOf(c)` 时间状态委托、边界模式地坪叠加与北侧探照灯绘制 |
-| `src/pool-map-overlays.js` | **L2** | `385` | 无惩罚脉冲绘制、跨区双链飞桥 & 验证实线飞桥、漫步足迹与流光连击、居中 `◇` 名牌（含边界标识）与独立 `◆` 尖塔、悬停 X 光框、左右双轨标尺与北侧 `🔦` 探照灯常驻标 |
-| `src/pool-map-inspector.js` | **L2** | `347` | `summarizeMapPool`、`runImportAnki`、时间模拟感知的防剧透体检面板（含正式卡修缮、结晶横条、跨卡盲审入口与草稿操作），以及 `?` 可折叠 `renderMapGuide` |
-| `src/pool-map-time-ui.js` | **L2** | `360` | 时间推杆 `.cw-map-timebar`、模拟回退浮标、候诊落位预演条、北侧探照灯栏与边界悬空区「立第 1 座验收哨塔」浮层 |
-| `src/pool-map-view.js` | **L2** | `510` | `PoolMapView` 全宽舞台控制器、`__subjects__` / 4 类拓扑筛选、`hudStackEl`、与 `CardView` 的 `onWalkEvent` / `previewDraft` 双向同步及 `Esc` 分层关闭 |
-| 关键联动模块 | L0–L3 | 均 `<= 475` | `src/alpha-log.js` (`264`)、`src/local-scheduler.js` (`475`)、`src/redteam-tutor.js` (`238`)、`src/ui-shared.js` (`381`)、`src/walk-card.js` (`461`)、`src/view.js` (`461`)、`src/tutor-chat.js` (`424`)、`src/inbox-tools.js` (`419`)、`src/triage-view.js` (`358`)、`src/harvest-view.js` (`460`)、`src/main.js` (`411`)、`src/i18n*.js` (`26`/`253`/`253`) |
+| 模块文件 | 层级 | 职责与实现要点 |
+| :--- | :--- | :--- |
+| `src/core/pool-audit.js` | **L0** | `pillarHeight`（纯 $S$）、`tutorFoundationDepth`、`aggregateSubRecords`（中位 $S$ / 最弱 $R$ / 最大 $D$）、9 类体检判定、固定 `subjectOrder` 空间恒常 Squarified Treemap、纯修缮辅助函数 |
+| `src/core/pool-topology.js` | **L0** | 力学诊断（高塔浅基 / 深基矮楼 / 跨区枢纽）、`spatial` 巡游、候诊落位预演、街坊结晶探测、盲审选包、拓扑画像反哺与边界三分区（详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)） |
+| `src/core/pool-map-time.js` | **L0** | 第四维未来风化推演与基于 `revlog` 的历史编年史重放、诚实基线边界与 Alpha CBD 历史回放 |
+| `src/core/pool-map-selection-state.js` | **L0** | 有序 2–4 柱多选状态机（禁草稿、单卡自动升级、`reconcile`、`swap`）与 `audit_all` 按序漫步意图构造 |
+| `src/core/pool-contrast-draft.js` | **L0** | `#ct/contrast` 离线对比草稿生成（`#ct/contrast` 严格位于 `#card` 前）、对称去重 `key` 与 BYOK AI 润色 Prompt |
+| `src/core/pool-skybridge-planner.js` | **L0** | `< megaLimit` 交集检测、单/双日记保护分流、尾缀右向左剥离的 `insertWikiLinkInCardBlock`（保挖空/注释/`^block-id`/CRLF） |
+| `src/core/item-ref.js` | **L0** | `itemUid` / `itemSrcRef` / `getInboxDir` 与支持 `excludeCode` 剔除围栏代码、行内代码与注释的 `extractWikiLinks` |
+| `src/host/pool-skybridge-vault-writer.js` | **L1** | 同文件降序单次 `vault.process`、双文件失败 `restoreExact` 回滚、全字段 `noteKey` 迁移与 10s/`Z` 完整逆撤销 |
+| `src/host/pool.js` | **L1** | 卡片池扫描与 `metadataCache` ∪ 正文剔代码/注释双链即时合并 |
+| `src/host/ai-boundary.js` | **L1** | 近 30 天 AI 委托活跃度扫描（10 分钟缓存）、Wild Hit 正信号探测与日记困惑主题归集 |
+| `src/ui/pool-map-shapes.js` | **L2** | 地下 `-Z` 棱柱桩基、多选双层光环、`Inbox` 虚线施工架、`#ct/check` 哨塔、枢纽同心环、短期玻璃 vs 长期钢混、`#ct/contrast` 双子塔、`#ct/correction` 退台、斜撑与风化虚框 |
+| `src/ui/pool-map-canvas.js` | **L2** | 33° 透视相机、`Shift+拖动` 平移与 `Shift/⌘+轻点 < 7px` 多选消歧、平滑飞行 `animateTo`、`metricOf(c)` 时间委托与边界地坪绘制 |
+| `src/ui/pool-map-overlays.js` | **L2** | 无惩罚脉冲、跨区双链飞桥 & 验证实线飞桥、多选编号徽标/预览弧委托、漫步足迹、居中 `◇` 名牌与独立 `◆` 尖塔、双轨标尺 |
+| `src/ui/pool-map-selection-bar.js` | **L2** | `.cw-map-select-bar` 底部非换行动作栏、有序芯片与 ①/② 互换、Canvas 序号徽标与跨区预览/实线弧绘制 |
+| `src/ui/pool-map-action-popovers.js` | **L2** | `#ct/contrast` 对比草稿内联浮层（首行滚顶、BYOK 润色、入 Inbox/撤销）与天桥 Before/After Diff 预览及单/双日记确认浮层 |
+| `src/ui/pool-map-inspector.js` | **L2** | `summarizeMapPool`、`runImportAnki`、时间模拟感知的防剧透体检面板与 `?` 可折叠 `renderMapGuide` |
+| `src/ui/pool-map-time-ui.js` | **L2** | 时间推杆 `.cw-map-timebar`、模拟回退浮标、候诊落位预演条、空地探照灯、两级 `Esc` 退出栈与 `Enter`/`Z` 快捷键路由 |
+| `src/ui/pool-map-nav.js` & `src/ui/pool-map-view.js` | **L2** | `PoolMapView` 全宽舞台控制器、右键加入/移出多选、小地图与边界引导、与 `CardView` 的 `onWalkEvent` / `previewDraft` 双向同步 |
 
 ---
 
 ## 7. 性能、质量门禁与阶段状态
 
-- **自动化全量门禁**：`npm run check`（ESLint 0 报错 + 198 项 Node 单测 + `esbuild` + `node --check main.js`）+ `oxlint src test scripts esbuild.config.mjs eslint.config.mjs`（92 文件 0 告警、0 报错）+ `redact.py --check`（0 隐私泄露）。
+- **自动化全量门禁**：`npm run verify:full`（对齐 `.github/workflows/ci.yml`：ESLint + `lint-arch` 76 文件 0 环 0 超限 + `oxlint` 0 告警 + 297+ 项 Node 单测 + `esbuild` + `node --check main.js` + `git diff --check`）+ `redact.py --check`（0 隐私泄露）；日常按 `scripts/verify-loop.mjs` 差量路由执行 `npm run verify:fast`。
 - **千卡级性能与移动端**：`isFrontQuad` 背面剔除 + `requestAnimationFrame` 按需重绘 + 双指捏合缩放与 `@container` 响应式布局。
 
 ### 实施清单
-- [x] **阶段一（L0 体检引擎与空间恒常 Treemap + 纯修缮函数）**：`src/pool-audit.js` 与 `test/pool-audit.test.mjs` 全量验证通过。
+- [x] **阶段一（L0 体检引擎与空间恒常 Treemap + 纯修缮函数）**：`src/core/pool-audit.js` 与 `test/pool-audit.test.mjs` 全量验证通过。
 - [x] **阶段二（2.5D 认知舞台、单一刷卡控制台与 FSRS-6 DSR 几何映射）**：`pool-map-canvas.js`、`pool-map-shapes.js`、`pool-map-overlays.js`、`pool-map-view.js` 全量上线并同步 `CardView`。
 - [x] **阶段三（建筑学 × 认知科学深度打磨：Tutor `-Z` 桩基、Inbox 脚手架、Alpha CBD 活力、跟随特写、纯 $S$ 标尺校准、多子卡木桶聚合与可折叠 `?` 指南）**：全量上线并通过 `test/pool-map.test.mjs` 与 Obsidian 桌面实机截图验看。
-- [x] **双向飞轮 Stage 1–3（四维力学与时间推杆、候诊落位预演、街坊结晶、验证飞桥、`#ct/check` 验收哨塔与三分区边界）**：完整落地并经 198 项单测与实库验证（详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)）。
+- [x] **双向飞轮 Stage 1–3（四维力学与时间推杆、候诊落位预演、街坊结晶、验证飞桥、`#ct/check` 验收哨塔与三分区边界）**：完整落地并经单测与实库验证（详规见 [cognitive-flywheel-spec.md](./cognitive-flywheel-spec.md)）。
+- [x] **v2 Programmable Ink（2–4 柱多选直接操纵、有序 `audit_all` 漫步、`#ct/contrast` 对比草稿、带日记保护与完整撤销的双链天桥、代码/注释剔除的双链即时解析）**：全量落地并通过 `test/pool-map-select.test.mjs`、`test/item-ref.test.mjs` 与 `test/ui-guards.test.mjs` 回归验证。
 - [ ] **后续阶段（跨页稳健主键 `u:#blockId` 自动迁移）**：保持第 5 节方案待后续独立版本排期。

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { DEFAULTS } from "../src/core/constants.js";
 import { clozeNumbers, rankedBlockIds } from "../src/core/card-text.js";
 import { migrateFsrsNoteKey } from "../src/core/fsrs-state.js";
@@ -484,4 +486,15 @@ test("CardPool.walk excludes pseudo wikilinks in fenced code, inline code, and c
     assert.ok(walked);
     assert.deepEqual(walked.links, ["bridgeterm"]);
     assert.equal(walked.lang, false);
+});
+
+test("selection bar CSS prevents orphan clear button wrapping across wide and narrow containers", () => {
+    const css = fs.readFileSync(path.resolve("styles.css"), "utf8");
+    const barBlock = css.match(/\.cw-map-select-bar\s*\{[^}]*\}/)?.[0] || "";
+    assert.ok(barBlock.includes("flex-wrap: nowrap"), "outer selection bar must keep main wrap group and clear button on a non-wrapping rail");
+    assert.ok(barBlock.includes("width: fit-content"), "selection bar must size to fit-content instead of left:50% half-container shrink-to-fit");
+    assert.ok(!barBlock.includes("left: 50%"), "avoid left:50% shrink-to-fit trap that clips wide bars at 50% width");
+    assert.match(css, /\.cw-map-sel-main\s*\{[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/);
+    assert.match(css, /\.cw-map button\.cw-map-sel-clear\s*\{[^}]*flex-shrink:\s*0/);
+    assert.match(css, /\.cw-map-sel-name\s*\{[^}]*max-width:\s*96px/);
 });

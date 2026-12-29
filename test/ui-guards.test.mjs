@@ -56,6 +56,10 @@ function makeFakeEl(tag = "div") {
         isConnected: true,
         attrs: {},
         style: {},
+        scrollTop: 0,
+        selectionStart: 0,
+        selectionEnd: 0,
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         createDiv(opts) { return this.createEl("div", opts); },
         createSpan(opts) { return this.createEl("span", opts); },
         createSvg(svgTag, opts) { return this.createEl(svgTag, opts); },
@@ -1703,10 +1707,11 @@ test("attachMapSelection floating bar, Actions #1/#2/#3, journal guard, undo, an
         view.selectCtrl = attachMapSelection(view, scene);
         bindMapKeys(view);
 
-        // 1 pillar -> hint state, no walk button
+        // 1 pillar -> hint state, no walk button; clear button stays on outer non-wrapping rail
         view.selectCtrl.onPick(c1, { shift: true, mod: false });
         assert.equal(view.selectCtrl.el.hidden, false);
-        assert.ok(scene.querySelector(".cw-map-sel-hint"));
+        assert.deepEqual(view.selectCtrl.el.children.map((ch) => ch.className), ["cw-map-sel-main", "cw-map-btn cw-map-sel-clear"]);
+        assert.ok(scene.querySelector(".cw-map-sel-main").querySelector(".cw-map-sel-hint"));
         assert.equal(scene.querySelector(".cw-map-sel-walk"), null);
 
         // Shift+click on empty ground must NOT clear selection
@@ -1716,6 +1721,7 @@ test("attachMapSelection floating bar, Actions #1/#2/#3, journal guard, undo, an
         // 2 pillars -> full bar, swap works, Action #1 launches audit_all walk without item
         view.selectCtrl.onPick(c2, { shift: false, mod: true });
         assert.equal(view.multiSelected.length, 2);
+        assert.deepEqual(view.selectCtrl.el.children.map((ch) => ch.className), ["cw-map-sel-main", "cw-map-btn cw-map-sel-clear"]);
         const swapBtn = scene.querySelector(".cw-map-sel-swap");
         assert.ok(swapBtn);
         swapBtn.click();
@@ -1729,9 +1735,15 @@ test("attachMapSelection floating bar, Actions #1/#2/#3, journal guard, undo, an
         assert.equal(walkCalls[0].scope.mode, "audit_all");
         assert.deepEqual(walkCalls[0].scope.orderedKeys, [c1.uid, c2.uid]);
 
-        // 3 pillars -> 2-pillar-only actions disabled, Walk & Contrast Tutor stay enabled
+        // 3 pillars -> 2-pillar-only actions disabled, Walk & Contrast Tutor stay enabled; clear button never orphans
         view.selectCtrl.toggle(c3);
         assert.equal(view.multiSelected.length, 3);
+        const selMain3 = view.selectCtrl.el.children[0];
+        const selClear3 = view.selectCtrl.el.children[1];
+        assert.equal(view.selectCtrl.el.children.length, 2);
+        assert.equal(selMain3.className, "cw-map-sel-main");
+        assert.equal(selClear3.className, "cw-map-btn cw-map-sel-clear");
+        assert.ok(selMain3.querySelector(".cw-map-sel-chips") && selMain3.querySelector(".cw-map-sel-acts"));
         assert.equal(scene.querySelector(".cw-map-sel-contrast").disabled, true);
         assert.equal(scene.querySelector(".cw-map-sel-bridge").disabled, true);
         assert.equal(scene.querySelector(".cw-map-sel-tutor").disabled, false);
@@ -1740,11 +1752,36 @@ test("attachMapSelection floating bar, Actions #1/#2/#3, journal guard, undo, an
         assert.equal(walkCalls[1].redTeamItems.length, 3);
         assert.equal(walkCalls[1].redTeamMode, "transfer");
 
-        // Back to 2 pillars -> Action #2 Contrast draft popover saves to Inbox & Z key undoes it
+        // Back to 2 pillars -> Action #2 Contrast draft popover resets scroll/caret to top after focus & saves to Inbox
         view.selectCtrl.toggle(c3);
-        scene.querySelector(".cw-map-sel-contrast").click();
+        const origCreateEl = scene.createEl.bind(scene);
+        scene.createEl = function(tag, opts) {
+            const el = origCreateEl(tag, opts);
+            const origChildCreate = el.createEl.bind(el);
+            el.createEl = function(childTag, childOpts) {
+                const child = origChildCreate(childTag, childOpts);
+                if (childTag === "textarea") {
+                    child.focus = function() {
+                        // Simulate Chromium scrolling to end of textarea on focus
+                        this.scrollTop = 120;
+                        this.selectionStart = this.selectionEnd = String(this.value || "").length;
+                    };
+                }
+                return child;
+            };
+            return el;
+        };
+        try {
+            scene.querySelector(".cw-map-sel-contrast").click();
+        } finally {
+            scene.createEl = origCreateEl;
+        }
         const pop2 = scene.querySelector(".cw-map-select-pop");
         assert.ok(pop2, "Action #2 contrast draft popover opens");
+        const draftTa = pop2.querySelector(".cw-map-draft-ta");
+        assert.equal(draftTa.scrollTop, 0, "contrast draft preview textarea must start scrolled to line 1");
+        assert.equal(draftTa.selectionStart, 0, "contrast draft preview caret must start at offset 0");
+        assert.equal(draftTa.selectionEnd, 0, "contrast draft preview selection must stay collapsed at offset 0");
         const saveBtn = pop2.findByText(t("mapContrastSaveBtn"));
         await saveBtn.onclick();
         assert.ok(files.has("Card Inbox/2026-12-29.md"), "contrast draft written to Card Inbox");

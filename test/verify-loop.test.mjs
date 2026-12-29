@@ -50,6 +50,14 @@ test("diff routing handles ui, pool, scripts, and mixed unmapped src fallback", 
   assert.ok(poolStep?.args.includes("test/pool-map.test.mjs"));
   assert.ok(poolStep?.args.includes("test/pool-topology.test.mjs"));
 
+  const itemRefPlan = planVerification({ changedFiles: ["src/core/item-ref.js"], mode: "fast" });
+  assert.equal(itemRefPlan.flags.fallbackUsed, false);
+  assert.deepEqual(itemRefPlan.unmappedSrcFiles, []);
+  const itemRefStep = itemRefPlan.steps.find((s) => s.id === "unit-tests");
+  for (const expected of ["test/item-ref.test.mjs", "test/pool.test.mjs", "test/pool-map-select.test.mjs", "test/inbox.test.mjs"]) {
+    assert.ok(itemRefStep?.args.includes(expected), `item-ref route missing ${expected}`);
+  }
+
   for (const schedFile of ["src/host/local-scheduler.js", "src/core/review-scope.js"]) {
     const schedPlan = planVerification({ changedFiles: [schedFile], mode: "fast" });
     assert.equal(schedPlan.flags.fallbackUsed, false, `${schedFile} should not fall back`);

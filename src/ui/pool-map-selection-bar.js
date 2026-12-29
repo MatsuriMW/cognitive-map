@@ -146,7 +146,8 @@ export function attachMapSelection(view, scene) {
         }
         bar.hidden = false;
 
-        const chips = bar.createDiv("cw-map-sel-chips");
+        const main = bar.createDiv("cw-map-sel-main");
+        const chips = main.createDiv("cw-map-sel-chips");
         list.forEach((c, idx) => {
             const name = c.court || c.district || c.it?.file?.basename || `#${idx + 1}`;
             const chip = chips.createEl("button", {
@@ -172,9 +173,9 @@ export function attachMapSelection(view, scene) {
         }
 
         if (list.length === 1) {
-            bar.createSpan({ cls: "cw-map-sel-hint", text: t("mapSelectNeedMore") });
+            main.createSpan({ cls: "cw-map-sel-hint", text: t("mapSelectNeedMore") });
         } else {
-            const acts = bar.createDiv("cw-map-sel-acts");
+            const acts = main.createDiv("cw-map-sel-acts");
             const walkBtn = acts.createEl("button", {
                 cls: "cw-map-btn mod-cta cw-map-sel-walk",
                 text: t("mapSelectWalkBtn", { n: list.length }),

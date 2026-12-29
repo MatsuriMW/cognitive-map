@@ -47,6 +47,15 @@ const ROUTE_RULES = [
     ],
   },
   {
+    match: (rel) => rel.startsWith("src/core/item-ref"),
+    tests: [
+      "test/item-ref.test.mjs",
+      "test/pool.test.mjs",
+      "test/pool-map-select.test.mjs",
+      "test/inbox.test.mjs",
+    ],
+  },
+  {
     match: (rel) =>
       rel.startsWith("src/core/pool")
       || rel.startsWith("src/host/pool")
