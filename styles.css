@@ -904,8 +904,8 @@
 }
 
 /* Cognitive map */
-.cw-head:has(.cw-open-map) { flex-wrap: wrap; }
-.cw-head-btns:has(.cw-open-map) { flex-wrap: wrap; }
+.cw-head,
+.cw-head-btns { flex-wrap: wrap; }
 .view-content.cw-map {
     --cw-paper: #f3f5f8;
     --cw-panel: #fff;

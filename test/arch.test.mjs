@@ -144,6 +144,17 @@ test("manifest.json, package.json, and versions.json stay version-synced", () =>
     assert.equal(versions[manifest.version], manifest.minAppVersion);
 });
 
+test("manifest.json and styles.css satisfy Obsidian community plugin review rules", () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve("manifest.json"), "utf8"));
+    assert.ok(!/\bobsidian\b/i.test(manifest.description), `manifest.json description must not mention Obsidian: ${manifest.description}`);
+    assert.ok(
+        !manifest.description.toLowerCase().startsWith(manifest.name.toLowerCase()),
+        `manifest.json description must not start with plugin name "${manifest.name}": ${manifest.description}`
+    );
+    const css = fs.readFileSync(path.resolve("styles.css"), "utf8");
+    assert.ok(!css.includes(":has("), "styles.css must not use :has() selector");
+});
+
 test("eslint L0 no-restricted-globals uses path globs for src/core and src/i18n", () => {
     const l0RuleBlock = eslintConfig.find((entry) => entry.rules?.["no-restricted-globals"]);
     assert.ok(l0RuleBlock, "eslint.config.mjs must define an L0 no-restricted-globals override");
